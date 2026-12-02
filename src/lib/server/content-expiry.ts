@@ -15,17 +15,20 @@
  * The rules live in one SQL expression per table so the sweep, which runs as a
  * single guarded UPDATE, needs no lock and is safe to run from several places.
  */
-import { and, eq, inArray, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { and, eq, gte, inArray, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
 import { funding as fundingTable, jobs as jobsTable } from '$lib/server/db/schema';
-import { removeDocument } from '$lib/server/meilisearch';
+import { removeDocuments } from '$lib/server/meilisearch';
+import { SITE_TIME_ZONE } from '$lib/utils/deadline';
 
+export { SITE_TIME_ZONE };
 export const NO_DEADLINE_TTL_DAYS = 60;
-export const SITE_TIME_ZONE = 'America/Los_Angeles';
+/** How long the sweep keeps re-sending search removals for closed listings. */
+const SEARCH_REMOVAL_RETRY_MS = 24 * 60 * 60 * 1000;
 
 type Expr = SQLWrapper;
 
-/** When a deadline stops accepting applications. */
+/** When a deadline stops accepting applications. Mirrors deadlineCutoff in $lib/utils/deadline. */
 export function deadlineCutoffSql(deadline: Expr): SQL<Date> {
 	// A date-only deadline is stored at midnight of its calendar date, in UTC on
 	// the server or in Pacific time from a local machine. Read the calendar date in
@@ -135,17 +138,32 @@ export async function sweepExpiredListings(
 		.where(and(eq(fundingTable.status, 'published'), sql`${fundingClosesAt} <= ${now}`))
 		.returning({ id: fundingTable.id });
 
+	// Remove closed listings from search. Read the ids back from the database
+	// rather than trusting the UPDATE's result, so a listing an editor reopened in
+	// the meantime is left alone, and keep re-sending removals for a day so a
+	// failed one is retried on the next sweep.
+	const since = new Date((options.now ?? new Date()).getTime() - SEARCH_REMOVAL_RETRY_MS);
 	let searchErrors = 0;
-	const unindex = async (scope: 'jobs' | 'funding', id: string) => {
+	const unindex = async (
+		scope: 'jobs' | 'funding',
+		table: typeof jobsTable | typeof fundingTable
+	) => {
+		const rows = await database
+			.select({ id: table.id })
+			.from(table)
+			.where(and(eq(table.status, 'closed'), gte(table.updatedAt, since)));
 		try {
-			await removeDocument(scope, id);
+			await removeDocuments(
+				scope,
+				rows.map((row) => row.id)
+			);
 		} catch (error) {
 			searchErrors += 1;
-			console.error(`[content-expiry] could not remove ${scope}/${id} from search`, error);
+			console.error(`[content-expiry] could not remove closed ${scope} from search`, error);
 		}
 	};
-	for (const row of closedJobs) await unindex('jobs', row.id);
-	for (const row of closedFunding) await unindex('funding', row.id);
+	await unindex('jobs', jobsTable);
+	await unindex('funding', fundingTable);
 
 	return {
 		jobs: closedJobs.map((row) => row.id),

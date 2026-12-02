@@ -1,10 +1,55 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { normalizeFundingApplicationStatus } from '$lib/utils/funding-status';
-import { buildModerationFields } from '$lib/server/admin-content';
+import { buildModerationFields, resolveEditedStatus } from '$lib/server/admin-content';
+import { deadlineCutoff, isDeadlinePast } from '$lib/utils/deadline';
 
 const removeDocument = vi.fn(async () => {});
+const removeDocuments = vi.fn(async (_scope: string, _ids: string[]) => {});
 const indexDocument = vi.fn(async () => {});
-vi.mock('../src/lib/server/meilisearch', () => ({ removeDocument, indexDocument }));
+vi.mock('../src/lib/server/meilisearch', () => ({
+	removeDocument,
+	removeDocuments,
+	indexDocument
+}));
+
+describe('deadlineCutoff', () => {
+	it.each([
+		// Date-only deadlines stay open through the end of the Pacific day.
+		['1989-01-10T00:00:00Z', '1989-01-11T08:00:00.000Z'],
+		['1989-07-10T00:00:00Z', '1989-07-11T07:00:00.000Z'],
+		['1989-01-10T08:00:00Z', '1989-01-11T08:00:00.000Z'],
+		['1989-01-31T00:00:00Z', '1989-02-01T08:00:00.000Z'],
+		// Spring-forward day: the next midnight is PDT.
+		['2026-03-08T00:00:00Z', '2026-03-09T07:00:00.000Z'],
+		// A deadline with a time of day closes at that moment.
+		['1989-01-10T23:59:00Z', '1989-01-10T23:59:00.000Z']
+	])('closes %s at %s', (deadline, expected) => {
+		expect(deadlineCutoff(new Date(deadline)).toISOString()).toBe(expected);
+	});
+
+	it('treats a deadline as open for the rest of its day', () => {
+		const now = new Date('2026-12-02T20:00:00Z');
+		expect(isDeadlinePast('2026-12-02', now)).toBe(false);
+		expect(isDeadlinePast('2026-12-01', now)).toBe(true);
+		expect(isDeadlinePast(null, now)).toBe(false);
+		expect(isDeadlinePast('not a date', now)).toBe(false);
+	});
+});
+
+describe('resolveEditedStatus', () => {
+	it('keeps a listing closed when it closed while the editor had it open', () => {
+		expect(resolveEditedStatus('published', 'closed', 'published')).toBe('closed');
+	});
+
+	it('reopens a closed listing when the editor chooses Published', () => {
+		expect(resolveEditedStatus('published', 'closed', 'closed')).toBe('published');
+	});
+
+	it('leaves other saves alone', () => {
+		expect(resolveEditedStatus('draft', 'closed', 'published')).toBe('draft');
+		expect(resolveEditedStatus('published', 'published', 'published')).toBe('published');
+	});
+});
 
 describe('normalizeFundingApplicationStatus', () => {
 	it.each([
@@ -87,11 +132,24 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 		expect(await cutoff('1989-01-10T23:59:00Z')).toBe('1989-01-10T23:59:00.000Z');
 	});
 
+	type Executor = Pick<typeof database, 'insert' | 'select' | 'update' | 'delete'>;
+	class Rollback extends Error {}
+	/** Run a test body in a transaction that is always rolled back. */
+	const inRollback = async (body: (tx: Executor) => Promise<void>) => {
+		await expect(
+			database.transaction(async (tx) => {
+				await body(tx);
+				throw new Rollback();
+			})
+		).rejects.toBeInstanceOf(Rollback);
+	};
+
 	const insertJob = async (
 		title: string,
-		fields: Partial<Schema['jobs']['$inferInsert']>
+		fields: Partial<Schema['jobs']['$inferInsert']>,
+		executor: Executor = database
 	): Promise<string> => {
-		const [row] = await database
+		const [row] = await executor
 			.insert(schema.jobs)
 			.values({
 				slug: `${tag}-job-${jobIds.length}`,
@@ -107,9 +165,10 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 
 	const insertFunding = async (
 		title: string,
-		fields: Partial<Schema['funding']['$inferInsert']>
+		fields: Partial<Schema['funding']['$inferInsert']>,
+		executor: Executor = database
 	): Promise<string> => {
-		const [row] = await database
+		const [row] = await executor
 			.insert(schema.funding)
 			.values({
 				slug: `${tag}-funding-${fundingIds.length}`,
@@ -123,95 +182,124 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 		return row!.id;
 	};
 
+	// The sweep is not scoped to fixtures, so it runs inside a rolled-back
+	// transaction and never changes real rows in the database under test.
 	it('closes expired listings, keeps live ones, and is idempotent', async () => {
-		const pastDeadline = await insertJob('Past deadline', {
-			applicationDeadline: ts('1990-01-10T00:00:00Z')
-		});
-		const futureDeadline = await insertJob('Future deadline', {
-			applicationDeadline: ts('1990-02-01T00:00:00Z')
-		});
-		const deadlineToday = await insertJob('Closes today', {
-			applicationDeadline: ts('1990-01-15T00:00:00Z')
-		});
-		const staleNoDeadline = await insertJob('Stale, no deadline', {
-			publishedAt: ts('1989-10-01T00:00:00Z')
-		});
-		const reconfirmed = await insertJob('Seen at source recently', {
-			publishedAt: ts('1989-10-01T00:00:00Z'),
-			lastConfirmedAt: ts('1990-01-01T00:00:00Z')
-		});
-		const untilFilled = await insertJob('Open until filled', {
-			publishedAt: ts('1989-01-01T00:00:00Z'),
-			openUntilFilled: true
-		});
-		const draft = await insertJob('Draft past deadline', {
-			status: 'draft',
-			applicationDeadline: ts('1989-06-01T00:00:00Z')
-		});
+		await inRollback(async (tx) => {
+			const job = (title: string, fields: Partial<Schema['jobs']['$inferInsert']>) =>
+				insertJob(title, fields, tx);
+			const fund = (title: string, fields: Partial<Schema['funding']['$inferInsert']>) =>
+				insertFunding(title, fields, tx);
 
-		const fundPast = await insertFunding('Past deadline grant', {
-			deadline: ts('1989-12-01T00:00:00Z'),
-			applicationStatus: 'open'
-		});
-		const fundRolling = await insertFunding('Rolling grant', {
-			applicationStatus: 'Rolling / Ongoing',
-			publishedAt: ts('1989-01-01T00:00:00Z')
-		});
-		const fundMarkedClosed = await insertFunding('Marked closed', {
-			applicationStatus: 'Closed',
-			deadline: ts('1990-06-01T00:00:00Z')
-		});
-		const fundStale = await insertFunding('Stale grant', {
-			applicationStatus: 'open',
-			publishedAt: ts('1989-10-01T00:00:00Z')
-		});
-		const fundFuture = await insertFunding('Future grant', {
-			applicationStatus: 'open',
-			deadline: ts('1990-03-01T00:00:00Z')
-		});
+			const pastDeadline = await job('Past deadline', {
+				applicationDeadline: ts('1990-01-10T00:00:00Z')
+			});
+			const futureDeadline = await job('Future deadline', {
+				applicationDeadline: ts('1990-02-01T00:00:00Z')
+			});
+			const deadlineToday = await job('Closes today', {
+				applicationDeadline: ts('1990-01-15T00:00:00Z')
+			});
+			const staleNoDeadline = await job('Stale, no deadline', {
+				publishedAt: ts('1989-10-01T00:00:00Z')
+			});
+			const reconfirmed = await job('Seen at source recently', {
+				publishedAt: ts('1989-10-01T00:00:00Z'),
+				lastConfirmedAt: ts('1990-01-01T00:00:00Z')
+			});
+			const untilFilled = await job('Open until filled', {
+				publishedAt: ts('1989-01-01T00:00:00Z'),
+				openUntilFilled: true
+			});
+			const draft = await job('Draft past deadline', {
+				status: 'draft',
+				applicationDeadline: ts('1989-06-01T00:00:00Z')
+			});
 
-		const result = await expiry.sweepExpiredListings({ now: NOW });
-		expect(new Set(result.jobs)).toEqual(new Set([pastDeadline, staleNoDeadline]));
-		expect(new Set(result.funding)).toEqual(new Set([fundPast, fundMarkedClosed, fundStale]));
-		expect(removeDocument).toHaveBeenCalledWith('jobs', pastDeadline);
-		expect(removeDocument).toHaveBeenCalledWith('funding', fundStale);
+			const fundPast = await fund('Past deadline grant', {
+				deadline: ts('1989-12-01T00:00:00Z'),
+				applicationStatus: 'open'
+			});
+			const fundRolling = await fund('Rolling grant', {
+				applicationStatus: 'Rolling / Ongoing',
+				publishedAt: ts('1989-01-01T00:00:00Z')
+			});
+			const fundMarkedClosed = await fund('Marked closed', {
+				applicationStatus: 'Closed',
+				deadline: ts('1990-06-01T00:00:00Z')
+			});
+			const fundStale = await fund('Stale grant', {
+				applicationStatus: 'open',
+				publishedAt: ts('1989-10-01T00:00:00Z')
+			});
+			const fundFuture = await fund('Future grant', {
+				applicationStatus: 'open',
+				deadline: ts('1990-03-01T00:00:00Z')
+			});
 
-		const jobs = await database
-			.select({
-				id: schema.jobs.id,
-				status: schema.jobs.status,
-				closedAt: schema.jobs.closedAt
-			})
-			.from(schema.jobs)
-			.where(inArray(schema.jobs.id, jobIds));
-		const byId = new Map(jobs.map((row) => [row.id, row]));
-		expect(byId.get(pastDeadline)).toMatchObject({
-			status: 'closed',
-			closedAt: new Date('1990-01-11T08:00:00Z')
+			// The first search removal for jobs fails; the next sweep retries it.
+			removeDocuments.mockClear();
+			removeDocuments.mockRejectedValueOnce(new Error('search is down'));
+			const result = await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			const fixtureFunding = [fundPast, fundRolling, fundMarkedClosed, fundStale, fundFuture];
+			expect(result.jobs).toEqual(expect.arrayContaining([pastDeadline, staleNoDeadline]));
+			for (const id of [futureDeadline, deadlineToday, reconfirmed, untilFilled, draft]) {
+				expect(result.jobs).not.toContain(id);
+			}
+			expect(new Set(result.funding.filter((id) => fixtureFunding.includes(id)))).toEqual(
+				new Set([fundPast, fundMarkedClosed, fundStale])
+			);
+			expect(result.searchErrors).toBe(1);
+			expect(removeDocuments).toHaveBeenCalledWith(
+				'funding',
+				expect.arrayContaining([fundPast, fundMarkedClosed, fundStale])
+			);
+
+			const jobs = await tx
+				.select({
+					id: schema.jobs.id,
+					status: schema.jobs.status,
+					closedAt: schema.jobs.closedAt
+				})
+				.from(schema.jobs)
+				.where(inArray(schema.jobs.id, jobIds));
+			const byId = new Map(jobs.map((row) => [row.id, row]));
+			expect(byId.get(pastDeadline)).toMatchObject({
+				status: 'closed',
+				closedAt: new Date('1990-01-11T08:00:00Z')
+			});
+			expect(byId.get(staleNoDeadline)).toMatchObject({
+				status: 'closed',
+				closedAt: new Date('1989-11-30T00:00:00Z')
+			});
+			for (const id of [futureDeadline, deadlineToday, reconfirmed, untilFilled]) {
+				expect(byId.get(id)?.status).toBe('published');
+			}
+			expect(byId.get(draft)?.status).toBe('draft');
+
+			const funding = await tx
+				.select({ id: schema.funding.id, status: schema.funding.status })
+				.from(schema.funding)
+				.where(inArray(schema.funding.id, [fundRolling, fundFuture]));
+			expect(funding.every((row) => row.status === 'published')).toBe(true);
+
+			removeDocuments.mockClear();
+			const again = await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			expect(again).toMatchObject({ jobs: [], funding: [], searchErrors: 0 });
+			expect(removeDocuments).toHaveBeenCalledWith(
+				'jobs',
+				expect.arrayContaining([pastDeadline, staleNoDeadline])
+			);
 		});
-		expect(byId.get(staleNoDeadline)).toMatchObject({
-			status: 'closed',
-			closedAt: new Date('1989-11-30T00:00:00Z')
-		});
-		for (const id of [futureDeadline, deadlineToday, reconfirmed, untilFilled]) {
-			expect(byId.get(id)?.status).toBe('published');
-		}
-		expect(byId.get(draft)?.status).toBe('draft');
-
-		const funding = await database
-			.select({ id: schema.funding.id, status: schema.funding.status })
-			.from(schema.funding)
-			.where(inArray(schema.funding.id, [fundRolling, fundFuture]));
-		expect(funding.every((row) => row.status === 'published')).toBe(true);
-
-		const again = await expiry.sweepExpiredListings({ now: NOW });
-		expect(again).toMatchObject({ jobs: [], funding: [] });
 	});
 
 	it('republishing a closed listing clears closedAt and restarts the clock', async () => {
 		const { updateJob } = await import('../src/lib/server/jobs');
-		const id = await insertJob('Republished', { publishedAt: ts('1989-01-01T00:00:00Z') });
-		await expiry.sweepExpiredListings({ now: NOW });
+		const id = await insertJob('Republished', {
+			status: 'closed',
+			publishedAt: ts('1989-01-01T00:00:00Z'),
+			closedAt: ts('1989-03-02T00:00:00Z')
+		});
 
 		const before = Date.now();
 		const row = await updateJob(id, { status: 'published' });

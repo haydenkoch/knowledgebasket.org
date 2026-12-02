@@ -267,6 +267,8 @@
 >
 	{#if mode === 'create'}
 		<input type="hidden" name="status" value="draft" />
+	{:else}
+		<input type="hidden" name="loadedStatus" value={funding?.status ?? ''} />
 	{/if}
 
 	<AdminEditorShell

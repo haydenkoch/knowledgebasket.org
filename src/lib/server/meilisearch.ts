@@ -701,6 +701,15 @@ export async function removeDocument(scope: SearchIndexScope, docId: string): Pr
 	await waitForTask(client, task, `${scope} delete document`);
 }
 
+export async function removeDocuments(scope: SearchIndexScope, docIds: string[]): Promise<void> {
+	if (docIds.length === 0) return;
+	const client = getClient();
+	if (!client) return;
+	const index = client.index(INDEXES[scope]);
+	const task = await withTimeout(index.deleteDocuments(docIds), `${scope} delete documents`);
+	await waitForTask(client, task, `${scope} delete documents`);
+}
+
 export async function searchIndex(
 	scope: SearchIndexScope,
 	q: string,

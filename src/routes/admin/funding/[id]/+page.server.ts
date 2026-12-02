@@ -20,7 +20,8 @@ import {
 	validateDateOrder,
 	validateNumberOrder,
 	validateHttpUrl,
-	buildModerationFields
+	buildModerationFields,
+	resolveEditedStatus
 } from '$lib/server/admin-content';
 import { extractSubmissionContactFromNotes } from '$lib/server/submission-notes';
 
@@ -91,10 +92,14 @@ export const actions: Actions = {
 		const current = await getFundingById(params.id);
 		if (!current) return fail(404, { error: 'Funding item not found' });
 
-		const status = normalizeStatus(
-			formData.get('status'),
-			['draft', 'pending', 'published', 'closed', 'rejected', 'cancelled'] as const,
-			'draft'
+		const status = resolveEditedStatus(
+			normalizeStatus(
+				formData.get('status'),
+				['draft', 'pending', 'published', 'closed', 'rejected', 'cancelled'] as const,
+				'draft'
+			),
+			current.status,
+			nullableString(formData, 'loadedStatus')
 		);
 		const moderationFields = buildModerationFields(current, {
 			status,

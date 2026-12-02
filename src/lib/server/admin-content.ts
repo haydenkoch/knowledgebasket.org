@@ -110,6 +110,22 @@ export type ModerationStatus =
 	| 'cancelled'
 	| 'closed';
 
+/**
+ * The status to save from an admin edit form. If the listing closed (for
+ * example by the expiry sweep) after the editor opened it as published, an
+ * ordinary save keeps it closed; reopening needs choosing Published again.
+ */
+export function resolveEditedStatus<S extends string>(
+	submitted: S,
+	currentStatus: string | null | undefined,
+	loadedStatus: string | null | undefined
+): S | 'closed' {
+	if (submitted === 'published' && currentStatus === 'closed' && loadedStatus === 'published') {
+		return 'closed';
+	}
+	return submitted;
+}
+
 export function buildModerationFields(
 	current: ModerationState,
 	options: {

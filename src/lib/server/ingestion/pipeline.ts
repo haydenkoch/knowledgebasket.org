@@ -64,6 +64,13 @@ type CandidateArtifacts = {
 	diagnostics: Array<Record<string, unknown>>;
 };
 
+/** Dedupe strategies that identify the exact published listing a source still shows. */
+const CONFIRMING_STRATEGIES: ReadonlySet<string> = new Set([
+	'external_id',
+	'url_match',
+	'content_hash'
+]);
+
 const ACTIVE_IMPORTED_CANDIDATE_STATUSES = [
 	'pending_review',
 	'needs_info',
@@ -241,7 +248,8 @@ export async function ingestSource(
 			batchId = batch?.id ?? null;
 
 			// Listings the source still shows are still live; restart their expiry clock.
-			// Fuzzy title matches are too loose to vouch for a specific listing.
+			// Only exact identity matches count: a fuzzy title or a composite key
+			// (title, employer, state) can point at a different listing.
 			const confirmed = { jobs: [] as string[], funding: [] as string[] };
 			for (const candidate of preview.candidates) {
 				const { result, match } = candidate.dedupe;
@@ -249,7 +257,7 @@ export async function ingestSource(
 				if (
 					(result === 'duplicate' || result === 'update') &&
 					match?.publishedRecordId &&
-					match.strategy !== 'title_fuzzy' &&
+					CONFIRMING_STRATEGIES.has(match.strategy) &&
 					(coil === 'jobs' || coil === 'funding')
 				) {
 					confirmed[coil].push(match.publishedRecordId);

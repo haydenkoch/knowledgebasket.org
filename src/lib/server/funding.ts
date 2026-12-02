@@ -1,7 +1,7 @@
 /**
  * Funding data layer: CRUD, moderation, search indexing.
  */
-import { eq, desc, asc, gte, ilike, or, and, sql, isNull, notInArray } from 'drizzle-orm';
+import { eq, desc, asc, ilike, or, and, sql, isNull, notInArray } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
 import { funding as fundingTable, organizations, user as userTable } from '$lib/server/db/schema';
 import { indexDocument, removeDocument } from '$lib/server/meilisearch';
@@ -13,7 +13,7 @@ import type { FundingSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
 import { toPublicItem } from '$lib/server/public-item';
-import { statusLifecycleFields } from '$lib/server/content-expiry';
+import { deadlineCutoffSql, statusLifecycleFields } from '$lib/server/content-expiry';
 import { normalizeFundingApplicationStatus } from '$lib/utils/funding-status';
 
 export type FundingRow = typeof fundingTable.$inferSelect;
@@ -151,16 +151,19 @@ export async function getPublishedFunding(): Promise<FundingItem[]> {
 	return rows.map((r) => publicRowToItem(r));
 }
 
+/** No deadline, or the deadline (read as a whole Pacific day when date-only) is still ahead. */
+function fundingStillOpen() {
+	return or(
+		isNull(fundingTable.deadline),
+		sql`${deadlineCutoffSql(fundingTable.deadline)} > now()`
+	)!;
+}
+
 export async function getUpcomingFunding(limit: number): Promise<FundingItem[]> {
 	const rows = await db
 		.select()
 		.from(fundingTable)
-		.where(
-			and(
-				eq(fundingTable.status, 'published'),
-				or(gte(fundingTable.deadline, new Date()), isNull(fundingTable.deadline))
-			)
-		)
+		.where(and(eq(fundingTable.status, 'published'), fundingStillOpen()))
 		.orderBy(asc(fundingTable.deadline))
 		.limit(limit);
 	return rows.map((r) => publicRowToItem(r));
@@ -186,7 +189,7 @@ export async function queryFundingForHomepage(opts: {
 }): Promise<FundingItem[]> {
 	const conditions = [eq(fundingTable.status, 'published')];
 	if (opts.futureOnly) {
-		conditions.push(or(gte(fundingTable.deadline, new Date()), isNull(fundingTable.deadline))!);
+		conditions.push(fundingStillOpen());
 	}
 	if (opts.excludedIds?.length) conditions.push(notInArray(fundingTable.id, opts.excludedIds));
 	if (opts.searchQuery?.trim()) {

@@ -14,6 +14,7 @@ export default defineConfig({
 	workers: 1,
 	use: {
 		baseURL,
+		channel: process.env.CI ? undefined : 'chrome',
 		trace: 'retain-on-failure',
 		screenshot: 'only-on-failure',
 		video: 'retain-on-failure'

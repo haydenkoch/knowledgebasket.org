@@ -213,7 +213,17 @@ export async function getCandidateById(id: string): Promise<ImportCandidateListI
 export async function approveCandidate(
 	id: string,
 	reviewerId: string | null,
-	opts?: { reviewNotes?: string; allowAmbiguous?: boolean }
+	opts?: {
+		reviewNotes?: string;
+		allowAmbiguous?: boolean;
+		/**
+		 * Publish only when the matched listing is live. Automatic approval uses
+		 * this so that a listing someone unpublished or withdrew waits for review
+		 * instead of being republished by a source change. Returns null when it
+		 * declines.
+		 */
+		onlyIfLive?: boolean;
+	}
 ): Promise<ImportedCandidateRow | null> {
 	const includeSourceSnapshot = await hasCanonicalSourceSnapshotColumn();
 	try {
@@ -235,6 +245,10 @@ export async function approveCandidate(
 				throw new Error(
 					'Choose the existing listing this update should apply to before publishing.'
 				);
+			}
+			if (opts?.onlyIfLive && canonical) {
+				const live = await getPublishedRecordById(tx, candidate.coil, canonical.publishedRecordId);
+				if ((live as { status?: unknown } | null)?.status !== 'published') return null;
 			}
 			const published = await publishCandidateRecord(tx, candidate, reviewerId, canonical);
 			const normalized = asRecord(candidate.normalizedData);

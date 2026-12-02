@@ -147,15 +147,23 @@ flag. Anything else goes to review.
 How changes are detected:
 
 - Each run fingerprints every item as the source lists it, before AI
-  enrichment. The link from a published item back to its source stores the
-  fingerprint it was published from.
+  enrichment. Case, images and application links count; whitespace and the
+  organization or venue the site matched do not. The link from a published
+  item back to its source stores the fingerprint it was published from.
+- Items are matched to that link by the source's own item id, or by the item
+  URL when the source gives no id.
 - Same fingerprint: the item is skipped as a duplicate. Different fingerprint:
   a new update candidate is queued. The approved candidate stays as history.
 - An open candidate with the same fingerprint is left as it is, so a
-  `needs_info` note survives reruns. A rejected version is not queued again;
-  a later change to it is.
-- Links published before this existed have no fingerprint. The first run after
-  deploy records one and treats the item as unchanged.
+  `needs_info` note survives reruns. A rejected version is never queued again,
+  even if the source changes and then reverts to it.
+- Changes apply automatically only while the listing is still published. If
+  someone unpublished, rejected or cancelled it, the change waits for review.
+- Events with no date in the source are rejected at import rather than given
+  today's date.
+- Links and open candidates from before this existed have no fingerprint. The
+  first run after deploy records one and treats the item as unchanged, keeping
+  any review state.
 
 ## Alert ownership
 

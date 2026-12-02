@@ -431,7 +431,10 @@ export interface DedupeLookup {
 	byExternalId(sourceId: string, externalId: string): Promise<DedupeMatch | null>;
 	byTitleSimilarity(coil: Coil, title: string, threshold?: number): Promise<DedupeMatch | null>;
 	/** The item this source already published under the same source item id. */
-	bySourceLink?(sourceId: string, sourceItemId: string): Promise<SourceLinkMatch | null>;
+	bySourceLink?(
+		sourceId: string,
+		identity: { sourceItemId: string | null; sourceItemUrl: string | null }
+	): Promise<SourceLinkMatch | null>;
 }
 
 export interface PreviewCandidate {

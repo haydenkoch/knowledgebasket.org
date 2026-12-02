@@ -27,7 +27,8 @@ import {
 	contentFingerprint,
 	createDedupeLookup,
 	normalizeUrl,
-	runDedupeStrategies
+	runDedupeStrategies,
+	sourceChangeHash
 } from './dedupe';
 import { adapterRegistry } from './registry';
 import { createSourceRun, recordSourceRunStage, updateSourceRun } from './source-runs';
@@ -318,11 +319,12 @@ export async function ingestSource(
 					candidatesCreated += 1;
 					if (candidate.dedupe.result === 'update') updatesQueued += 1;
 					if (written.id && shouldAutoApproveCandidate(source, candidate, options)) {
-						await approveCandidate(written.id, null, {
+						const approved = await approveCandidate(written.id, null, {
 							reviewNotes: 'Auto-approved by source-ops scheduler',
-							allowAmbiguous: false
+							allowAmbiguous: false,
+							onlyIfLive: true
 						});
-						autoApprovedCount += 1;
+						if (approved) autoApprovedCount += 1;
 					}
 				}
 			}
@@ -526,7 +528,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 
 	// Fingerprint each item as the source listed it, before AI enrichment, whose
 	// output varies between runs. Change detection compares these.
-	const sourceContentHashes = imaged.records.map((record) => contentFingerprint(record));
+	const sourceContentHashes = imaged.records.map((record) => sourceChangeHash(record));
 
 	const aiEnriched = await executeStage(
 		stages,
@@ -656,7 +658,11 @@ async function buildPreviewCandidates(
 			normalizedData,
 			source.id,
 			dedupeLookup,
-			{ externalId: parsedItem.sourceItemId, sourceContentHash }
+			{
+				externalId: parsedItem.sourceItemId,
+				sourceItemUrl: parsedItem.sourceItemUrl,
+				sourceContentHash
+			}
 		);
 
 		candidates.push({
@@ -711,7 +717,28 @@ async function upsertImportedCandidate(
 		// Same version is already waiting; leave its review state alone.
 		return { id: existing.id, outcome: 'unchanged' };
 	}
-	if (!existing && (await wasRejectedUnchanged(source.id, candidate))) {
+	if (
+		existing &&
+		existing.sourceContentHash === null &&
+		existing.contentFingerprint === candidate.contentFingerprint
+	) {
+		// Queued before change detection and still the same content: record the
+		// version and keep the reviewer's state.
+		await db
+			.update(importedCandidates)
+			.set({ sourceContentHash: candidate.sourceContentHash })
+			.where(
+				and(
+					eq(importedCandidates.id, existing.id),
+					isNull(importedCandidates.sourceContentHash),
+					inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
+				)
+			);
+		return { id: existing.id, outcome: 'unchanged' };
+	}
+	// A version a reviewer rejected never replaces anything, even when the
+	// source reverts to it while a later version is waiting.
+	if (await wasRejectedUnchanged(source.id, candidate)) {
 		return { id: null, outcome: 'skipped' };
 	}
 
@@ -784,7 +811,8 @@ async function findOpenCandidate(sourceId: string, candidate: PreviewCandidate) 
 	const [existing] = await db
 		.select({
 			id: importedCandidates.id,
-			sourceContentHash: importedCandidates.sourceContentHash
+			sourceContentHash: importedCandidates.sourceContentHash,
+			contentFingerprint: importedCandidates.contentFingerprint
 		})
 		.from(importedCandidates)
 		.where(

@@ -228,7 +228,9 @@ function applyTransform(value: unknown, transform: FieldRule['transform']) {
 
 function normalizeEvent(item: ParsedItem): NormalizedEvent {
 	const title = readString(item.fields.title) ?? 'Untitled event';
-	const startDate = parseDateLike(item.fields.date) ?? new Date().toISOString();
+	const startDate = parseDateLike(item.fields.date);
+	// Inventing a date would publish the event on the wrong day.
+	if (!startDate) throw new Error('The source lists no date for this event');
 	const location = readString(item.fields.location);
 	return {
 		coil: 'events',

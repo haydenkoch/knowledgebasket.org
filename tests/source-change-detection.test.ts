@@ -207,6 +207,102 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (data
 		expect((await candidatesOf(source.id)).at(-1)?.dedupeResult).toBe('update');
 	});
 
+	it('keeps a rejected version out even when the source reverts to it', async () => {
+		const source = await insertFundingSource('revert');
+		feeds.set(source.fetchUrl, [grant('c', 'Version A.')]);
+		await pipeline.ingestSource(source.id);
+		const [versionA] = await candidatesOf(source.id);
+		await setStatus(versionA!.id, 'rejected');
+
+		feeds.set(source.fetchUrl, [grant('c', 'Version B.')]);
+		await pipeline.ingestSource(source.id);
+		const [, versionB] = await candidatesOf(source.id);
+		expect(versionB).toMatchObject({ status: 'pending_review' });
+
+		feeds.set(source.fetchUrl, [grant('c', 'Version A.')]);
+		const reverted = await pipeline.ingestSource(source.id);
+		expect(reverted.candidatesCreated).toBe(0);
+		const rows = await candidatesOf(source.id);
+		expect(rows).toHaveLength(2);
+		expect(rows[1]!.sourceContentHash).toBe(versionB!.sourceContentHash);
+	});
+
+	it('keeps the review state of items queued before change detection', async () => {
+		const source = await insertFundingSource('legacy-open');
+		feeds.set(source.fetchUrl, [grant('d', 'Waiting for review.')]);
+		await pipeline.ingestSource(source.id);
+		const [queued] = await candidatesOf(source.id);
+		await database
+			.update(schema.importedCandidates)
+			.set({ sourceContentHash: null, status: 'needs_info', reviewNotes: 'Ask the funder' })
+			.where(eq(schema.importedCandidates.id, queued!.id));
+
+		const run = await pipeline.ingestSource(source.id);
+		expect(run.candidatesCreated).toBe(0);
+		const [row] = await database
+			.select({
+				status: schema.importedCandidates.status,
+				reviewNotes: schema.importedCandidates.reviewNotes,
+				sourceContentHash: schema.importedCandidates.sourceContentHash
+			})
+			.from(schema.importedCandidates)
+			.where(eq(schema.importedCandidates.id, queued!.id));
+		expect(row).toEqual({
+			status: 'needs_info',
+			reviewNotes: 'Ask the funder',
+			sourceContentHash: queued!.sourceContentHash
+		});
+	});
+
+	it('detects changes to items without a source id, and changes in letter case', async () => {
+		const source = await insertFundingSource('no-id');
+		const { id: _id, ...withoutId } = grant('e', 'Apply at the portal.');
+		feeds.set(source.fetchUrl, [withoutId]);
+		await pipeline.ingestSource(source.id);
+		const [created] = await candidatesOf(source.id);
+		await approveCandidate(created!.id, null);
+
+		const unchanged = await pipeline.ingestSource(source.id);
+		expect(unchanged.candidatesCreated).toBe(0);
+
+		feeds.set(source.fetchUrl, [{ ...withoutId, description: 'Apply at the Portal.' }]);
+		const changed = await pipeline.ingestSource(source.id);
+		expect(changed.candidatesCreated).toBe(1);
+		expect((await candidatesOf(source.id)).at(-1)?.dedupeResult).toBe('update');
+	});
+
+	it('does not automatically republish a listing someone unpublished', async () => {
+		const source = await insertFundingSource('withdrawn');
+		feeds.set(source.fetchUrl, [grant('f', 'Before.')]);
+		await pipeline.ingestSource(source.id);
+		const [created] = await candidatesOf(source.id);
+		await approveCandidate(created!.id, null);
+		const [canonical] = await database
+			.select({ publishedRecordId: schema.canonicalRecords.publishedRecordId })
+			.from(schema.canonicalRecords)
+			.where(eq(schema.canonicalRecords.primarySourceId, source.id));
+		await database
+			.update(schema.funding)
+			.set({ status: 'draft' })
+			.where(eq(schema.funding.id, canonical!.publishedRecordId));
+
+		feeds.set(source.fetchUrl, [grant('f', 'After.')]);
+		await pipeline.ingestSource(source.id);
+		const update = (await candidatesOf(source.id)).at(-1)!;
+		expect(update.dedupeResult).toBe('update');
+
+		expect(await approveCandidate(update.id, null, { onlyIfLive: true })).toBeNull();
+		const [listing] = await database
+			.select({ status: schema.funding.status, description: schema.funding.description })
+			.from(schema.funding)
+			.where(eq(schema.funding.id, canonical!.publishedRecordId));
+		expect(listing).toEqual({ status: 'draft', description: 'Before.' });
+		const [still] = await candidatesOf(source.id).then((rows) =>
+			rows.filter((row) => row.id === update.id)
+		);
+		expect(still!.status).toBe('pending_review');
+	});
+
 	describe('shouldAutoApproveCandidate', () => {
 		const trusted = {
 			autoApprove: true,

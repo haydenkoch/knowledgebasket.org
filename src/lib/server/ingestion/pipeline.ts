@@ -293,9 +293,11 @@ export async function ingestSource(
 			let candidatesCreated = 0;
 			let updatesQueued = 0;
 			if (batchId) {
-				await options.assertLockHeld?.();
 				for (const candidate of preview.candidates) {
 					if (candidate.dedupe.result === 'duplicate') continue;
+					// Checked per candidate, so a run that loses its lock stops within
+					// one candidate's writes rather than finishing the whole batch.
+					await options.assertLockHeld?.();
 					const candidateId = await upsertImportedCandidate(source, batchId, candidate);
 					candidatesCreated += 1;
 					if (candidate.dedupe.result === 'update') updatesQueued += 1;
@@ -309,6 +311,7 @@ export async function ingestSource(
 				}
 			}
 
+			await options.assertLockHeld?.();
 			await db
 				.update(importBatches)
 				.set({

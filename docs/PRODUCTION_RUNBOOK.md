@@ -80,12 +80,16 @@ After seeding published content:
 
 Create a second service in the same Railway project from this repository:
 
-1. Settings → Deploy → Custom start command: `pnpm source-ops:run-due`
-2. Settings → Deploy → Cron schedule: `*/15 * * * *`
-3. Variables:
+1. Settings → Config-as-code → path: `/railway.cron.toml`. This step is
+   required. Railway config files override dashboard settings, and the default
+   `railway.toml` would start the web app and run migrations. The cron file
+   sets the start command (`node scripts/trigger-run-due.mjs`), the schedule
+   (`*/15 * * * *`), no pre-deploy command and no build.
+2. Variables:
    - `SOURCE_OPS_URL`: the public app URL, for example `https://knowledgebasket.org`
    - `SOURCE_OPS_SECRET`: a reference to the web service's `SOURCE_OPS_SECRET`
-4. Leave the pre-deploy command empty, so the cron service never runs migrations.
+3. After the first deploy, check that the service shows the cron schedule and
+   that its logs show `run-due complete` or `Skipped`.
 
 Each run exits 0 when the pass finished or another pass was already running,
 and 1 otherwise, so failed runs show up in the service's deploy history.

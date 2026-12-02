@@ -111,7 +111,7 @@ export async function runDueSources(options?: {
 			const triggerRunId = randomRunId();
 			const startedAt = new Date();
 
-			const locked = await withAdvisoryLock(RUN_DUE_LOCK_KEY, async () => {
+			const locked = await withAdvisoryLock(RUN_DUE_LOCK_KEY, async (passLock) => {
 				const staleRunsClosed = await sweepStaleRuns(
 					new Date(startedAt.getTime() - STALE_RUN_AGE_MS)
 				);
@@ -124,6 +124,9 @@ export async function runDueSources(options?: {
 						deferredForBudget = dueSources.length - results.length;
 						break;
 					}
+					// Without the pass lock a second pass may already be running, so
+					// stop instead of racing it through the same selection.
+					await passLock.assertHeld();
 					results.push(
 						await runSourceNow(source.id, trigger, {
 							triggerRunId,

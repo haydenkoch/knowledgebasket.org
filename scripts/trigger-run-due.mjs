@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Trigger one scheduled source-ops pass. Run by the Railway cron service.
+// Trigger one scheduled source-ops pass. Run by the Railway cron service
+// (see railway.cron.toml). Uses only Node built-ins, so it needs no install.
 //
 // Env:
 //   SOURCE_OPS_URL     Base URL of the app, e.g. https://knowledgebasket.org
@@ -9,6 +10,9 @@
 // Exit codes: 0 when the pass ran or another pass was already running,
 // 1 on any other failure, so Railway marks the cron run as failed.
 
+import http from 'node:http';
+import https from 'node:https';
+
 const baseUrl = (process.env.SOURCE_OPS_URL || process.env.ORIGIN || '').trim().replace(/\/+$/, '');
 const secret = (process.env.SOURCE_OPS_SECRET || '').trim();
 
@@ -17,25 +21,49 @@ if (!baseUrl || !secret) {
 	process.exit(1);
 }
 
-// The server stops starting new sources after 10 minutes; allow the last one to finish.
+// The server answers only after the pass finishes. It stops starting new
+// sources after 10 minutes; allow the last one to finish. Built-in fetch
+// would give up after 5 minutes waiting for response headers, so this uses
+// node:http, whose only limit is the idle timeout set here.
 const TIMEOUT_MS = 15 * 60 * 1000;
 
-try {
-	const response = await fetch(`${baseUrl}/api/source-ops/run-due`, {
-		method: 'POST',
-		headers: { 'x-source-ops-secret': secret },
-		signal: AbortSignal.timeout(TIMEOUT_MS)
+function post(url) {
+	return new Promise((resolve, reject) => {
+		const client = url.protocol === 'https:' ? https : http;
+		const request = client.request(
+			url,
+			{ method: 'POST', headers: { 'x-source-ops-secret': secret, 'content-length': 0 } },
+			(response) => {
+				let text = '';
+				response.setEncoding('utf8');
+				response.on('data', (chunk) => (text += chunk));
+				response.on('end', () => resolve({ status: response.statusCode ?? 0, text }));
+				response.on('error', reject);
+			}
+		);
+		request.setTimeout(TIMEOUT_MS, () =>
+			request.destroy(new Error(`no response after ${TIMEOUT_MS / 60000} minutes`))
+		);
+		request.on('error', reject);
+		request.end();
 	});
-	const body = await response.json().catch(() => null);
+}
 
-	if (response.status === 409) {
+try {
+	const { status, text } = await post(new URL(`${baseUrl}/api/source-ops/run-due`));
+	let body = null;
+	try {
+		body = JSON.parse(text);
+	} catch {
+		// Leave body null; the status decides the outcome.
+	}
+
+	if (status === 409) {
 		console.log('Skipped: another source-ops pass is already running.');
 		process.exit(0);
 	}
-	if (!response.ok || !body?.ok) {
-		console.error(
-			`run-due failed with HTTP ${response.status}: ${body?.error ?? 'no error message'}`
-		);
+	if (status < 200 || status >= 300 || !body?.ok) {
+		console.error(`run-due failed with HTTP ${status}: ${body?.error ?? 'no error message'}`);
 		process.exit(1);
 	}
 

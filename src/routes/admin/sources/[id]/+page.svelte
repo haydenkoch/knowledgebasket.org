@@ -11,6 +11,11 @@
 	import StatusBadge from '$lib/components/organisms/admin/StatusBadge.svelte';
 	import HealthBadge from '$lib/components/organisms/admin/HealthBadge.svelte';
 	import { friendly, ingestionLabel, dedupeLabel } from '$lib/admin/labels.js';
+	import {
+		publishingLabel,
+		publishingModeOf,
+		publishingModes
+	} from '$lib/admin/source-publishing.js';
 	import { ArrowRight, History, Save } from '@lucide/svelte';
 	import type { PageData } from './$types';
 
@@ -408,24 +413,31 @@
 						</Field.Field>
 					</div>
 
+					<fieldset class="space-y-2 text-sm" aria-describedby="publishing-hint">
+						<legend class="mb-2 font-medium">Publishing</legend>
+						{#each publishingModes as mode (mode.value)}
+							<label class="flex items-center gap-2">
+								<input
+									type="radio"
+									name="publishing"
+									value={mode.value}
+									checked={publishingModeOf(data.source) === mode.value}
+								/>
+								<span>{mode.label}</span>
+							</label>
+						{/each}
+						<p id="publishing-hint" class="text-[var(--mid)]">
+							Automatic publishing needs a confidence score of 4 or 5. Items the checks flag still
+							go to review, and changes leave alone any field someone edited on the site.
+						</p>
+					</fieldset>
+
 					<div class="grid gap-3 text-sm md:grid-cols-2">
 						<label
 							class="flex items-center gap-2 rounded-lg border border-[color:var(--rule)] px-3 py-2"
 						>
 							<input type="checkbox" name="enabled" checked={data.source.enabled} />
 							<span>Enabled</span>
-						</label>
-						<label
-							class="flex items-center gap-2 rounded-lg border border-[color:var(--rule)] px-3 py-2"
-						>
-							<input type="checkbox" name="reviewRequired" checked={data.source.reviewRequired} />
-							<span>Review required</span>
-						</label>
-						<label
-							class="flex items-center gap-2 rounded-lg border border-[color:var(--rule)] px-3 py-2"
-						>
-							<input type="checkbox" name="autoApprove" checked={data.source.autoApprove} />
-							<span>Auto-approve</span>
 						</label>
 						<label
 							class="flex items-center gap-2 rounded-lg border border-[color:var(--rule)] px-3 py-2"
@@ -648,12 +660,8 @@
 						<span class="font-medium">{data.source.enabled ? 'Yes' : 'No'}</span>
 					</div>
 					<div class="flex items-center justify-between gap-3">
-						<span>Review required</span>
-						<span class="font-medium">{data.source.reviewRequired ? 'Yes' : 'No'}</span>
-					</div>
-					<div class="flex items-center justify-between gap-3">
-						<span>Auto approve</span>
-						<span class="font-medium">{data.source.autoApprove ? 'Yes' : 'No'}</span>
+						<span>Publishing</span>
+						<span class="text-right font-medium">{publishingLabel(data.source)}</span>
 					</div>
 					<div class="flex items-center justify-between gap-3">
 						<span>Quarantined</span>

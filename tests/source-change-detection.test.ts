@@ -1,0 +1,291 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (database)', () => {
+	type Pipeline = typeof import('../src/lib/server/ingestion/pipeline');
+	type Schema = typeof import('../src/lib/server/db/schema');
+	let pipeline: Pipeline;
+	let schema: Schema;
+	let approveCandidate: (typeof import('../src/lib/server/import-candidates'))['approveCandidate'];
+	let database: (typeof import('../src/lib/server/db'))['db'];
+	let eq: (typeof import('drizzle-orm'))['eq'];
+	let inArray: (typeof import('drizzle-orm'))['inArray'];
+
+	const tag = `change-test-${Date.now()}`;
+	const sourceIds: string[] = [];
+	const feeds = new Map<string, unknown[]>();
+
+	beforeAll(async () => {
+		pipeline = await import('../src/lib/server/ingestion/pipeline');
+		schema = await import('../src/lib/server/db/schema');
+		({ approveCandidate } = await import('../src/lib/server/import-candidates'));
+		({ db: database } = await import('../src/lib/server/db'));
+		({ eq, inArray } = await import('drizzle-orm'));
+
+		// AI enrichment is non-deterministic and would call out; keep it off.
+		vi.stubEnv('OPENAI_API_KEY', '');
+		// Serve the test feeds; everything else (Meilisearch) goes to the real fetch.
+		const realFetch = globalThis.fetch;
+		vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+			const href = input instanceof Request ? input.url : input.toString();
+			const url = new URL(href);
+			if (url.hostname !== 'feed.example.invalid') return realFetch(input, init);
+			const items = feeds.get(`${url.origin}${url.pathname}`);
+			if (!items) return new Response('not found', { status: 404 });
+			return new Response(JSON.stringify({ items }), {
+				status: 200,
+				headers: { 'content-type': 'application/json' }
+			});
+		});
+	});
+
+	afterEach(() => {
+		feeds.clear();
+	});
+
+	afterAll(async () => {
+		vi.unstubAllGlobals();
+		vi.unstubAllEnvs();
+		if (!sourceIds.length) return;
+		const canonical = await database
+			.select({
+				id: schema.canonicalRecords.id,
+				publishedRecordId: schema.canonicalRecords.publishedRecordId
+			})
+			.from(schema.canonicalRecords)
+			.where(inArray(schema.canonicalRecords.primarySourceId, sourceIds));
+		await database.delete(schema.sources).where(inArray(schema.sources.id, sourceIds));
+		if (canonical.length) {
+			await database.delete(schema.funding).where(
+				inArray(
+					schema.funding.id,
+					canonical.map((row) => row.publishedRecordId)
+				)
+			);
+			await database.delete(schema.canonicalRecords).where(
+				inArray(
+					schema.canonicalRecords.id,
+					canonical.map((row) => row.id)
+				)
+			);
+		}
+	});
+
+	async function insertFundingSource(suffix: string) {
+		const fetchUrl = `https://feed.example.invalid/${tag}/${suffix}`;
+		const [row] = await database
+			.insert(schema.sources)
+			.values({
+				name: `${tag} ${suffix}`,
+				slug: `${tag}-${suffix}`,
+				sourceUrl: fetchUrl,
+				fetchUrl,
+				adapterType: 'api_json',
+				adapterConfig: { items_path: 'items' },
+				coils: ['funding'],
+				status: 'active',
+				enabled: true
+			})
+			.returning({ id: schema.sources.id });
+		sourceIds.push(row!.id);
+		return { id: row!.id, fetchUrl };
+	}
+
+	function grant(suffix: string, description: string) {
+		return {
+			id: `grant-${suffix}`,
+			title: `${tag} grant ${suffix}`,
+			description,
+			url: `https://funder.example.invalid/${tag}/${suffix}`,
+			organization: 'Example Foundation',
+			deadline: '2099-06-30'
+		};
+	}
+
+	async function candidatesOf(sourceId: string) {
+		return database
+			.select({
+				id: schema.importedCandidates.id,
+				status: schema.importedCandidates.status,
+				dedupeResult: schema.importedCandidates.dedupeResult,
+				sourceContentHash: schema.importedCandidates.sourceContentHash
+			})
+			.from(schema.importedCandidates)
+			.where(eq(schema.importedCandidates.sourceId, sourceId))
+			.orderBy(schema.importedCandidates.importedAt);
+	}
+
+	async function linkOf(sourceId: string) {
+		const [link] = await database
+			.select({
+				id: schema.sourceRecordLinks.id,
+				contentHash: schema.sourceRecordLinks.contentHash
+			})
+			.from(schema.sourceRecordLinks)
+			.where(eq(schema.sourceRecordLinks.sourceId, sourceId));
+		return link;
+	}
+
+	async function setStatus(id: string, status: 'needs_info' | 'rejected') {
+		await database
+			.update(schema.importedCandidates)
+			.set({ status })
+			.where(eq(schema.importedCandidates.id, id));
+	}
+
+	it('queues a changed item as an update and leaves unchanged or rejected versions alone', async () => {
+		const source = await insertFundingSource('lifecycle');
+		feeds.set(source.fetchUrl, [grant('a', 'First description.')]);
+
+		const first = await pipeline.ingestSource(source.id);
+		expect(first.candidatesCreated).toBe(1);
+		const [created] = await candidatesOf(source.id);
+		expect(created).toMatchObject({ status: 'pending_review', dedupeResult: 'new' });
+		expect(created!.sourceContentHash).toBeTruthy();
+
+		await approveCandidate(created!.id, null);
+		expect((await linkOf(source.id))?.contentHash).toBe(created!.sourceContentHash);
+
+		// Unchanged: a duplicate, nothing new to review.
+		const unchanged = await pipeline.ingestSource(source.id);
+		expect(unchanged.candidatesCreated).toBe(0);
+		expect(await candidatesOf(source.id)).toHaveLength(1);
+
+		// Changed: a new open row; the approved row stays as history.
+		feeds.set(source.fetchUrl, [grant('a', 'Second description.')]);
+		const changed = await pipeline.ingestSource(source.id);
+		expect(changed.candidatesCreated).toBe(1);
+		const afterChange = await candidatesOf(source.id);
+		expect(afterChange).toHaveLength(2);
+		expect(afterChange[0]!.status).toBe('auto_approved');
+		expect(afterChange[1]).toMatchObject({ status: 'pending_review', dedupeResult: 'update' });
+		expect(afterChange[1]!.sourceContentHash).not.toBe(created!.sourceContentHash);
+
+		// The same change again keeps the reviewer's needs_info state.
+		await setStatus(afterChange[1]!.id, 'needs_info');
+		const repeated = await pipeline.ingestSource(source.id);
+		expect(repeated.candidatesCreated).toBe(0);
+		const afterRepeat = await candidatesOf(source.id);
+		expect(afterRepeat).toHaveLength(2);
+		expect(afterRepeat[1]!.status).toBe('needs_info');
+
+		// A rejected version does not come back.
+		await setStatus(afterChange[1]!.id, 'rejected');
+		const rejected = await pipeline.ingestSource(source.id);
+		expect(rejected.candidatesCreated).toBe(0);
+		expect(await candidatesOf(source.id)).toHaveLength(2);
+
+		// A further change does.
+		feeds.set(source.fetchUrl, [grant('a', 'Third description.')]);
+		const third = await pipeline.ingestSource(source.id);
+		expect(third.candidatesCreated).toBe(1);
+		const afterThird = await candidatesOf(source.id);
+		expect(afterThird).toHaveLength(3);
+		expect(afterThird[2]).toMatchObject({ status: 'pending_review', dedupeResult: 'update' });
+	});
+
+	it('records a baseline for links published before change detection', async () => {
+		const source = await insertFundingSource('legacy');
+		feeds.set(source.fetchUrl, [grant('b', 'Original description.')]);
+
+		await pipeline.ingestSource(source.id);
+		const [created] = await candidatesOf(source.id);
+		await approveCandidate(created!.id, null);
+
+		const link = await linkOf(source.id);
+		await database
+			.update(schema.sourceRecordLinks)
+			.set({ contentHash: null })
+			.where(eq(schema.sourceRecordLinks.id, link!.id));
+
+		const run = await pipeline.ingestSource(source.id);
+		expect(run.candidatesCreated).toBe(0);
+		expect((await linkOf(source.id))?.contentHash).toBe(created!.sourceContentHash);
+
+		feeds.set(source.fetchUrl, [grant('b', 'Edited description.')]);
+		const changed = await pipeline.ingestSource(source.id);
+		expect(changed.candidatesCreated).toBe(1);
+		expect((await candidatesOf(source.id)).at(-1)?.dedupeResult).toBe('update');
+	});
+
+	describe('shouldAutoApproveCandidate', () => {
+		const trusted = {
+			autoApprove: true,
+			reviewRequired: false,
+			autoApplyUpdates: false,
+			confidenceScore: 5
+		};
+		const on = { enableAutoApprove: true };
+
+		function candidate(
+			overrides: {
+				result?: 'new' | 'update' | 'duplicate' | 'ambiguous';
+				sourceLink?: { id: string; contentHash: string | null } | null;
+				overall?: number;
+				flags?: Array<{ code: string; severity: 'info' | 'warning' | 'error' }>;
+			} = {}
+		) {
+			return {
+				dedupe: {
+					result: overrides.result ?? 'new',
+					matches: [],
+					sourceLink: overrides.sourceLink ?? null
+				},
+				confidence: { overall: overrides.overall ?? 0.9 },
+				qualityFlags: overrides.flags ?? []
+			} as unknown as Parameters<Pipeline['shouldAutoApproveCandidate']>[1];
+		}
+
+		it('publishes new items from a trusted source', () => {
+			expect(pipeline.shouldAutoApproveCandidate(trusted, candidate(), on)).toBe(true);
+			expect(pipeline.shouldAutoApproveCandidate(trusted, candidate(), {})).toBe(false);
+			expect(
+				pipeline.shouldAutoApproveCandidate({ ...trusted, confidenceScore: 3 }, candidate(), on)
+			).toBe(false);
+			expect(pipeline.shouldAutoApproveCandidate(trusted, candidate({ overall: 0.5 }), on)).toBe(
+				false
+			);
+		});
+
+		it('sends flagged items to review', () => {
+			expect(
+				pipeline.shouldAutoApproveCandidate(
+					trusted,
+					candidate({ flags: [{ code: 'ai_detected_conflict', severity: 'warning' }] }),
+					on
+				)
+			).toBe(false);
+			expect(
+				pipeline.shouldAutoApproveCandidate(
+					trusted,
+					candidate({ flags: [{ code: 'anything', severity: 'error' }] }),
+					on
+				)
+			).toBe(false);
+		});
+
+		it('applies updates only to the source’s own items when allowed', () => {
+			const ownLink = { id: 'link', contentHash: 'old' };
+			expect(
+				pipeline.shouldAutoApproveCandidate(
+					trusted,
+					candidate({ result: 'update', sourceLink: ownLink }),
+					on
+				)
+			).toBe(false);
+			const applyUpdates = { ...trusted, autoApplyUpdates: true };
+			expect(
+				pipeline.shouldAutoApproveCandidate(
+					applyUpdates,
+					candidate({ result: 'update', sourceLink: ownLink }),
+					on
+				)
+			).toBe(true);
+			expect(
+				pipeline.shouldAutoApproveCandidate(applyUpdates, candidate({ result: 'update' }), on)
+			).toBe(false);
+			expect(
+				pipeline.shouldAutoApproveCandidate(applyUpdates, candidate({ result: 'ambiguous' }), on)
+			).toBe(false);
+		});
+	});
+});

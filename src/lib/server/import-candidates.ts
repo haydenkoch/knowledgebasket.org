@@ -341,6 +341,7 @@ export async function approveCandidate(
 					sourceItemId: candidate.sourceItemId,
 					sourceItemUrl: candidate.sourceItemUrl,
 					sourceAttribution: candidate.sourceAttribution,
+					contentHash: candidate.sourceContentHash,
 					lastSeenAt: new Date(),
 					lastSyncAt: new Date(),
 					isPrimary: (canonical.primarySourceId ?? candidate.sourceId) === candidate.sourceId
@@ -351,6 +352,9 @@ export async function approveCandidate(
 						sourceItemId: candidate.sourceItemId,
 						sourceItemUrl: candidate.sourceItemUrl,
 						sourceAttribution: candidate.sourceAttribution,
+						// The version now published, so the next run can tell whether
+						// the source changed it again.
+						contentHash: candidate.sourceContentHash,
 						lastSeenAt: new Date(),
 						lastSyncAt: new Date(),
 						isPrimary: (canonical.primarySourceId ?? candidate.sourceId) === candidate.sourceId

@@ -238,6 +238,8 @@ export const sources = pgTable(
 		attributionText: text('attribution_text'),
 		reviewRequired: boolean('review_required').notNull().default(true),
 		autoApprove: boolean('auto_approve').notNull().default(false),
+		/** With autoApprove, also publish changes to items this source already published. */
+		autoApplyUpdates: boolean('auto_apply_updates').notNull().default(false),
 		confidenceScore: integer('confidence_score'),
 		riskProfile: jsonb('risk_profile').notNull().default({
 			freshness: 'medium',
@@ -483,6 +485,11 @@ export const importedCandidates = pgTable(
 			onDelete: 'set null'
 		}),
 		contentFingerprint: text('content_fingerprint'),
+		/**
+		 * Fingerprint of the item as the source listed it, before AI enrichment.
+		 * Stable between runs, so it shows whether the source changed the item.
+		 */
+		sourceContentHash: text('source_content_hash'),
 		sourceAttribution: text('source_attribution'),
 		reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
 		reviewedBy: text('reviewed_by').references(() => user.id, { onDelete: 'set null' }),
@@ -503,13 +510,17 @@ export const importedCandidates = pgTable(
 		expiresAt: timestamp('expires_at', { withTimezone: true })
 	},
 	(t) => [
-		uniqueIndex('imported_candidates_source_item_active_unique')
+		// One open review item per source item and per content. Approved rows are
+		// history: a later change from the source becomes a new open row.
+		uniqueIndex('imported_candidates_source_item_open_unique')
 			.on(t.sourceId, t.sourceItemId)
-			.where(sql`${t.sourceItemId} is not null and ${t.status} not in ('rejected', 'archived')`),
-		uniqueIndex('imported_candidates_fingerprint_active_unique')
+			.where(
+				sql`${t.sourceItemId} is not null and ${t.status} in ('pending_review', 'needs_info')`
+			),
+		uniqueIndex('imported_candidates_fingerprint_open_unique')
 			.on(t.coil, t.contentFingerprint)
 			.where(
-				sql`${t.contentFingerprint} is not null and ${t.status} not in ('rejected', 'archived')`
+				sql`${t.contentFingerprint} is not null and ${t.status} in ('pending_review', 'needs_info')`
 			),
 		index('imported_candidates_review_queue_idx')
 			.on(t.coil, t.priority.desc(), t.importedAt)
@@ -539,6 +550,8 @@ export const sourceRecordLinks = pgTable(
 		sourceItemId: text('source_item_id'),
 		sourceItemUrl: text('source_item_url'),
 		sourceAttribution: text('source_attribution'),
+		/** sourceContentHash of the version last published from this source. */
+		contentHash: text('content_hash'),
 		lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
 		lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
 		isPrimary: boolean('is_primary').notNull().default(false),

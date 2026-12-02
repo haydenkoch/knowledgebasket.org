@@ -1,7 +1,13 @@
 import * as Sentry from '@sentry/sveltekit';
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
-import { importBatches, importedCandidates, sourceFetchLog, sources } from '$lib/server/db/schema';
+import {
+	importBatches,
+	importedCandidates,
+	sourceFetchLog,
+	sourceRecordLinks,
+	sources
+} from '$lib/server/db/schema';
 import { suggestOrganizationMatches } from '$lib/server/organizations';
 import { getSourceById } from '$lib/server/sources';
 import { suggestVenueMatches } from '$lib/server/venues';
@@ -104,12 +110,19 @@ export async function findConfirmedListings(
 	return { jobs: [...confirmed.jobs], funding: [...confirmed.funding] };
 }
 
-const ACTIVE_IMPORTED_CANDIDATE_STATUSES = [
-	'pending_review',
-	'needs_info',
-	'approved',
-	'auto_approved'
-] as const;
+/** Candidates still waiting on a reviewer. Matches the open-item unique indexes. */
+const OPEN_CANDIDATE_STATUSES = ['pending_review', 'needs_info'] as const;
+
+/**
+ * Quality flags that send an item to review even from a trusted source: any
+ * error, plus warnings where the import or AI enrichment disagreed with itself.
+ */
+const AUTO_PUBLISH_BLOCKING_FLAGS: ReadonlySet<string> = new Set([
+	'detail_enrichment_failed',
+	'conflicting_dates',
+	'ai_detected_conflict',
+	'low_confidence'
+]);
 
 export async function previewSource(sourceId: string): Promise<IngestionPreviewResult> {
 	return Sentry.startSpan(
@@ -293,16 +306,19 @@ export async function ingestSource(
 			let candidatesCreated = 0;
 			let updatesQueued = 0;
 			if (batchId) {
+				await options.assertLockHeld?.();
+				await touchSourceLinks(preview.candidates, now);
 				for (const candidate of preview.candidates) {
 					if (candidate.dedupe.result === 'duplicate') continue;
 					// Checked per candidate, so a run that loses its lock stops within
 					// one candidate's writes rather than finishing the whole batch.
 					await options.assertLockHeld?.();
-					const candidateId = await upsertImportedCandidate(source, batchId, candidate);
+					const written = await upsertImportedCandidate(source, batchId, candidate);
+					if (written.outcome !== 'created' && written.outcome !== 'refreshed') continue;
 					candidatesCreated += 1;
 					if (candidate.dedupe.result === 'update') updatesQueued += 1;
-					if (candidateId && shouldAutoApproveCandidate(source, candidate, options)) {
-						await approveCandidate(candidateId, null, {
+					if (written.id && shouldAutoApproveCandidate(source, candidate, options)) {
+						await approveCandidate(written.id, null, {
 							reviewNotes: 'Auto-approved by source-ops scheduler',
 							allowAmbiguous: false
 						});
@@ -508,6 +524,10 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		})
 	);
 
+	// Fingerprint each item as the source listed it, before AI enrichment, whose
+	// output varies between runs. Change detection compares these.
+	const sourceContentHashes = imaged.records.map((record) => contentFingerprint(record));
+
 	const aiEnriched = await executeStage(
 		stages,
 		'ai_enrich',
@@ -584,7 +604,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		stages,
 		'dedupe',
 		async () =>
-			buildPreviewCandidates(source, parseResult.items, flagged.records, {
+			buildPreviewCandidates(source, parseResult.items, flagged.records, sourceContentHashes, {
 				fieldProvenance: flagged.fieldProvenance,
 				urlRoles: flagged.urlRoles,
 				imageCandidates: flagged.imageCandidates,
@@ -619,6 +639,7 @@ async function buildPreviewCandidates(
 	source: SourceRecord,
 	parsedItems: ParsedItem[],
 	normalizedRecords: NormalizedRecord[],
+	sourceContentHashes: string[],
 	artifacts: Omit<CandidateArtifacts, 'records'>
 ): Promise<PreviewCandidate[]> {
 	const dedupeLookup = createDedupeLookup();
@@ -628,13 +649,14 @@ async function buildPreviewCandidates(
 		const normalizedData = normalizedRecords[index]!;
 		const parsedItem = parsedItems[index]!;
 		const fingerprint = contentFingerprint(normalizedData);
+		const sourceContentHash = sourceContentHashes[index] ?? fingerprint;
 		const key = compositeKey(normalizedData);
 		const dedupe = await runDedupeStrategies(
 			source.dedupeStrategies,
 			normalizedData,
 			source.id,
 			dedupeLookup,
-			{ externalId: parsedItem.sourceItemId }
+			{ externalId: parsedItem.sourceItemId, sourceContentHash }
 		);
 
 		candidates.push({
@@ -644,6 +666,7 @@ async function buildPreviewCandidates(
 			sourceItemId: parsedItem.sourceItemId,
 			sourceItemUrl: parsedItem.sourceItemUrl,
 			contentFingerprint: fingerprint,
+			sourceContentHash,
 			compositeKeyRaw: key.raw,
 			compositeKeyHash: key.hash,
 			dedupe,
@@ -667,12 +690,30 @@ async function buildPreviewCandidates(
 	return candidates;
 }
 
+type CandidateWrite = {
+	id: string | null;
+	/**
+	 * created: a new open review item. refreshed: an open item replaced by a
+	 * changed version. unchanged: the open item already has this version.
+	 * skipped: a reviewer rejected this version, or another source's open item
+	 * has the same content.
+	 */
+	outcome: 'created' | 'refreshed' | 'unchanged' | 'skipped';
+};
+
 async function upsertImportedCandidate(
 	source: SourceRecord,
 	batchId: string,
 	candidate: PreviewCandidate
-): Promise<string> {
-	const existing = await findActiveCandidate(source.id, candidate);
+): Promise<CandidateWrite> {
+	const existing = await findOpenCandidate(source.id, candidate);
+	if (existing && existing.sourceContentHash === candidate.sourceContentHash) {
+		// Same version is already waiting; leave its review state alone.
+		return { id: existing.id, outcome: 'unchanged' };
+	}
+	if (!existing && (await wasRejectedUnchanged(source.id, candidate))) {
+		return { id: null, outcome: 'skipped' };
+	}
 
 	const values = {
 		sourceId: source.id,
@@ -688,6 +729,7 @@ async function upsertImportedCandidate(
 		dedupeStrategyUsed: candidate.dedupe.strategyUsed,
 		matchedCanonicalId: candidate.dedupe.match?.canonicalRecordId ?? null,
 		contentFingerprint: candidate.contentFingerprint,
+		sourceContentHash: candidate.sourceContentHash,
 		sourceAttribution: candidate.sourceAttribution,
 		reviewedAt: null,
 		reviewedBy: null,
@@ -704,53 +746,120 @@ async function upsertImportedCandidate(
 	};
 
 	if (existing) {
-		const [updated] = await db
-			.update(importedCandidates)
-			.set(values)
-			.where(eq(importedCandidates.id, existing.id))
-			.returning({ id: importedCandidates.id });
-		return updated?.id ?? existing.id;
+		try {
+			const [updated] = await db
+				.update(importedCandidates)
+				.set(values)
+				.where(
+					and(
+						eq(importedCandidates.id, existing.id),
+						inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
+					)
+				)
+				.returning({ id: importedCandidates.id });
+			// A reviewer closed it meanwhile; the next run sees the new state.
+			return updated ? { id: updated.id, outcome: 'refreshed' } : { id: null, outcome: 'skipped' };
+		} catch (error) {
+			if (isUniqueViolation(error)) return { id: null, outcome: 'skipped' };
+			throw error;
+		}
 	}
 
-	const [created] = await db.insert(importedCandidates).values(values).returning({
-		id: importedCandidates.id
-	});
-	return created?.id ?? '';
+	// The open-item unique indexes turn a same-content item already queued by
+	// another source, or a concurrent insert, into a no-op.
+	const [created] = await db
+		.insert(importedCandidates)
+		.values(values)
+		.onConflictDoNothing()
+		.returning({ id: importedCandidates.id });
+	return created ? { id: created.id, outcome: 'created' } : { id: null, outcome: 'skipped' };
 }
 
-async function findActiveCandidate(sourceId: string, candidate: PreviewCandidate) {
-	const conditions = [];
-	if (candidate.sourceItemId) {
-		conditions.push(
-			and(
-				eq(importedCandidates.sourceId, sourceId),
-				eq(importedCandidates.sourceItemId, candidate.sourceItemId)
-			)
-		);
-	}
-	if (candidate.contentFingerprint) {
-		conditions.push(
-			and(
-				eq(importedCandidates.coil, candidate.normalizedData.coil),
-				eq(importedCandidates.contentFingerprint, candidate.contentFingerprint)
-			)
-		);
-	}
-
-	if (conditions.length === 0) return null;
+/** This source's item still waiting for review, matched by item id, else by content. */
+async function findOpenCandidate(sourceId: string, candidate: PreviewCandidate) {
+	const identity = candidate.sourceItemId
+		? eq(importedCandidates.sourceItemId, candidate.sourceItemId)
+		: eq(importedCandidates.contentFingerprint, candidate.contentFingerprint);
 
 	const [existing] = await db
-		.select({ id: importedCandidates.id })
+		.select({
+			id: importedCandidates.id,
+			sourceContentHash: importedCandidates.sourceContentHash
+		})
 		.from(importedCandidates)
 		.where(
 			and(
-				or(...conditions)!,
-				inArray(importedCandidates.status, [...ACTIVE_IMPORTED_CANDIDATE_STATUSES])
+				eq(importedCandidates.sourceId, sourceId),
+				identity,
+				inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
 			)
 		)
 		.limit(1);
 
 	return existing ?? null;
+}
+
+/** A reviewer already rejected this exact version from this source. */
+async function wasRejectedUnchanged(sourceId: string, candidate: PreviewCandidate) {
+	const identity = candidate.sourceItemId
+		? eq(importedCandidates.sourceItemId, candidate.sourceItemId)
+		: eq(importedCandidates.contentFingerprint, candidate.contentFingerprint);
+	// Rows rejected before change detection have no source hash; their
+	// fingerprint still matches when the source has no AI enrichment.
+	const sameVersion = or(
+		eq(importedCandidates.sourceContentHash, candidate.sourceContentHash),
+		and(
+			isNull(importedCandidates.sourceContentHash),
+			eq(importedCandidates.contentFingerprint, candidate.contentFingerprint)
+		)
+	)!;
+
+	const [rejected] = await db
+		.select({ id: importedCandidates.id })
+		.from(importedCandidates)
+		.where(
+			and(
+				eq(importedCandidates.sourceId, sourceId),
+				eq(importedCandidates.status, 'rejected'),
+				identity,
+				sameVersion
+			)
+		)
+		.limit(1);
+
+	return Boolean(rejected);
+}
+
+function isUniqueViolation(error: unknown): boolean {
+	const code = (error as { code?: string; cause?: { code?: string } } | null)?.code;
+	const causeCode = (error as { cause?: { code?: string } } | null)?.cause?.code;
+	return code === '23505' || causeCode === '23505';
+}
+
+/**
+ * Record that this run saw the items the source already published. Links made
+ * before change detection take the current version as their baseline, so a
+ * later change shows up as an update.
+ */
+async function touchSourceLinks(candidates: PreviewCandidate[], now: Date) {
+	const seen: string[] = [];
+	for (const candidate of candidates) {
+		const link = candidate.dedupe.sourceLink;
+		if (!link) continue;
+		seen.push(link.id);
+		if (!link.contentHash && candidate.dedupe.result === 'duplicate') {
+			await db
+				.update(sourceRecordLinks)
+				.set({ contentHash: candidate.sourceContentHash })
+				.where(and(eq(sourceRecordLinks.id, link.id), isNull(sourceRecordLinks.contentHash)));
+		}
+	}
+	if (seen.length > 0) {
+		await db
+			.update(sourceRecordLinks)
+			.set({ lastSeenAt: now })
+			.where(inArray(sourceRecordLinks.id, seen));
+	}
 }
 
 async function classifyLinkArtifacts(
@@ -1315,18 +1424,31 @@ function buildBatchErrors(
 	];
 }
 
-function shouldAutoApproveCandidate(
-	source: SourceRecord,
-	candidate: PreviewCandidate,
-	options: IngestionExecutionOptions
-) {
-	return Boolean(
-		options.enableAutoApprove &&
-		source.autoApprove &&
-		!source.reviewRequired &&
-		(source.confidenceScore ?? 0) >= 4 &&
-		candidate.dedupe.result === 'new' &&
-		(candidate.confidence.overall ?? 0) >= 0.82
+export function shouldAutoApproveCandidate(
+	source: Pick<
+		SourceRecord,
+		'autoApprove' | 'reviewRequired' | 'autoApplyUpdates' | 'confidenceScore'
+	>,
+	candidate: Pick<PreviewCandidate, 'dedupe' | 'confidence' | 'qualityFlags'>,
+	options: Pick<IngestionExecutionOptions, 'enableAutoApprove'>
+): boolean {
+	if (!options.enableAutoApprove || !source.autoApprove || source.reviewRequired) return false;
+	if ((source.confidenceScore ?? 0) < 4) return false;
+	if ((candidate.confidence.overall ?? 0) < 0.82) return false;
+	if (
+		candidate.qualityFlags.some(
+			(flag) => flag.severity === 'error' || AUTO_PUBLISH_BLOCKING_FLAGS.has(flag.code)
+		)
+	) {
+		return false;
+	}
+	if (candidate.dedupe.result === 'new') return true;
+	// Only changes to an item this source itself published; a fuzzy or
+	// cross-source match always goes to a reviewer.
+	return (
+		candidate.dedupe.result === 'update' &&
+		source.autoApplyUpdates &&
+		Boolean(candidate.dedupe.sourceLink)
 	);
 }
 

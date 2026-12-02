@@ -409,6 +409,19 @@ export interface DedupeCheckResult {
 	result: DedupeResult;
 	match: DedupeMatch | null;
 	strategyUsed: DedupeStrategy | null;
+	/**
+	 * Set when this source already published the item. `contentHash` is the
+	 * version it published; null for links made before change detection.
+	 */
+	sourceLink?: { id: string; contentHash: string | null } | null;
+}
+
+export interface SourceLinkMatch {
+	linkId: string;
+	contentHash: string | null;
+	canonicalRecordId: string;
+	canonicalTitle: string | null;
+	publishedRecordId: string | null;
 }
 
 export interface DedupeLookup {
@@ -417,6 +430,8 @@ export interface DedupeLookup {
 	byUrl(coil: Coil, url: string): Promise<DedupeMatch | null>;
 	byExternalId(sourceId: string, externalId: string): Promise<DedupeMatch | null>;
 	byTitleSimilarity(coil: Coil, title: string, threshold?: number): Promise<DedupeMatch | null>;
+	/** The item this source already published under the same source item id. */
+	bySourceLink?(sourceId: string, sourceItemId: string): Promise<SourceLinkMatch | null>;
 }
 
 export interface PreviewCandidate {
@@ -426,6 +441,8 @@ export interface PreviewCandidate {
 	sourceItemId: string | null;
 	sourceItemUrl: string | null;
 	contentFingerprint: string;
+	/** Fingerprint before AI enrichment; see importedCandidates.sourceContentHash. */
+	sourceContentHash: string;
 	compositeKeyRaw: string;
 	compositeKeyHash: string;
 	dedupe: DedupeCheckResult;

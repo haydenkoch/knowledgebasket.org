@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { canonicalRecords, sourceRecordLinks } from '$lib/server/db/schema';
 import type {
@@ -63,8 +63,33 @@ export async function runDedupeStrategies(
 	record: NormalizedRecord,
 	sourceId: string,
 	lookup: DedupeLookup,
-	options?: { externalId?: string | null }
+	options?: { externalId?: string | null; sourceContentHash?: string | null }
 ): Promise<DedupeCheckResult> {
+	// An item this source already published is identified by its own link, so
+	// a changed listing is an update rather than a duplicate of the old version.
+	if (options?.externalId && lookup.bySourceLink) {
+		const link = await lookup.bySourceLink(sourceId, options.externalId);
+		if (link) {
+			const changed = Boolean(
+				link.contentHash &&
+				options.sourceContentHash &&
+				link.contentHash !== options.sourceContentHash
+			);
+			return {
+				result: changed ? 'update' : 'duplicate',
+				match: {
+					strategy: 'external_id',
+					canonicalRecordId: link.canonicalRecordId,
+					confidence: 1,
+					canonicalTitle: link.canonicalTitle,
+					publishedRecordId: link.publishedRecordId
+				},
+				strategyUsed: 'external_id',
+				sourceLink: { id: link.linkId, contentHash: link.contentHash }
+			};
+		}
+	}
+
 	const fingerprint = contentFingerprint(record);
 	const key = compositeKey(record);
 	const normalizedUrl = normalizeUrl(record.url);
@@ -206,6 +231,29 @@ export function createDedupeLookup(): DedupeLookup {
 						publishedRecordId: row.publishedRecordId
 					}
 				: null;
+		},
+
+		async bySourceLink(sourceId, sourceItemId) {
+			const [row] = await db
+				.select({
+					linkId: sourceRecordLinks.id,
+					contentHash: sourceRecordLinks.contentHash,
+					canonicalRecordId: canonicalRecords.id,
+					canonicalTitle: canonicalRecords.canonicalTitle,
+					publishedRecordId: canonicalRecords.publishedRecordId
+				})
+				.from(sourceRecordLinks)
+				.innerJoin(canonicalRecords, eq(sourceRecordLinks.canonicalRecordId, canonicalRecords.id))
+				.where(
+					and(
+						eq(sourceRecordLinks.sourceId, sourceId),
+						eq(sourceRecordLinks.sourceItemId, sourceItemId)
+					)
+				)
+				.orderBy(sql`${sourceRecordLinks.lastSyncAt} desc nulls last`)
+				.limit(1);
+
+			return row ?? null;
 		},
 
 		async byTitleSimilarity(coil, title, threshold = 0.85) {

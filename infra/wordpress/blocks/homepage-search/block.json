@@ -1,0 +1,44 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "kb/homepage-search",
+	"version": "1.0.0",
+	"title": "Homepage search",
+	"description": "A movable search section with customizable text and presentation.",
+	"category": "widgets",
+	"icon": "search",
+	"attributes": {
+		"heading": {
+			"type": "string",
+			"default": ""
+		},
+		"description": {
+			"type": "string",
+			"default": "Search events, funding, Red Pages vendors, jobs, and toolbox resources from one place."
+		},
+		"placeholder": {
+			"type": "string",
+			"default": "Search events, funding, businesses, jobs\u2026"
+		},
+		"width": {
+			"type": "string",
+			"default": "standard",
+			"enum": ["compact", "standard", "wide"]
+		},
+		"background": {
+			"type": "string",
+			"default": "muted",
+			"enum": ["muted", "plain"]
+		}
+	},
+	"supports": {
+		"html": false,
+		"customClassName": false,
+		"color": false,
+		"typography": false,
+		"spacing": false,
+		"multiple": false
+	},
+	"editorScript": "kb-homepage-editor",
+	"editorStyle": "kb-homepage-editor"
+}

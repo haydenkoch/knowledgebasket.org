@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "kb/homepage-item",
+  "version": "1.0.0",
+  "title": "Selected listing",
+  "description": "A listing selected for its parent collection.",
+  "category": "widgets",
+  "icon": "index-card",
+  "attributes": {
+    "kind": {
+      "type": "string",
+      "default": "events",
+      "enum": [
+        "events",
+        "jobs",
+        "funding"
+      ]
+    },
+    "recordId": {
+      "type": "string",
+      "default": ""
+    }
+  },
+  "supports": {
+    "html": false,
+    "customClassName": false,
+    "color": false,
+    "typography": false,
+    "spacing": false,
+    "inserter": false,
+    "reusable": false
+  },
+  "editorScript": "kb-homepage-editor",
+  "editorStyle": "kb-homepage-editor",
+  "parent": [
+    "kb/homepage-collection"
+  ]
+}

@@ -1,0 +1,52 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "kb/homepage-funding",
+	"version": "1.0.0",
+	"title": "Featured funding",
+	"description": "Display funding opportunities, optionally limited to featured records.",
+	"category": "widgets",
+	"icon": "money-alt",
+	"attributes": {
+		"heading": {
+			"type": "string",
+			"default": "Featured funding"
+		},
+		"description": {
+			"type": "string",
+			"default": ""
+		},
+		"limit": {
+			"type": "integer",
+			"default": 4,
+			"minimum": 1,
+			"maximum": 12
+		},
+		"layout": {
+			"type": "string",
+			"default": "cards",
+			"enum": ["cards", "list"]
+		},
+		"searchQuery": {
+			"type": "string",
+			"default": ""
+		},
+		"futureOnly": {
+			"type": "boolean",
+			"default": true
+		},
+		"featuredOnly": {
+			"type": "boolean",
+			"default": true
+		}
+	},
+	"supports": {
+		"html": false,
+		"customClassName": false,
+		"color": false,
+		"typography": false,
+		"spacing": false
+	},
+	"editorScript": "kb-homepage-editor",
+	"editorStyle": "kb-homepage-editor"
+}

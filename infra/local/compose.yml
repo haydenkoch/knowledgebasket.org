@@ -1,0 +1,78 @@
+name: knowledgebasket-local
+x-wp-env: &wp-env
+  WORDPRESS_DB_HOST: mariadb
+  WORDPRESS_DB_NAME: editorial
+  WORDPRESS_DB_USER: editorial
+  WORDPRESS_DB_PASSWORD: local-editorial-only
+  WORDPRESS_CONFIG_EXTRA: |
+    define('DISALLOW_FILE_EDIT', true);
+    define('KB_BRIDGE_SECRET', 'local-knowledgebasket-bridge-not-for-production');
+    define('KB_BRIDGE_URL', 'http://host.docker.internal:5175/api/cms/wordpress');
+    define('KB_SITE_ID', 'knowledgebasket-local');
+    define('KB_FRONTEND_ORIGIN', 'https://knowledgebasket.local');
+    define('WP_ENVIRONMENT_TYPE', 'local');
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: kb
+      POSTGRES_PASSWORD: local-kb-only
+      POSTGRES_DB: knowledgebasket
+    ports: ['127.0.0.1:55432:5432']
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U kb -d knowledgebasket']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  search:
+    image: getmeili/meilisearch:v1.13
+    environment:
+      MEILI_MASTER_KEY: local-knowledgebasket-search-only
+      MEILI_NO_ANALYTICS: 'true'
+    ports: ['127.0.0.1:57700:7700']
+    volumes: [search:/meili_data]
+  mariadb:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: editorial
+      MARIADB_USER: editorial
+      MARIADB_PASSWORD: local-editorial-only
+      MARIADB_ROOT_PASSWORD: local-editorial-root-only
+    volumes: [mariadb:/var/lib/mysql]
+    healthcheck:
+      test: ['CMD', 'healthcheck.sh', '--connect', '--innodb_initialized']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  mail:
+    image: axllent/mailpit:latest
+    ports: ['127.0.0.1:58025:8025']
+  wordpress:
+    image: wordpress:php8.3-apache
+    depends_on:
+      mariadb: {condition: service_healthy}
+    ports: ['127.0.0.1:8089:80']
+    extra_hosts: ['host.docker.internal:host-gateway']
+    environment: *wp-env
+    volumes:
+      - wordpress:/var/www/html
+      - ../wordpress:/var/www/html/wp-content/plugins/knowledge-basket:ro
+  wp:
+    image: wordpress:cli-php8.3
+    profiles: [tools]
+    user: '33:33'
+    environment: *wp-env
+    extra_hosts: ['host.docker.internal:host-gateway']
+    volumes:
+      - wordpress:/var/www/html
+      - ../wordpress:/var/www/html/wp-content/plugins/knowledge-basket:ro
+volumes:
+  postgres:
+  search:
+  mariadb:
+  wordpress:
+networks:
+  default:
+    ipam:
+      config: [{subnet: '172.30.92.0/24'}]

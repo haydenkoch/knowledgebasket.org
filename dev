@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+node_bin="$(mise where node@24.18.1)/bin/node"
+compose=(docker compose -f infra/local/compose.yml)
+case "${1:-start}" in
+  setup)
+    if [[ ! -f .env ]]; then
+      cp infra/local/env.example .env
+    fi
+    # Refuse production/unknown databases, even if someone copied another .env here.
+    "$node_bin" --env-file=.env -e 'const u = new URL(process.env.DATABASE_URL); if (u.hostname !== "127.0.0.1" || u.port !== "55432" || u.pathname !== "/knowledgebasket") throw new Error("Local setup refuses this database");'
+    "$node_bin" "$(dirname "$node_bin")/../lib/node_modules/corepack/dist/pnpm.js" install --frozen-lockfile
+    "${compose[@]}" up -d --wait postgres mariadb wordpress search mail
+    "$node_bin" --env-file=.env node_modules/drizzle-kit/bin.cjs push
+    if ! "${compose[@]}" run --rm wp wp core is-installed >/dev/null 2>&1; then
+      "${compose[@]}" run --rm wp wp core install --url=https://knowledgebasket-cms.local --title='Knowledge Basket' --admin_user=kbadmin --admin_password=local-kb-admin-change-me --admin_email=admin@knowledgebasket.local --skip-email
+    fi
+    "${compose[@]}" run --rm wp wp plugin activate knowledge-basket
+    bash infra/local/install-plugins.sh
+    "${compose[@]}" run --rm wp wp eval 'kb_auth_install(); kb_content_install();'
+    "${compose[@]}" run --rm wp wp option update users_can_register 1
+    "${compose[@]}" run --rm wp wp option update default_role subscriber
+    "${compose[@]}" run --rm wp wp rewrite structure '/%postname%/' --hard
+    portless alias knowledgebasket-cms 8089
+    portless alias knowledgebasket-mail 58025
+    printf 'Setup complete. Run ./dev to start the frontend.\n'
+    ;;
+  design)
+    "${compose[@]}" up -d --wait mariadb wordpress
+    "${compose[@]}" exec -T wordpress php -r 'require "/var/www/html/wp-load.php"; require "/var/www/html/wp-content/plugins/knowledge-basket/initialize-design.php";'
+    ;;
+  plugins)
+    "${compose[@]}" up -d --wait mariadb wordpress mail
+    bash infra/local/install-plugins.sh
+    ;;
+  start)
+    "${compose[@]}" up -d --wait postgres mariadb wordpress search mail
+    portless list
+    portless alias knowledgebasket 5175
+    portless alias knowledgebasket-cms 8089
+    portless alias knowledgebasket-mail 58025
+    export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=knowledgebasket.local
+    exec "$node_bin" --env-file=.env node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5175 --strictPort
+    ;;
+  stop)
+    "${compose[@]}" stop
+    ;;
+  *) printf 'Usage: ./dev [setup|design|plugins|start|stop]\n' >&2; exit 2 ;;
+esac

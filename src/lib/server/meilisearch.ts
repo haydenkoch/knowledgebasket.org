@@ -393,6 +393,8 @@ let lastHealthCheckAt = 0;
 let lastHealthStatus = false;
 
 function getClient(): MeiliSearch | null {
+	// The legacy index cannot prove WordPress publication/parent visibility.
+	if (env.CONTENT_PROVIDER === 'wordpress') return null;
 	const host = env.MEILISEARCH_HOST?.trim();
 	if (!host) return null;
 	return new MeiliSearch({
@@ -879,10 +881,12 @@ export async function reindexAllEvents(events: (EventItem & { id: string })[]): 
 }
 
 export function isMeilisearchConfigured(): boolean {
+	if (env.CONTENT_PROVIDER === 'wordpress') return false;
 	return !!env.MEILISEARCH_HOST?.trim();
 }
 
 export async function isMeilisearchAvailable(force = false): Promise<boolean> {
+	if (env.CONTENT_PROVIDER === 'wordpress') return false;
 	const host = env.MEILISEARCH_HOST?.trim();
 	if (!host) return false;
 

@@ -1,3 +1,9 @@
+import {
+	usesWordPressContent,
+	wordpressRows,
+	wordpressItem,
+	wordpressHomepageRows
+} from './wordpress-content';
 /**
  * Events data layer: single source of truth for reviewed event content.
  */
@@ -54,6 +60,8 @@ function rowToEventItem(
 		venueName?: string;
 		organizationSlug?: string;
 		venueSlug?: string;
+		audiences?: string[];
+		typeGroups?: string[];
 	}
 ): EventItem {
 	const imageUrl = resolveAbsoluteUrl(row.imageUrl) ?? undefined;
@@ -75,6 +83,8 @@ function rowToEventItem(
 		type: row.type ?? undefined,
 		types: row.types ?? undefined,
 		audience: row.audience ?? undefined,
+		audiences: extra?.audiences,
+		typeGroups: extra?.typeGroups,
 		cost: row.cost ?? undefined,
 		eventUrl: row.eventUrl ?? undefined,
 		startDate: row.startDate?.toISOString() ?? undefined,
@@ -138,6 +148,9 @@ export async function getEvents(options?: {
 	includeIcal?: boolean;
 	includeUnlisted?: boolean;
 }): Promise<EventItem[]> {
+	if (usesWordPressContent()) {
+		return (await wordpressRows<EventRow>('events')).map((row) => rowToEventItem(row, row));
+	}
 	const includeUnlisted = options?.includeUnlisted ?? false;
 	let rows: EventRow[] = [];
 	try {
@@ -197,6 +210,8 @@ export async function searchEventsFromDb(q: string): Promise<EventItem[]> {
  * Get the target slug for a redirect if the given slug is an old slug.
  */
 export async function getRedirectToSlug(fromSlug: string): Promise<string | null> {
+	// Legacy redirects have not been migrated. Never redirect to withdrawn PG content.
+	if (usesWordPressContent()) return null;
 	const [row] = await db
 		.select({ toSlug: eventSlugRedirects.toSlug })
 		.from(eventSlugRedirects)
@@ -209,6 +224,9 @@ export async function getRedirectToSlug(fromSlug: string): Promise<string | null
  * Get one event by slug (with org/venue slugs for public links).
  */
 export async function getEventBySlug(slug: string): Promise<EventItem | null> {
+	if (usesWordPressContent()) {
+		return wordpressItem<EventRow, EventItem>('events', { slug }, rowToEventItem);
+	}
 	try {
 		const rows = await db
 			.select({
@@ -250,6 +268,9 @@ export async function getEventBySlugOrIcalId(slug: string): Promise<EventItem | 
  * Get one event by id (for admin editing).
  */
 export async function getEventById(id: string): Promise<EventItem | null> {
+	if (usesWordPressContent()) {
+		return wordpressItem<EventRow, EventItem>('events', { id }, rowToEventItem);
+	}
 	const rows = await db.select().from(eventsTable).where(eq(eventsTable.id, id)).limit(1);
 	const row = rows[0];
 	if (!row) return null;
@@ -262,6 +283,12 @@ export async function getEventById(id: string): Promise<EventItem | null> {
 export async function getUpcomingEventsByOrganizationId(
 	organizationId: string
 ): Promise<EventItem[]> {
+	if (usesWordPressContent()) {
+		return wordpressHomepageRows(
+			await wordpressRows<EventRow>('events', { organization_id: organizationId }),
+			{ limit: 20, sortBy: 'date', sortDir: 'asc', futureOnly: true }
+		).map((row) => rowToEventItem(row, row));
+	}
 	const rows = await db
 		.select()
 		.from(eventsTable)
@@ -336,6 +363,11 @@ export interface HomepageQueryOpts {
 }
 
 export async function queryEventsForHomepage(opts: HomepageQueryOpts): Promise<EventItem[]> {
+	if (usesWordPressContent()) {
+		return wordpressHomepageRows(await wordpressRows<EventRow>('events'), opts).map((row) =>
+			rowToEventItem(row, row)
+		);
+	}
 	const conditions = [
 		eq(eventsTable.status, 'published'),
 		or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
@@ -377,6 +409,14 @@ export async function queryEventsForHomepage(opts: HomepageQueryOpts): Promise<E
  * Get upcoming published events for a venue (DB only), limit 20.
  */
 export async function getUpcomingEventsByVenueId(venueId: string): Promise<EventItem[]> {
+	if (usesWordPressContent()) {
+		return wordpressHomepageRows(await wordpressRows<EventRow>('events', { venue_id: venueId }), {
+			limit: 20,
+			sortBy: 'date',
+			sortDir: 'asc',
+			futureOnly: true
+		}).map((row) => rowToEventItem(row, row));
+	}
 	const rows = await db
 		.select()
 		.from(eventsTable)
@@ -401,6 +441,21 @@ export async function getRelatedEvents(
 	organizationId?: string | null,
 	venueId?: string | null
 ): Promise<EventItem[]> {
+	if (usesWordPressContent()) {
+		if (!organizationId && !venueId) return [];
+		const groups = await Promise.all([
+			organizationId ? wordpressRows<EventRow>('events', { organization_id: organizationId }) : [],
+			venueId ? wordpressRows<EventRow>('events', { venue_id: venueId }) : []
+		]);
+		const rows = [...new Map(groups.flat().map((row) => [row.id, row])).values()];
+		return wordpressHomepageRows(rows, {
+			limit: 6,
+			sortBy: 'date',
+			sortDir: 'asc',
+			futureOnly: true,
+			excludedIds: [eventId]
+		}).map((row) => rowToEventItem(row, row));
+	}
 	const conditions = [
 		ne(eventsTable.id, eventId),
 		eq(eventsTable.status, 'published'),

@@ -1,0 +1,60 @@
+{
+  "name": "knowledgebasket-rack",
+  "services": {
+    "postgres": {
+      "image": "postgres:17-alpine",
+      "restart": "unless-stopped",
+      "mem_limit": "768m",
+      "environment": {"POSTGRES_USER": "kb", "POSTGRES_DB": "knowledgebasket", "POSTGRES_PASSWORD": "${KB_POSTGRES_PASSWORD:?required}"},
+      "ports": ["127.0.0.1:55432:5432"],
+      "volumes": ["postgres:/var/lib/postgresql/data"],
+      "healthcheck": {"test": ["CMD-SHELL", "pg_isready -U kb -d knowledgebasket"], "interval": "2s", "timeout": "3s", "retries": 30}
+    },
+    "mariadb": {
+      "image": "mariadb:11.4",
+      "restart": "unless-stopped",
+      "mem_limit": "768m",
+      "environment": {"MARIADB_DATABASE": "editorial", "MARIADB_USER": "editorial", "MARIADB_PASSWORD": "${KB_MARIADB_PASSWORD:?required}", "MARIADB_ROOT_PASSWORD": "${KB_MARIADB_ROOT_PASSWORD:?required}"},
+      "volumes": ["mariadb:/var/lib/mysql"],
+      "healthcheck": {"test": ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"], "interval": "2s", "timeout": "3s", "retries": 30}
+    },
+    "search": {
+      "image": "getmeili/meilisearch:v1.13",
+      "restart": "unless-stopped",
+      "mem_limit": "512m",
+      "environment": {"MEILI_MASTER_KEY": "${KB_SEARCH_KEY:?required}", "MEILI_NO_ANALYTICS": "true", "MEILI_MAX_INDEXING_MEMORY": "256Mb", "MEILI_MAX_INDEXING_THREADS": "1"},
+      "ports": ["127.0.0.1:57700:7700"],
+      "volumes": ["search:/meili_data"]
+    },
+    "mail": {
+      "image": "axllent/mailpit:latest",
+      "restart": "unless-stopped",
+      "mem_limit": "128m",
+      "ports": ["127.0.0.1:58025:8025"]
+    },
+    "wordpress": {
+      "image": "wordpress:php8.3-apache",
+      "restart": "unless-stopped",
+      "mem_limit": "512m",
+      "depends_on": {"mariadb": {"condition": "service_healthy"}},
+      "ports": ["127.0.0.1:8089:80"],
+      "environment": {
+        "WORDPRESS_DB_HOST": "mariadb", "WORDPRESS_DB_NAME": "editorial", "WORDPRESS_DB_USER": "editorial", "WORDPRESS_DB_PASSWORD": "${KB_MARIADB_PASSWORD:?required}",
+        "WORDPRESS_CONFIG_EXTRA": "define('DISALLOW_FILE_EDIT', true);\ndefine('KB_BRIDGE_SECRET', '${KB_BRIDGE_SECRET:?required}');\ndefine('KB_BRIDGE_URL', 'http://172.30.92.1:5175/api/cms/wordpress');\ndefine('KB_SITE_ID', 'knowledgebasket-local');\ndefine('KB_FRONTEND_ORIGIN', '${KB_FRONTEND_ORIGIN:?required}');\ndefine('WP_ENVIRONMENT_TYPE', 'local');"
+      },
+      "volumes": ["wordpress:/var/www/html", "../wordpress:/var/www/html/wp-content/plugins/knowledge-basket:ro"]
+    },
+    "wp": {
+      "image": "wordpress:cli-php8.3",
+      "profiles": ["tools"],
+      "user": "33:33",
+      "environment": {
+        "WORDPRESS_DB_HOST": "mariadb", "WORDPRESS_DB_NAME": "editorial", "WORDPRESS_DB_USER": "editorial", "WORDPRESS_DB_PASSWORD": "${KB_MARIADB_PASSWORD:?required}",
+        "WORDPRESS_CONFIG_EXTRA": "define('DISALLOW_FILE_EDIT', true);\ndefine('KB_BRIDGE_SECRET', '${KB_BRIDGE_SECRET:?required}');\ndefine('KB_BRIDGE_URL', 'http://172.30.92.1:5175/api/cms/wordpress');\ndefine('KB_SITE_ID', 'knowledgebasket-local');\ndefine('KB_FRONTEND_ORIGIN', '${KB_FRONTEND_ORIGIN:?required}');\ndefine('WP_ENVIRONMENT_TYPE', 'local');"
+      },
+      "volumes": ["wordpress:/var/www/html", "../wordpress:/var/www/html/wp-content/plugins/knowledge-basket:ro"]
+    }
+  },
+  "volumes": {"postgres": {}, "mariadb": {}, "search": {}, "wordpress": {}},
+  "networks": {"default": {"ipam": {"config": [{"subnet": "172.30.92.0/24", "gateway": "172.30.92.1"}]}}}
+}

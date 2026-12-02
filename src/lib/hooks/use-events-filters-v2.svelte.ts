@@ -13,7 +13,14 @@
  * Call from events +page.svelte only (uses runes).
  */
 import type { EventItem } from '$lib/data/kb';
-import { eventTypeGroups, eventTypeTags } from '$lib/data/formSchema';
+import { eventTypeGroups as legacyEventTypeGroups } from '$lib/data/formSchema';
+import {
+	completeEventTypeGroups,
+	eventAudiences,
+	eventAudienceCounts,
+	eventMatchesTypeSelection,
+	type EventOptions
+} from '$lib/utils/event-options';
 import {
 	EVENT_COST_FILTERS,
 	countEventsByCostBucket,
@@ -24,8 +31,7 @@ import {
 	filterByFacets,
 	facetCounts,
 	parseEventStart,
-	eventTypeGroupCounts,
-	eventMatchesTypeGroup
+	eventTypeGroupCounts
 } from '$lib/utils/format';
 const EVENTS_PAGE_SIZE = 12;
 
@@ -51,15 +57,24 @@ function parseDeadline(value: string | undefined | null): number | null {
 	return Number.isNaN(ts) ? null : ts;
 }
 
-export type EventsFiltersData = { events?: EventItem[]; initialSearchQuery?: string | null };
+export type EventsFiltersData = {
+	events?: EventItem[];
+	initialSearchQuery?: string | null;
+	eventOptions?: EventOptions | null;
+};
 
 export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFiltersData)) {
+	const options = $derived((typeof data === 'function' ? data() : data).eventOptions);
 	const events = $derived(
 		((typeof data === 'function' ? data() : data).events ?? []) as EventItem[]
 	);
 	const initialSearchQuery = $derived(
 		((typeof data === 'function' ? data() : data).initialSearchQuery ?? '').trim()
 	);
+	const eventTypeGroups = $derived(
+		completeEventTypeGroups(events, options?.typeGroups ?? legacyEventTypeGroups)
+	);
+	const eventTypeTags = $derived([...new Set(eventTypeGroups.flatMap((group) => [...group.tags]))]);
 
 	let searchQuery = $state('');
 	let regionSelect = $state<string[]>([]);
@@ -140,7 +155,7 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 	const sliderMaxIx = $derived(sliderIndices?.[1] ?? dateRangeMaxIx);
 
 	const regionCounts = $derived(facetCounts(events, 'region'));
-	const audienceCounts = $derived(facetCounts(events, 'audience'));
+	const audienceCounts = $derived(eventAudienceCounts(events));
 	const typeGroupCounts = $derived(eventTypeGroupCounts(events, eventTypeGroups));
 	const costCounts = $derived(countEventsByCostBucket(events));
 	const regionValues = $derived(Object.keys(regionCounts).sort());
@@ -157,21 +172,20 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 		searchFiltered.filter((e) => eventMatchesCostFilters(e, costFilter))
 	);
 	const regionFiltered = $derived(filterByFacets(costFiltered, { region: regionSelect }));
-	const audienceFiltered = $derived(filterByFacets(regionFiltered, { audience: audienceSelect }));
+	const audienceFiltered = $derived(
+		regionFiltered.filter(
+			(event) =>
+				audienceSelect.length === 0 ||
+				eventAudiences(event).some((audience) => audienceSelect.includes(audience))
+		)
+	);
 	const formatFiltered = $derived(
 		formatSelect.length === 0
 			? audienceFiltered
 			: audienceFiltered.filter((e) => !!e.eventFormat && formatSelect.includes(e.eventFormat))
 	);
-	const typeGroupsForFilter = $derived(
-		eventTypeGroups.filter((g) => g.tags.some((tag) => typeSelect.includes(tag)))
-	);
 	const facetFiltered = $derived(
-		typeSelect.length === 0
-			? formatFiltered
-			: formatFiltered.filter((e) =>
-					typeGroupsForFilter.some((g) => eventMatchesTypeGroup(e, g.tags))
-				)
+		formatFiltered.filter((event) => eventMatchesTypeSelection(event, typeSelect, eventTypeGroups))
 	);
 	const dateFiltered = $derived(
 		facetFiltered.filter((e) => {
@@ -205,7 +219,7 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 	);
 	const costCountsInRange = $derived(countEventsByCostBucket(eventsInDateRange));
 	const regionCountsInRange = $derived(facetCounts(eventsInDateRange, 'region'));
-	const audienceCountsInRange = $derived(facetCounts(eventsInDateRange, 'audience'));
+	const audienceCountsInRange = $derived(eventAudienceCounts(eventsInDateRange));
 	const typeGroupCountsInRange = $derived(eventTypeGroupCounts(eventsInDateRange, eventTypeGroups));
 	const formatCountsInRange = $derived.by(() => {
 		const out: Record<string, number> = {};
@@ -530,6 +544,8 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 		clearFilters,
 		toggleMulti,
 		EVENTS_PAGE_SIZE,
-		eventTypeGroups
+		get eventTypeGroups() {
+			return eventTypeGroups;
+		}
 	};
 }

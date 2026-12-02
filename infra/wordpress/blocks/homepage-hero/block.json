@@ -1,0 +1,108 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "kb/homepage-hero",
+	"version": "1.0.0",
+	"title": "Homepage hero",
+	"description": "Introduce Knowledge Basket with its existing visual design.",
+	"category": "widgets",
+	"icon": "cover-image",
+	"attributes": {
+		"eyebrow": {
+			"type": "string",
+			"default": "Knowledge Basket"
+		},
+		"title": {
+			"type": "string",
+			"default": "Search the Knowledge Basket"
+		},
+		"description": {
+			"type": "string",
+			"default": "Find events, funding, Native-owned vendors, jobs, and tools that support Indigenous-led economies in the Sierra Nevada and beyond."
+		},
+		"imageUrl": {
+			"type": "string",
+			"default": ""
+		},
+		"palette": {
+			"type": "string",
+			"default": "home",
+			"enum": ["home", "funding", "jobs", "toolbox"]
+		},
+		"showStats": {
+			"type": "boolean",
+			"default": true
+		},
+		"imagePositionX": {
+			"type": "number",
+			"default": 0.5,
+			"minimum": 0,
+			"maximum": 1
+		},
+		"imagePositionY": {
+			"type": "number",
+			"default": 0.5,
+			"minimum": 0,
+			"maximum": 1
+		},
+		"overlayOpacity": {
+			"type": "integer",
+			"default": 82,
+			"minimum": 0,
+			"maximum": 100
+		},
+		"showPattern": {
+			"type": "boolean",
+			"default": true
+		},
+		"patternX": {
+			"type": "integer",
+			"default": 100,
+			"minimum": 0,
+			"maximum": 100
+		},
+		"patternY": {
+			"type": "integer",
+			"default": 0,
+			"minimum": -200,
+			"maximum": 200
+		},
+		"patternScale": {
+			"type": "integer",
+			"default": 100,
+			"minimum": 50,
+			"maximum": 200
+		},
+		"patternOpacity": {
+			"type": "integer",
+			"default": 12,
+			"minimum": 0,
+			"maximum": 50
+		},
+		"statKinds": {
+			"type": "array",
+			"default": ["events", "funding", "jobs", "redpages", "toolbox"],
+			"items": {
+				"type": "string",
+				"enum": ["events", "funding", "jobs", "redpages", "toolbox"]
+			},
+			"maxItems": 5,
+			"uniqueItems": true
+		},
+		"searchMode": {
+			"type": "string",
+			"default": "attached",
+			"enum": ["attached", "separate"]
+		}
+	},
+	"supports": {
+		"html": false,
+		"customClassName": false,
+		"color": false,
+		"typography": false,
+		"spacing": false,
+		"multiple": false
+	},
+	"editorScript": "kb-homepage-editor",
+	"editorStyle": "kb-homepage-editor"
+}

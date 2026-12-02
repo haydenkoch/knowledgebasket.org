@@ -374,7 +374,9 @@ function buildExperience(
 
 function normalizeSearchDoc(doc: SearchDoc): SearchDoc {
 	const imageUrl =
-		typeof doc.imageUrl === 'string' ? (resolveAbsoluteUrl(doc.imageUrl) ?? doc.imageUrl) : undefined;
+		typeof doc.imageUrl === 'string'
+			? (resolveAbsoluteUrl(doc.imageUrl) ?? doc.imageUrl)
+			: undefined;
 
 	if (imageUrl === doc.imageUrl) return doc;
 
@@ -763,6 +765,9 @@ function filterFallbackItems<T extends ContentItem>(
 		const selected = request.filters[facet.key] ?? [];
 		if (!selected.length) continue;
 		filtered = filtered.filter((item) => {
+			if (scope === 'events' && facet.key === 'type' && (item as EventItem).typeGroups) {
+				return (item as EventItem).typeGroups!.some((label) => selected.includes(label));
+			}
 			const raw =
 				scope === 'events' && facet.key === 'type'
 					? eventTypeValue(item as EventItem)
@@ -805,6 +810,11 @@ function filterFallbackItems<T extends ContentItem>(
 	const facets = config.facets.map((facet) => {
 		const counts: Record<string, number> = {};
 		for (const item of queryFiltered) {
+			if (scope === 'events' && facet.key === 'type' && (item as EventItem).typeGroups) {
+				for (const label of new Set((item as EventItem).typeGroups))
+					counts[label] = (counts[label] ?? 0) + 1;
+				continue;
+			}
 			const value =
 				scope === 'events' && facet.key === 'type'
 					? eventTypeValue(item as EventItem)

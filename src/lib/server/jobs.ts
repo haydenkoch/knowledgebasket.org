@@ -1,3 +1,9 @@
+import {
+	usesWordPressContent,
+	wordpressRows,
+	wordpressItem,
+	wordpressHomepageRows
+} from './wordpress-content';
 /**
  * Jobs data layer: CRUD, moderation, interest tracking, search indexing.
  */
@@ -171,6 +177,9 @@ async function uniqueSlug(base: string): Promise<string> {
 // ── Public queries ────────────────────────────────────────
 
 export async function getPublishedJobs(): Promise<JobItem[]> {
+	if (usesWordPressContent()) {
+		return (await wordpressRows<JobRow>('jobs')).map((row) => rowToItem(row, row));
+	}
 	const rows = await db
 		.select()
 		.from(jobsTable)
@@ -196,6 +205,11 @@ export async function queryJobsForHomepage(opts: {
 	excludedIds?: string[];
 	searchQuery?: string;
 }): Promise<JobItem[]> {
+	if (usesWordPressContent()) {
+		return wordpressHomepageRows(await wordpressRows<JobRow>('jobs'), opts).map((row) =>
+			rowToItem(row, row)
+		);
+	}
 	const conditions = [eq(jobsTable.status, 'published')];
 	if (opts.excludedIds?.length) conditions.push(notInArray(jobsTable.id, opts.excludedIds));
 	if (opts.searchQuery?.trim()) {
@@ -240,6 +254,9 @@ export async function searchJobsFromDb(q: string, limit = 10) {
 }
 
 export async function getJobBySlug(slug: string, userId?: string): Promise<JobItem | null> {
+	if (usesWordPressContent()) {
+		return wordpressItem<JobRow, JobItem>('jobs', { slug }, rowToItem);
+	}
 	const rows = await db
 		.select({
 			job: jobsTable,
@@ -282,6 +299,9 @@ export async function getJobBySlug(slug: string, userId?: string): Promise<JobIt
 }
 
 export async function getJobById(id: string): Promise<JobItem | null> {
+	if (usesWordPressContent()) {
+		return wordpressItem<JobRow, JobItem>('jobs', { id }, rowToItem);
+	}
 	const [row] = await db
 		.select({
 			job: jobsTable,
@@ -305,6 +325,11 @@ export async function getJobById(id: string): Promise<JobItem | null> {
 }
 
 export async function getJobsByOrganizationId(orgId: string): Promise<JobItem[]> {
+	if (usesWordPressContent()) {
+		return (await wordpressRows<JobRow>('jobs', { organization_id: orgId })).map((row) =>
+			rowToItem(row, row)
+		);
+	}
 	const rows = await db
 		.select()
 		.from(jobsTable)

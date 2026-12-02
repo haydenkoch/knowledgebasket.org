@@ -1,0 +1,1743 @@
+{
+	"version": 1,
+	"entities": {
+		"organizations": {
+			"label": "Organizations",
+			"postType": "kb_organizations",
+			"table": "organizations",
+			"titleField": "name",
+			"fields": {
+				"id": {
+					"type": "string",
+					"format": "uuid",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"slug": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"name": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"aliases": {
+					"type": "array",
+					"required": true,
+					"private": false,
+					"editable": true,
+					"default": []
+				},
+				"description": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": false
+				},
+				"website": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"email": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"phone": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"logoUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"orgType": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"orgTypes": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"region": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"address": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"city": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"state": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"zip": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"lat": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"lng": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"tribalAffiliation": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"tribalAffiliations": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"socialLinks": {
+					"type": "json",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": {}
+				},
+				"verified": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"verifiedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"verifiedById": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"verificationNotes": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"createdAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"updatedAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				}
+			}
+		},
+		"venues": {
+			"label": "Venues",
+			"postType": "kb_venues",
+			"table": "venues",
+			"titleField": "name",
+			"fields": {
+				"id": {
+					"type": "string",
+					"format": "uuid",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"slug": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"name": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"aliases": {
+					"type": "array",
+					"required": true,
+					"private": false,
+					"editable": true,
+					"default": []
+				},
+				"description": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": false
+				},
+				"address": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"city": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"state": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"zip": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"lat": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"lng": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"website": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"imageUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"venueType": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"organizationId": {
+					"type": "string",
+					"format": "uuid",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"reference": "organizations"
+				},
+				"createdAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"updatedAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				}
+			}
+		},
+		"events": {
+			"label": "Events",
+			"postType": "kb_events",
+			"table": "events",
+			"titleField": "title",
+			"fields": {
+				"eventTypeIds": { "type": "array", "required": false, "private": false, "editable": true },
+				"audienceIds": { "type": "array", "required": false, "private": false, "editable": true },
+				"topicIds": { "type": "array", "required": false, "private": false, "editable": true },
+				"regionIds": { "type": "array", "required": false, "private": false, "editable": true },
+				"overrideVenueDetails": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"registrationRequired": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"pricingMode": { "type": "string", "required": false, "private": false, "editable": true },
+				"id": {
+					"type": "string",
+					"format": "uuid",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"slug": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"title": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"description": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": false
+				},
+				"location": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"address": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"region": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"audience": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"cost": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"eventUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"hostOrg": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"lat": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"lng": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"type": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"types": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"startDate": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"endDate": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"imageUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"imageUrls": {
+					"type": "json",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": []
+				},
+				"status": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false,
+					"default": "published"
+				},
+				"source": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": true,
+					"default": "seed"
+				},
+				"createdAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"updatedAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"organizationId": {
+					"type": "string",
+					"format": "uuid",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"reference": "organizations"
+				},
+				"venueId": {
+					"type": "string",
+					"format": "uuid",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"reference": "venues"
+				},
+				"parentEventId": {
+					"type": "string",
+					"format": "uuid",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"reference": "events"
+				},
+				"submittedById": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"reviewedById": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"pricingTiers": {
+					"type": "json",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": []
+				},
+				"priceMin": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"priceMax": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"registrationUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"registrationDeadline": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"eventFormat": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"timezone": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"doorsOpenAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"capacity": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"soldOut": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"ageRestriction": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"accessibilityNotes": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"virtualEventUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"waitlistUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"contactEmail": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"contactName": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"contactPhone": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"tags": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"isAllDay": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"featured": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"unlisted": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"publishedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"cancelledAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"rejectedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"rejectionReason": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"adminNotes": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				}
+			}
+		},
+		"funding": {
+			"label": "Funding",
+			"postType": "kb_funding",
+			"table": "funding",
+			"titleField": "title",
+			"fields": {
+				"id": {
+					"type": "string",
+					"format": "uuid",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"slug": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"title": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"description": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": false
+				},
+				"funderName": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"organizationId": {
+					"type": "string",
+					"format": "uuid",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"reference": "organizations"
+				},
+				"fundingType": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"fundingTypes": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"eligibilityType": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"eligibilityTypes": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"focusAreas": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"tags": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"applicationStatus": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": true,
+					"default": "open"
+				},
+				"openDate": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"deadline": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"awardDate": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"fundingCycleNotes": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"isRecurring": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"recurringSchedule": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"amountMin": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"amountMax": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"amountDescription": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"fundingTerm": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"matchRequired": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"matchRequirements": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"eligibleCosts": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"region": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"geographicRestrictions": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"applyUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"contactEmail": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"contactName": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"contactPhone": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"imageUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"imageUrls": {
+					"type": "json",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": []
+				},
+				"status": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false,
+					"default": "pending"
+				},
+				"source": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": true,
+					"default": "seed"
+				},
+				"featured": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"unlisted": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"publishedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"cancelledAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"rejectedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"rejectionReason": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"adminNotes": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"submittedById": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"reviewedById": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"createdAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"updatedAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				}
+			}
+		},
+		"jobs": {
+			"label": "Jobs",
+			"postType": "kb_jobs",
+			"table": "jobs",
+			"titleField": "title",
+			"fields": {
+				"id": {
+					"type": "string",
+					"format": "uuid",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"slug": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"title": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"description": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": false
+				},
+				"qualifications": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"employerName": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"organizationId": {
+					"type": "string",
+					"format": "uuid",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"reference": "organizations"
+				},
+				"jobType": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"seniority": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"sector": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"sectors": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"department": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"tags": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"workArrangement": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"location": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"address": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"city": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"state": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"zip": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"lat": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"lng": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"region": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"compensationType": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"compensationMin": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"compensationMax": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"compensationDescription": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"benefits": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"applyUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"applicationDeadline": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"applicationInstructions": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"indigenousPriority": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"tribalPreference": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"imageUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"imageUrls": {
+					"type": "json",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": []
+				},
+				"status": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false,
+					"default": "pending"
+				},
+				"source": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": true,
+					"default": "seed"
+				},
+				"featured": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"unlisted": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"publishedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"closedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"rejectedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"rejectionReason": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"adminNotes": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"submittedById": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"reviewedById": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"createdAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"updatedAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				}
+			}
+		},
+		"toolbox": {
+			"label": "Toolbox",
+			"postType": "kb_toolbox",
+			"table": "toolbox_resources",
+			"titleField": "title",
+			"fields": {
+				"id": {
+					"type": "string",
+					"format": "uuid",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"slug": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"title": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"description": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": false
+				},
+				"body": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"sourceName": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"organizationId": {
+					"type": "string",
+					"format": "uuid",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"reference": "organizations"
+				},
+				"resourceType": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": true
+				},
+				"mediaType": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"category": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"categories": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"tags": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"contentMode": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": true,
+					"default": "link"
+				},
+				"externalUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"fileUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"imageUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"imageUrls": {
+					"type": "json",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": []
+				},
+				"author": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"publishDate": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"lastReviewedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"status": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false,
+					"default": "pending"
+				},
+				"source": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": true,
+					"default": "seed"
+				},
+				"featured": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"unlisted": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"publishedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"rejectedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"rejectionReason": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"adminNotes": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"submittedById": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"reviewedById": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"createdAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"updatedAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				}
+			}
+		},
+		"redpages": {
+			"label": "Red Pages",
+			"postType": "kb_redpages",
+			"table": "red_pages_businesses",
+			"titleField": "name",
+			"fields": {
+				"id": {
+					"type": "string",
+					"format": "uuid",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"slug": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"name": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"description": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": false
+				},
+				"organizationId": {
+					"type": "string",
+					"format": "uuid",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"reference": "organizations"
+				},
+				"ownerName": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"serviceType": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"serviceTypes": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"serviceArea": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"tags": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"tribalAffiliation": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"tribalAffiliations": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"ownershipIdentity": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"website": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"email": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"phone": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"address": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"city": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"state": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"zip": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"lat": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"lng": {
+					"type": "number",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"region": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"businessHours": {
+					"type": "json",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": []
+				},
+				"logoUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"imageUrl": {
+					"type": "string",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"imageUrls": {
+					"type": "json",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": []
+				},
+				"certifications": {
+					"type": "array",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"socialLinks": {
+					"type": "json",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": {}
+				},
+				"status": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": false,
+					"default": "pending"
+				},
+				"source": {
+					"type": "string",
+					"required": true,
+					"private": false,
+					"editable": true,
+					"default": "seed"
+				},
+				"featured": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"unlisted": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"publishedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"rejectedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"rejectionReason": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"adminNotes": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"submittedById": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"reviewedById": {
+					"type": "string",
+					"required": false,
+					"private": true,
+					"editable": true
+				},
+				"verified": {
+					"type": "boolean",
+					"required": false,
+					"private": false,
+					"editable": true,
+					"default": false
+				},
+				"verifiedAt": {
+					"type": "date",
+					"required": false,
+					"private": false,
+					"editable": true
+				},
+				"createdAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				},
+				"updatedAt": {
+					"type": "date",
+					"required": true,
+					"private": false,
+					"editable": false
+				}
+			}
+		}
+	}
+}

@@ -1,7 +1,10 @@
 <script lang="ts">
 	import SeoHead from '$lib/components/SeoHead.svelte';
+	import GutenbergHomepage from '$lib/components/organisms/GutenbergHomepage.svelte';
 	import KbSearch from '$lib/components/organisms/KbSearch.svelte';
 	import KbHero from '$lib/components/organisms/KbHero.svelte';
+	import HomepageStats from '$lib/components/organisms/hero/HomepageStats.svelte';
+	import HomepageWeave from '$lib/components/organisms/hero/HomepageWeave.svelte';
 	import EventCard from '$lib/components/molecules/EventCard.svelte';
 	import EventListItem from '$lib/components/molecules/EventListItem.svelte';
 	import FundingCard from '$lib/components/molecules/FundingCard.svelte';
@@ -138,30 +141,16 @@
 />
 
 {#snippet weaveHome()}
-	<defs>
-		<pattern id="wv-home" x="0" y="0" width="20" height="20" patternUnits="userSpaceOnUse">
-			<rect x="0" y="0" width="10" height="4" fill="white" />
-			<rect x="10" y="10" width="10" height="4" fill="white" />
-			<rect x="0" y="6" width="4" height="8" fill="white" opacity=".5" />
-		</pattern>
-	</defs>
-	<rect width="200" height="400" fill="url(#wv-home)" />
+	<HomepageWeave />
 {/snippet}
 
 {#snippet statsSnippet()}
-	<div class="flex flex-wrap gap-x-7 gap-y-2 font-sans text-sm text-white/80">
-		<span><strong class="text-lg font-bold text-white">{data.counts.events}</strong> Events</span>
-		<span><strong class="text-lg font-bold text-white">{data.counts.funding}</strong> Funding</span>
-		<span><strong class="text-lg font-bold text-white">{data.counts.jobs}</strong> Jobs</span>
-		<span
-			><strong class="text-lg font-bold text-white">{data.counts.redpages}</strong> Red Page Businesses</span
-		>
-		<span
-			><strong class="text-lg font-bold text-white">{data.counts.toolbox}</strong> Toolbox Resources</span
-		>
-	</div>
+	<HomepageStats counts={data.counts} />
 {/snippet}
 
+{#if data.wordpressHomepage}
+	<GutenbergHomepage homepage={data.wordpressHomepage} counts={data.counts} preview={data.draftPreview} weave={weaveHome} />
+{:else}
 <div>
 	<!-- Hero -->
 	<KbHero
@@ -1050,3 +1039,4 @@
 		</div>
 	</section>
 </div>
+{/if}

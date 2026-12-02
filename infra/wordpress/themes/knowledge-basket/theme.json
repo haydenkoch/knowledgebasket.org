@@ -1,0 +1,194 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/theme.json",
+  "version": 3,
+  "settings": {
+    "appearanceTools": true,
+    "layout": {
+      "contentSize": "760px",
+      "wideSize": "1200px"
+    },
+    "color": {
+      "defaultPalette": false,
+      "palette": [
+        {
+          "slug": "background",
+          "name": "Background",
+          "color": "#f8f6f4"
+        },
+        {
+          "slug": "foreground",
+          "name": "Foreground",
+          "color": "#252525"
+        },
+        {
+          "slug": "primary",
+          "name": "Primary",
+          "color": "#172647"
+        },
+        {
+          "slug": "primary-light",
+          "name": "Primary light",
+          "color": "#264fa7"
+        },
+        {
+          "slug": "primary-foreground",
+          "name": "Primary foreground",
+          "color": "#f4f0ec"
+        },
+        {
+          "slug": "accent",
+          "name": "Accent",
+          "color": "#762b0c"
+        },
+        {
+          "slug": "accent-light",
+          "name": "Accent light",
+          "color": "#fff0dc"
+        },
+        {
+          "slug": "accent-foreground",
+          "name": "Accent foreground",
+          "color": "#ffffff"
+        },
+        {
+          "slug": "card",
+          "name": "Card",
+          "color": "#ffffff"
+        },
+        {
+          "slug": "muted",
+          "name": "Muted",
+          "color": "#e9e1d9"
+        },
+        {
+          "slug": "muted-foreground",
+          "name": "Muted foreground",
+          "color": "#534d48"
+        },
+        {
+          "slug": "border",
+          "name": "Border",
+          "color": "#d3cbc3"
+        },
+        {
+          "slug": "jobs",
+          "name": "Jobs",
+          "color": "#2b4336"
+        },
+        {
+          "slug": "jobs-light",
+          "name": "Jobs light",
+          "color": "#c6d7cb"
+        }
+      ]
+    },
+    "typography": {
+      "fontFamilies": [
+        {
+          "slug": "body",
+          "name": "Josefin Sans",
+          "fontFamily": "josefin-sans, sans-serif"
+        },
+        {
+          "slug": "display",
+          "name": "Bodoni",
+          "fontFamily": "bodoni-std, serif"
+        },
+        {
+          "slug": "serif",
+          "name": "Lora",
+          "fontFamily": "lora, serif"
+        },
+        {
+          "slug": "system",
+          "name": "System sans",
+          "fontFamily": "system-ui, sans-serif"
+        },
+        {
+          "slug": "system-serif",
+          "name": "System serif",
+          "fontFamily": "Georgia, serif"
+        }
+      ],
+      "fontSizes": [
+        {
+          "slug": "small",
+          "name": "Small",
+          "size": "14px"
+        },
+        {
+          "slug": "medium",
+          "name": "Body",
+          "size": "16px"
+        },
+        {
+          "slug": "large",
+          "name": "Heading",
+          "size": "28px"
+        },
+        {
+          "slug": "x-large",
+          "name": "Display",
+          "size": "42px"
+        }
+      ],
+      "fluid": true
+    },
+    "spacing": {
+      "units": [
+        "px",
+        "rem",
+        "%"
+      ],
+      "spacingSizes": [
+        {
+          "slug": "small",
+          "name": "Small",
+          "size": "12px"
+        },
+        {
+          "slug": "medium",
+          "name": "Medium",
+          "size": "20px"
+        },
+        {
+          "slug": "large",
+          "name": "Large",
+          "size": "32px"
+        }
+      ]
+    },
+    "custom": {
+      "kb": {
+        "radius": 6,
+        "gap": 20,
+        "sectionPadding": 32,
+        "bodySize": 16,
+        "headingSize": 28,
+        "shadow": "soft"
+      }
+    }
+  },
+  "styles": {
+    "color": {
+      "background": "var:preset|color|background",
+      "text": "var:preset|color|foreground"
+    },
+    "typography": {
+      "fontFamily": "var:preset|font-family|body",
+      "fontSize": "var:preset|font-size|medium"
+    },
+    "elements": {
+      "heading": {
+        "typography": {
+          "fontFamily": "var:preset|font-family|display"
+        }
+      },
+      "link": {
+        "color": {
+          "text": "var:preset|color|primary"
+        }
+      }
+    }
+  }
+}

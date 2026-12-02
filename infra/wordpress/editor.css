@@ -1,0 +1,9 @@
+.kb-editor-intro { padding: 0 16px 16px; }
+.kb-editor-field { margin: 20px 0; }
+.kb-editor-field:first-child { margin-top: 4px; }
+.kb-image-field img { width: 100%; max-height: 150px; object-fit: contain; background: #f0f0f0; margin-bottom: 10px; }
+.kb-image-field .components-button { margin-top: 8px; }
+.kb-repeater { margin: 0; min-width: 0; }
+.kb-repeater legend { font-weight: 500; margin-bottom: 8px; }
+.kb-repeat-row { border: 1px solid #ddd; padding: 12px; margin-bottom: 12px; }
+.kb-repeat-row .components-base-control { margin-bottom: 12px; }

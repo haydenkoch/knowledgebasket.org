@@ -9,12 +9,13 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import KbSidebar from '$lib/components/organisms/KbSidebar.svelte';
 	import EventsViewSelector from '$lib/components/molecules/EventsViewSelector.svelte';
-	import { eventTypeGroups } from '$lib/data/formSchema';
+	import type { EventTypeGroup } from '$lib/utils/event-options';
 	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
 	import { getEventCostFilterLabel } from '$lib/utils/event-pricing';
 	import { EVENTS_SORT_OPTIONS, type EventsSortKey } from '$lib/hooks/use-events-filters-v2.svelte';
 
 	type EventFiltersV2 = {
+		eventTypeGroups: EventTypeGroup[];
 		searchQuery: string;
 		regionSelect: string[];
 		typeSelect: string[];
@@ -680,7 +681,7 @@
 					<Command.Input placeholder="Search types…" />
 					<Command.List>
 						<Command.Empty>No type found.</Command.Empty>
-						{#each eventTypeGroups as group (group.id)}
+						{#each filters.eventTypeGroups as group (group.id)}
 							<Command.Group heading={group.label}>
 								{#each group.tags as tag (tag)}
 									{@const sel = filters.typeSelect.includes(tag)}

@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, ilike, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
+import { usesWordPressContent, wordpressRows } from './wordpress-content';
 import { db } from '$lib/server/db';
 import { events, venues } from '$lib/server/db/schema';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -205,6 +206,24 @@ export async function getVenues(opts?: {
 	limit?: number;
 	geo?: GeoFilter;
 }): Promise<{ venues: VenueRow[]; total: number }> {
+	if (usesWordPressContent()) {
+		const rows = (await wordpressRows<VenueRow>('venues')).filter(
+			(row) =>
+				!opts?.search || JSON.stringify(row).toLowerCase().includes(opts.search.toLowerCase())
+		);
+		const geo = opts?.geo;
+		const distance = (row: VenueRow) =>
+			geo && row.lat != null && row.lng != null
+				? haversineMiles(geo.lat, geo.lng, row.lat, row.lng)
+				: Infinity;
+		const visible = geo
+			? rows
+					.filter((row) => distance(row) <= geo.radiusMiles)
+					.sort((a, b) => distance(a) - distance(b))
+			: rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+		const offset = (Math.max(1, opts?.page ?? 1) - 1) * (opts?.limit ?? 50);
+		return { venues: visible.slice(offset, offset + (opts?.limit ?? 50)), total: visible.length };
+	}
 	const includeAliases = await hasVenueAliasesColumn();
 	const page = opts?.page ?? 1;
 	const limit = opts?.limit ?? 50;
@@ -280,6 +299,27 @@ export async function getVenueMapPoints(opts?: {
 	limit?: number;
 	geo?: GeoFilter;
 }): Promise<VenueMapPoint[]> {
+	if (usesWordPressContent()) {
+		const { venues: rows } = await getVenues({
+			search: opts?.search,
+			geo: opts?.geo,
+			limit: 10000
+		});
+		return rows
+			.filter(
+				(row): row is VenueRow & { lat: number; lng: number } =>
+					typeof row.lat === 'number' &&
+					typeof row.lng === 'number' &&
+					Number.isFinite(row.lat) &&
+					Number.isFinite(row.lng)
+			)
+			.sort((a, b) => a.name.localeCompare(b.name))
+			.slice(0, opts?.limit ?? 500)
+			.map((row) => ({
+				...row,
+				description: row.description ? stripHtml(row.description).slice(0, 160) : null
+			}));
+	}
 	const includeAliases = await hasVenueAliasesColumn();
 	const limit = opts?.limit ?? 500;
 	const searchWhere = buildSearchWhere(opts?.search, includeAliases);
@@ -345,6 +385,7 @@ export async function getVenueMapPoints(opts?: {
 }
 
 export async function getVenueById(id: string): Promise<VenueRow | null> {
+	if (usesWordPressContent()) return (await wordpressRows<VenueRow>('venues', { id }))[0] ?? null;
 	const includeAliases = await hasVenueAliasesColumn();
 	const [row] = await db
 		.select(venueSelection(includeAliases))
@@ -355,6 +396,7 @@ export async function getVenueById(id: string): Promise<VenueRow | null> {
 }
 
 export async function getVenueBySlug(slug: string): Promise<VenueRow | null> {
+	if (usesWordPressContent()) return (await wordpressRows<VenueRow>('venues', { slug }))[0] ?? null;
 	const includeAliases = await hasVenueAliasesColumn();
 	const [row] = await db
 		.select(venueSelection(includeAliases))
@@ -365,6 +407,10 @@ export async function getVenueBySlug(slug: string): Promise<VenueRow | null> {
 }
 
 export async function getVenuesByOrganizationId(organizationId: string): Promise<VenueRow[]> {
+	if (usesWordPressContent())
+		return (await wordpressRows<VenueRow>('venues', { organization_id: organizationId })).sort(
+			(a, b) => a.name.localeCompare(b.name)
+		);
 	const includeAliases = await hasVenueAliasesColumn();
 	const rows = await db
 		.select(venueSelection(includeAliases))
@@ -376,6 +422,8 @@ export async function getVenuesByOrganizationId(organizationId: string): Promise
 }
 
 export async function getAllVenues(): Promise<VenueRow[]> {
+	if (usesWordPressContent())
+		return (await wordpressRows<VenueRow>('venues')).sort((a, b) => a.name.localeCompare(b.name));
 	const includeAliases = await hasVenueAliasesColumn();
 	const rows = await db.select(venueSelection(includeAliases)).from(venues).orderBy(venues.name);
 	return rows.map((row) => normalizeVenueRow(row));

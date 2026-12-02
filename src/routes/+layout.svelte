@@ -54,6 +54,7 @@
 </script>
 
 <svelte:head>
+	{#if data.designCss}{@html `<style id="kb-design-tokens">${data.designCss}</style>`}{/if}
 	<link rel="icon" href={faviconHref} />
 	<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 	<link rel="icon" type="image/x-icon" href="/favicon.ico" />

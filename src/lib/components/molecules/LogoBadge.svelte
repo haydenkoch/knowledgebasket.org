@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dev } from '$app/environment';
 	import { getPublicAssetBaseUrl, resolveAbsoluteUrl } from '$lib/config/public-assets';
 
 	type LogoBadgeSize = 'card' | 'hero';
@@ -45,6 +46,18 @@
 	function resolveLogoUrl(value: string | null | undefined): string | null {
 		const raw = value?.trim();
 		if (!raw) return null;
+
+		// The local WordPress rehearsal serves restored files directly, while its
+		// migration guard intentionally keeps the legacy /uploads route closed.
+		if (dev) {
+			try {
+				if (getPublicAssetBaseUrl() === 'https://knowledgebasket.local/media') {
+					return resolveAbsoluteUrl(raw) ?? raw;
+				}
+			} catch {
+				// Preserve the existing resolution below when asset configuration is absent.
+			}
+		}
 
 		if (raw.startsWith('/uploads/')) return raw;
 		if (raw.startsWith('uploads/')) return `/${raw}`;

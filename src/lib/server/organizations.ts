@@ -1,4 +1,5 @@
 import { and, desc, eq, ilike, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { usesWordPressContent, wordpressRows } from './wordpress-content';
 import { db } from '$lib/server/db';
 import {
 	events,
@@ -192,6 +193,15 @@ export async function getOrganizations(opts?: {
 	page?: number;
 	limit?: number;
 }): Promise<{ orgs: OrganizationRow[]; total: number }> {
+	if (usesWordPressContent()) {
+		const rows = (await wordpressRows<OrganizationRow>('organizations')).filter(
+			(row) =>
+				!opts?.search || JSON.stringify(row).toLowerCase().includes(opts.search.toLowerCase())
+		);
+		rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+		const offset = (Math.max(1, opts?.page ?? 1) - 1) * (opts?.limit ?? 50);
+		return { orgs: rows.slice(offset, offset + (opts?.limit ?? 50)), total: rows.length };
+	}
 	const includeAliases = await hasOrganizationAliasesColumn();
 	const page = opts?.page ?? 1;
 	const limit = opts?.limit ?? 50;
@@ -234,6 +244,24 @@ export async function getOrganizationMapPoints(opts?: {
 	search?: string;
 	limit?: number;
 }): Promise<OrganizationMapPoint[]> {
+	if (usesWordPressContent()) {
+		const { orgs } = await getOrganizations({ search: opts?.search, limit: 10000 });
+		return orgs
+			.filter(
+				(row): row is OrganizationRow & { lat: number; lng: number } =>
+					typeof row.lat === 'number' &&
+					typeof row.lng === 'number' &&
+					Number.isFinite(row.lat) &&
+					Number.isFinite(row.lng)
+			)
+			.sort((a, b) => a.name.localeCompare(b.name))
+			.slice(0, opts?.limit ?? 500)
+			.map((row) => ({
+				...row,
+				verified: Boolean(row.verified),
+				description: row.description ? stripHtml(row.description).slice(0, 160) : null
+			}));
+	}
 	const includeAliases = await hasOrganizationAliasesColumn();
 	const limit = opts?.limit ?? 500;
 	const searchWhere = buildSearchWhere(opts?.search, includeAliases);
@@ -289,6 +317,8 @@ export async function getOrganizationMapPoints(opts?: {
 }
 
 export async function getOrganizationById(id: string): Promise<OrganizationRow | null> {
+	if (usesWordPressContent())
+		return (await wordpressRows<OrganizationRow>('organizations', { id }))[0] ?? null;
 	const includeAliases = await hasOrganizationAliasesColumn();
 	const [row] = await db
 		.select(organizationSelection(includeAliases))
@@ -299,6 +329,8 @@ export async function getOrganizationById(id: string): Promise<OrganizationRow |
 }
 
 export async function getOrganizationBySlug(slug: string): Promise<OrganizationRow | null> {
+	if (usesWordPressContent())
+		return (await wordpressRows<OrganizationRow>('organizations', { slug }))[0] ?? null;
 	const includeAliases = await hasOrganizationAliasesColumn();
 	const [row] = await db
 		.select(organizationSelection(includeAliases))
@@ -309,6 +341,10 @@ export async function getOrganizationBySlug(slug: string): Promise<OrganizationR
 }
 
 export async function getAllOrganizations(): Promise<OrganizationRow[]> {
+	if (usesWordPressContent())
+		return (await wordpressRows<OrganizationRow>('organizations')).sort((a, b) =>
+			a.name.localeCompare(b.name)
+		);
 	const includeAliases = await hasOrganizationAliasesColumn();
 	const rows = await db
 		.select(organizationSelection(includeAliases))

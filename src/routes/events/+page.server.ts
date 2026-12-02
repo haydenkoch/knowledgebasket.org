@@ -4,6 +4,7 @@ import { env } from '$env/dynamic/private';
 import { withPublicDataFallback } from '$lib/server/public-load';
 import { parseEventStart } from '$lib/utils/format';
 import { isIndexableBrowseRequest } from '$lib/server/seo';
+import { getEventOptions } from '$lib/server/wordpress-event-options';
 
 export async function load({ url }) {
 	const today = new Date();
@@ -11,13 +12,15 @@ export async function load({ url }) {
 	const mapboxToken = env.MAPBOX_ACCESS_TOKEN ?? env.MAPBOX_TOKEN ?? null;
 	const [
 		{ data: allEvents, unavailable: eventsUnavailable },
-		{ data: featuredList, unavailable: featuredListUnavailable }
+		{ data: featuredList, unavailable: featuredListUnavailable },
+		{ data: eventOptions, unavailable: optionsUnavailable }
 	] = await Promise.all([
 		withPublicDataFallback('events collection', () => getEvents(), []),
-		withPublicDataFallback('featured event list', () => getListBySlug('featured'), null)
+		withPublicDataFallback('featured event list', () => getListBySlug('featured'), null),
+		withPublicDataFallback('event options', getEventOptions, { typeGroups: [] })
 	]);
 	let featuredEvents: Awaited<ReturnType<typeof getEventById>>[] = [];
-	let dataUnavailable = eventsUnavailable || featuredListUnavailable;
+	let dataUnavailable = eventsUnavailable || featuredListUnavailable || optionsUnavailable;
 	if (featuredList) {
 		const { data: ids, unavailable: idsUnavailable } = await withPublicDataFallback(
 			'featured event ids',
@@ -73,6 +76,7 @@ export async function load({ url }) {
 
 	return {
 		events,
+		eventOptions,
 		featuredEvents,
 		initialView,
 		initialCalendarMode,

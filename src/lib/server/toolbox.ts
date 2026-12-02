@@ -1,3 +1,9 @@
+import {
+	usesWordPressContent,
+	wordpressRows,
+	wordpressItem,
+	wordpressHomepageRows
+} from './wordpress-content';
 /**
  * Toolbox (Resources) data layer: CRUD, moderation, search indexing.
  * Supports both hosted content (articles/guides) and external links.
@@ -122,6 +128,9 @@ async function uniqueSlug(base: string): Promise<string> {
 // ── Public queries ────────────────────────────────────────
 
 export async function getPublishedResources(): Promise<ToolboxItem[]> {
+	if (usesWordPressContent()) {
+		return (await wordpressRows<ToolboxRow>('toolbox')).map((row) => rowToItem(row, row));
+	}
 	const rows = await db
 		.select()
 		.from(tbTable)
@@ -147,6 +156,11 @@ export async function queryResourcesForHomepage(opts: {
 	excludedIds?: string[];
 	searchQuery?: string;
 }): Promise<ToolboxItem[]> {
+	if (usesWordPressContent()) {
+		return wordpressHomepageRows(await wordpressRows<ToolboxRow>('toolbox'), opts).map((row) =>
+			rowToItem(row, row)
+		);
+	}
 	const conditions = [eq(tbTable.status, 'published')];
 	if (opts.excludedIds?.length) conditions.push(notInArray(tbTable.id, opts.excludedIds));
 	if (opts.searchQuery?.trim()) {
@@ -191,6 +205,9 @@ export async function searchResourcesFromDb(q: string, limit = 10) {
 }
 
 export async function getResourceBySlug(slug: string): Promise<ToolboxItem | null> {
+	if (usesWordPressContent()) {
+		return wordpressItem<ToolboxRow, ToolboxItem>('toolbox', { slug }, rowToItem);
+	}
 	const rows = await db
 		.select({
 			resource: tbTable,
@@ -212,6 +229,9 @@ export async function getResourceBySlug(slug: string): Promise<ToolboxItem | nul
 }
 
 export async function getResourceById(id: string): Promise<ToolboxItem | null> {
+	if (usesWordPressContent()) {
+		return wordpressItem<ToolboxRow, ToolboxItem>('toolbox', { id }, rowToItem);
+	}
 	const [row] = await db
 		.select({
 			resource: tbTable,
@@ -235,6 +255,11 @@ export async function getResourceById(id: string): Promise<ToolboxItem | null> {
 }
 
 export async function getResourcesByOrganizationId(orgId: string): Promise<ToolboxItem[]> {
+	if (usesWordPressContent()) {
+		return (await wordpressRows<ToolboxRow>('toolbox', { organization_id: orgId })).map((row) =>
+			rowToItem(row, row)
+		);
+	}
 	const rows = await db
 		.select()
 		.from(tbTable)

@@ -3,6 +3,7 @@
  * Relations are centralised here to avoid circular imports between domain files.
  */
 import { relations } from 'drizzle-orm';
+export * from './wordpress';
 
 // ── Re-export all tables ──────────────────────────────────
 

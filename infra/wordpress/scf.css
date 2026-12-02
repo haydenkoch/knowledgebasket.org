@@ -1,0 +1,8 @@
+/* Use SCF and WordPress controls. Only adjust spacing and responsive field layout. */
+#acf-group_kb_event_details .acf-tab-wrap { background: #f6f7f7; }
+#acf-group_kb_event_details .acf-fields > .acf-field { padding: 20px; }
+#acf-group_kb_event_details .acf-label .description { max-width: 65ch; }
+#acf-group_kb_event_details .kb-scf-media { margin-top: 8px; }
+@media (max-width: 782px) {
+    #acf-group_kb_event_details .acf-field[data-width] { width: 100% !important; }
+}

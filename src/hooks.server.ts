@@ -11,6 +11,8 @@ import { assertProductionRuntimeConfig } from '$lib/server/runtime-config';
 import { getServerRobotsDirective } from '$lib/server/seo';
 import { POSTHOG_DEFAULT_HOST } from '$lib/insights/catalog';
 import { svelteKitHandler } from 'better-auth/svelte-kit';
+import { usesWordPressAuth, handleWordPressRequest } from '$lib/server/wordpress-auth';
+import { guardWordPressContentRehearsal } from '$lib/server/wordpress-rehearsal';
 
 function telemetryOrigin(value: string | undefined): string | null {
 	if (!value?.trim()) return null;
@@ -123,7 +125,7 @@ function applySecurityHeaders(response: Response, pathname?: string, nonce?: str
 		'Permissions-Policy',
 		'camera=(), microphone=(), geolocation=(), payment=(), usb=(), midi=(), autoplay=(self), fullscreen=(self), clipboard-read=(), clipboard-write=(self)'
 	);
-	response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+	if (!response.headers.has('Referrer-Policy')) response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
 	response.headers.set('X-Content-Type-Options', 'nosniff');
 
 	if (!dev) {
@@ -148,7 +150,10 @@ function generateCspNonce(): string {
 
 const handleBetterAuth: Handle = async ({ event, resolve }) => {
 	const cspNonce = generateCspNonce();
-	const session = await auth.api.getSession({ headers: event.request.headers });
+	const rehearsal = guardWordPressContentRehearsal(event);
+	if (rehearsal) return applySecurityHeaders(rehearsal, event.url.pathname, cspNonce);
+	const wordpress = usesWordPressAuth();
+	const session = wordpress ? null : await auth.api.getSession({ headers: event.request.headers });
 
 	if (session) {
 		event.locals.session = session.session;
@@ -164,7 +169,7 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 	}
 
 	const url = event.url.toString();
-	if (url.includes('/api/auth/')) {
+	if (!wordpress && url.includes('/api/auth/')) {
 		const { isAuthPath } = await import('better-auth/svelte-kit');
 		const matched = isAuthPath(url, auth.options);
 		if (matched) {
@@ -172,7 +177,7 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 		}
 	}
 
-	const adminGuardResponse = guardAdminRequest(event);
+	const adminGuardResponse = wordpress ? null : guardAdminRequest(event);
 	if (adminGuardResponse) {
 		return applySecurityHeaders(adminGuardResponse, event.url.pathname, cspNonce);
 	}
@@ -208,7 +213,7 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 			}
 		});
 
-	const response = await svelteKitHandler({
+	const response = wordpress ? await handleWordPressRequest(event, resolveWithNonce) : await svelteKitHandler({
 		event,
 		resolve: resolveWithNonce,
 		auth,

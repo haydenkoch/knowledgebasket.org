@@ -25,3 +25,6 @@ vite.config.ts.timestamp-*
 .claude/
 test-results/
 .gitnexus
+
+# Restored local media. Source backups stay outside this checkout.
+/static/media/

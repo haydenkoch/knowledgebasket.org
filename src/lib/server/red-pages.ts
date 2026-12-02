@@ -1,3 +1,9 @@
+import {
+	usesWordPressContent,
+	wordpressRows,
+	wordpressItem,
+	wordpressHomepageRows
+} from './wordpress-content';
 /**
  * Red Pages (Native Business Directory) data layer: CRUD, moderation, search indexing.
  */
@@ -138,6 +144,9 @@ async function uniqueSlug(base: string): Promise<string> {
 // ── Public queries ────────────────────────────────────────
 
 export async function getPublishedBusinesses(): Promise<RedPagesItem[]> {
+	if (usesWordPressContent()) {
+		return (await wordpressRows<RedPagesRow>('redpages')).map((row) => rowToItem(row, row));
+	}
 	const rows = await db
 		.select()
 		.from(rpTable)
@@ -163,6 +172,11 @@ export async function queryBusinessesForHomepage(opts: {
 	excludedIds?: string[];
 	searchQuery?: string;
 }): Promise<RedPagesItem[]> {
+	if (usesWordPressContent()) {
+		return wordpressHomepageRows(await wordpressRows<RedPagesRow>('redpages'), opts).map((row) =>
+			rowToItem(row, row)
+		);
+	}
 	const conditions = [eq(rpTable.status, 'published')];
 	if (opts.excludedIds?.length) conditions.push(notInArray(rpTable.id, opts.excludedIds));
 	if (opts.searchQuery?.trim()) {
@@ -207,6 +221,9 @@ export async function searchBusinessesFromDb(q: string, limit = 10) {
 }
 
 export async function getBusinessBySlug(slug: string): Promise<RedPagesItem | null> {
+	if (usesWordPressContent()) {
+		return wordpressItem<RedPagesRow, RedPagesItem>('redpages', { slug }, rowToItem);
+	}
 	const rows = await db
 		.select({
 			business: rpTable,
@@ -228,6 +245,9 @@ export async function getBusinessBySlug(slug: string): Promise<RedPagesItem | nu
 }
 
 export async function getBusinessById(id: string): Promise<RedPagesItem | null> {
+	if (usesWordPressContent()) {
+		return wordpressItem<RedPagesRow, RedPagesItem>('redpages', { id }, rowToItem);
+	}
 	const [row] = await db
 		.select({
 			business: rpTable,
@@ -251,6 +271,11 @@ export async function getBusinessById(id: string): Promise<RedPagesItem | null> 
 }
 
 export async function getBusinessesByOrganizationId(orgId: string): Promise<RedPagesItem[]> {
+	if (usesWordPressContent()) {
+		return (await wordpressRows<RedPagesRow>('redpages', { organization_id: orgId })).map((row) =>
+			rowToItem(row, row)
+		);
+	}
 	const rows = await db
 		.select()
 		.from(rpTable)

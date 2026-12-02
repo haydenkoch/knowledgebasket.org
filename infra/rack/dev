@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+compose=(docker compose --env-file "$HOME/.config/knowledgebasket/services.env" -f infra/rack/compose.json)
+case "${1:-status}" in
+  start) sudo systemctl start knowledgebasket-stack knowledgebasket-frontend knowledgebasket-bridge ;;
+  stop) sudo systemctl stop knowledgebasket-bridge knowledgebasket-frontend knowledgebasket-stack ;;
+  restart) sudo systemctl restart knowledgebasket-frontend ;;
+  status) "${compose[@]}" ps; systemctl --no-pager status knowledgebasket-frontend knowledgebasket-bridge ;;
+  logs) journalctl -u knowledgebasket-frontend -n 80 --no-pager ;;
+  compose) shift; exec "${compose[@]}" "$@" ;;
+  wp) shift; exec "${compose[@]}" run --rm wp wp "$@" ;;
+  *) printf 'Usage: infra/rack/dev [start|stop|restart|status|logs|compose ...|wp ...]\n' >&2; exit 2 ;;
+esac

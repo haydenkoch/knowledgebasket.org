@@ -1,0 +1,152 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "kb/homepage-collection",
+  "version": "1.0.0",
+  "title": "Collection",
+  "description": "Curate events, jobs and funding in one section.",
+  "category": "widgets",
+  "icon": "screenoptions",
+  "attributes": {
+    "heading": {
+      "type": "string",
+      "default": "Explore opportunities",
+      "maxLength": 200
+    },
+    "description": {
+      "type": "string",
+      "default": "",
+      "maxLength": 1500
+    },
+    "mode": {
+      "type": "string",
+      "default": "auto",
+      "enum": [
+        "auto",
+        "manual",
+        "hybrid"
+      ]
+    },
+    "kinds": {
+      "type": "array",
+      "default": [
+        "events",
+        "jobs",
+        "funding"
+      ],
+      "items": {
+        "type": "string",
+        "enum": [
+          "events",
+          "jobs",
+          "funding"
+        ]
+      },
+      "uniqueItems": true,
+      "maxItems": 3
+    },
+    "query": {
+      "type": "string",
+      "default": "",
+      "maxLength": 200
+    },
+    "limit": {
+      "type": "integer",
+      "default": 6,
+      "minimum": 1,
+      "maximum": 12
+    },
+    "sort": {
+      "type": "string",
+      "default": "soonest",
+      "enum": [
+        "soonest",
+        "newest",
+        "title"
+      ]
+    },
+    "futureOnly": {
+      "type": "boolean",
+      "default": true
+    },
+    "featuredOnly": {
+      "type": "boolean",
+      "default": false
+    },
+    "layout": {
+      "type": "string",
+      "default": "grid",
+      "enum": [
+        "grid",
+        "rows",
+        "featured",
+        "split",
+        "tiles"
+      ]
+    },
+    "columns": {
+      "type": "integer",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 4
+    },
+    "showImage": {
+      "type": "boolean",
+      "default": true
+    },
+    "showExcerpt": {
+      "type": "boolean",
+      "default": true
+    },
+    "showDate": {
+      "type": "boolean",
+      "default": true
+    },
+    "showOrganization": {
+      "type": "boolean",
+      "default": true
+    },
+    "tone": {
+      "type": "string",
+      "default": "plain",
+      "enum": [
+        "plain",
+        "muted",
+        "brand"
+      ]
+    },
+    "density": {
+      "type": "string",
+      "default": "comfortable",
+      "enum": [
+        "compact",
+        "comfortable",
+        "spacious"
+      ]
+    },
+    "imagePositionX": {
+      "type": "number",
+      "default": 0.5,
+      "minimum": 0,
+      "maximum": 1
+    },
+    "imagePositionY": {
+      "type": "number",
+      "default": 0.5,
+      "minimum": 0,
+      "maximum": 1
+    }
+  },
+  "supports": {
+    "html": false,
+    "customClassName": false,
+    "color": false,
+    "typography": false,
+    "spacing": false
+  },
+  "editorScript": "kb-homepage-editor",
+  "editorStyle": "kb-homepage-editor",
+  "providesContext": {
+    "kb/collection-layout": "layout"
+  }
+}

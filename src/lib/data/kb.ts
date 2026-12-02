@@ -77,6 +77,10 @@ export interface EventItem extends BaseItem {
 	type?: string;
 	types?: string[];
 	audience?: string;
+	/** WordPress-managed multi-select; audience remains the compatible display label. */
+	audiences?: string[];
+	/** Current WordPress filter-group labels; absent for legacy provider records. */
+	typeGroups?: string[];
 	cost?: string;
 	eventUrl?: string;
 	startDate?: string;

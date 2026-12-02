@@ -52,6 +52,43 @@ describe('runUnifiedSearch', () => {
 		vi.clearAllMocks();
 	});
 
+	it('uses current WordPress event groups for multi-group facets and filtering', async () => {
+		eventsMock.getEvents.mockResolvedValue([
+			{
+				id: 'managed',
+				title: 'Managed event',
+				coil: 'events',
+				types: ['Custom type'],
+				typeGroups: ['Editor-created group', 'Second group']
+			},
+			{ id: 'other', title: 'Other event', coil: 'events', typeGroups: ['Unrelated'] }
+		] as never);
+		meilisearchMock.getSearchReadiness.mockResolvedValue({
+			state: 'disabled',
+			detail: 'disabled',
+			configured: false,
+			available: false,
+			settingsVersion: 'test',
+			indexedScopes: [],
+			missingScopes: [],
+			mismatchedScopes: [],
+			issues: []
+		});
+		const { runUnifiedSearch } = await import('$lib/server/search-service');
+		const response = await runUnifiedSearch({
+			q: '',
+			surface: 'global',
+			scope: 'events',
+			page: 1,
+			limit: 10,
+			sort: 'relevance',
+			filters: { type: ['Second group'] }
+		});
+		expect(response.results.map((result) => result.id)).toEqual(['managed']);
+		expect(JSON.stringify(response.facets)).toContain('Editor-created group');
+		expect(JSON.stringify(response.facets)).toContain('Second group');
+	});
+
 	it('returns truthful degraded metadata when indexed search is only partially ready', async () => {
 		eventsMock.getEvents.mockResolvedValue([
 			{

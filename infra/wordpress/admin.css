@@ -1,0 +1,7 @@
+.kb-admin { max-width: 1240px; }
+.kb-admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; margin: 20px 0; }
+.kb-admin-grid .card { margin: 0; max-width: none; }
+.kb-admin > .card { max-width: none; }
+.column-kb_visibility { width: 130px; }
+.column-kb_start { width: 155px; }
+.column-kb_organization { width: 20%; }

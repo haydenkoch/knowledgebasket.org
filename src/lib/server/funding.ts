@@ -1,3 +1,9 @@
+import {
+	usesWordPressContent,
+	wordpressRows,
+	wordpressItem,
+	wordpressHomepageRows
+} from './wordpress-content';
 /**
  * Funding data layer: CRUD, moderation, search indexing.
  */
@@ -134,6 +140,9 @@ async function uniqueSlug(base: string): Promise<string> {
 // ── Public queries ────────────────────────────────────────
 
 export async function getPublishedFunding(): Promise<FundingItem[]> {
+	if (usesWordPressContent()) {
+		return (await wordpressRows<FundingRow>('funding')).map((row) => rowToItem(row, row));
+	}
 	const rows = await db
 		.select()
 		.from(fundingTable)
@@ -175,6 +184,11 @@ export async function queryFundingForHomepage(opts: {
 	excludedIds?: string[];
 	searchQuery?: string;
 }): Promise<FundingItem[]> {
+	if (usesWordPressContent()) {
+		return wordpressHomepageRows(await wordpressRows<FundingRow>('funding'), opts).map((row) =>
+			rowToItem(row, row)
+		);
+	}
 	const conditions = [eq(fundingTable.status, 'published')];
 	if (opts.futureOnly) {
 		conditions.push(or(gte(fundingTable.deadline, new Date()), isNull(fundingTable.deadline))!);
@@ -227,6 +241,9 @@ export async function searchFundingFromDb(q: string, limit = 10) {
 }
 
 export async function getFundingBySlug(slug: string): Promise<FundingItem | null> {
+	if (usesWordPressContent()) {
+		return wordpressItem<FundingRow, FundingItem>('funding', { slug }, rowToItem);
+	}
 	const rows = await db
 		.select({
 			funding: fundingTable,
@@ -248,6 +265,9 @@ export async function getFundingBySlug(slug: string): Promise<FundingItem | null
 }
 
 export async function getFundingById(id: string): Promise<FundingItem | null> {
+	if (usesWordPressContent()) {
+		return wordpressItem<FundingRow, FundingItem>('funding', { id }, rowToItem);
+	}
 	const [row] = await db
 		.select({
 			funding: fundingTable,
@@ -271,6 +291,11 @@ export async function getFundingById(id: string): Promise<FundingItem | null> {
 }
 
 export async function getFundingByOrganizationId(orgId: string): Promise<FundingItem[]> {
+	if (usesWordPressContent()) {
+		return (await wordpressRows<FundingRow>('funding', { organization_id: orgId })).map((row) =>
+			rowToItem(row, row)
+		);
+	}
 	const rows = await db
 		.select()
 		.from(fundingTable)

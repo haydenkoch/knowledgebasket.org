@@ -1,4 +1,5 @@
 import { sql, eq } from 'drizzle-orm';
+import { usesWordPressContent, wordpressPage } from '$lib/server/wordpress-content';
 import { db } from '$lib/server/db';
 import {
 	events as eventsTable,
@@ -22,8 +23,17 @@ import {
 import { hasPrivilegedUser } from '$lib/server/access-control';
 import { isIndexableBrowseRequest } from '$lib/server/seo';
 import type { PageServerLoad } from './$types';
+import { readWordPressHomepage, resolveWordPressHomepage } from '$lib/server/wordpress-homepage';
+import { redirect } from '@sveltejs/kit';
 
 async function getCoilCounts() {
+	if (usesWordPressContent()) {
+		const kinds = ['events', 'funding', 'jobs', 'toolbox', 'redpages'] as const;
+		const counts = await Promise.all(
+			kinds.map(async (kind) => [kind, (await wordpressPage(kind, {}, 1, 1)).total] as const)
+		);
+		return Object.fromEntries(counts) as Record<(typeof kinds)[number], number>;
+	}
 	const [[e], [f], [j], [t], [r]] = await Promise.all([
 		db
 			.select({ count: sql<number>`count(*)::int` })
@@ -74,11 +84,40 @@ async function fetchSectionItems(s: HomepageSectionConfig): Promise<unknown[]> {
 	}
 }
 
-export const load: PageServerLoad = async ({ url, locals }) => {
+export const load: PageServerLoad = async ({ url, locals, cookies, setHeaders }) => {
+	if (usesWordPressContent()) {
+		const preview = url.searchParams.get('preview') === 'draft';
+		setHeaders({
+			'Cache-Control': 'private, no-store',
+			...(preview ? { 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' } : {})
+		});
+		if (preview && !cookies.get('__Host-kb-wordpress'))
+			throw redirect(303, '/auth/login?redirect=' + encodeURIComponent('/?preview=draft'));
+		const page = await readWordPressHomepage(preview, cookies.get('__Host-kb-wordpress'));
+		if (page) {
+			const [wordpressHomepage, counts] = await Promise.all([
+				resolveWordPressHomepage(page),
+				getCoilCounts()
+			]);
+			return {
+				origin: url.origin,
+				draftPreview: preview,
+				seoIndexable: !preview && isIndexableBrowseRequest(url),
+				wordpressHomepage,
+				counts,
+				sections: [],
+				sectionData: {} as Record<string, unknown[]>
+			};
+		}
+	}
 	const draftPreview =
-		url.searchParams.get('preview') === 'draft' && hasPrivilegedUser(locals.user);
+		!usesWordPressContent() &&
+		url.searchParams.get('preview') === 'draft' &&
+		hasPrivilegedUser(locals.user);
 	const [config, counts] = await Promise.all([
-		(draftPreview ? getHomepageDraftConfig() : getHomepageConfig()).catch(() => DEFAULT_CONFIG),
+		usesWordPressContent()
+			? Promise.resolve(DEFAULT_CONFIG)
+			: (draftPreview ? getHomepageDraftConfig() : getHomepageConfig()).catch(() => DEFAULT_CONFIG),
 		getCoilCounts().catch(() => ({ events: 0, funding: 0, jobs: 0, toolbox: 0, redpages: 0 }))
 	]);
 
@@ -110,6 +149,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 	const sectionData = Object.fromEntries(sectionDataEntries) as Record<string, unknown[]>;
 
 	return {
+		wordpressHomepage: null,
 		origin: url.origin,
 		draftPreview,
 		seoIndexable: !draftPreview && isIndexableBrowseRequest(url),

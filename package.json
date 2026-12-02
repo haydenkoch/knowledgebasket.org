@@ -1,11 +1,14 @@
 {
 	"name": "site",
 	"private": true,
+	"packageManager": "pnpm@10.32.1",
+	"engines": { "node": "24.x" },
 	"version": "0.0.1",
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build",
+		"build:wordpress-editor": "node scripts/build-wordpress-editor.mjs",
 		"start": "pnpm db:migrate && node build/index.js",
 		"start:app": "node build/index.js",
 		"preview": "vite preview",

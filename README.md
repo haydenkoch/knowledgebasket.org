@@ -1,3 +1,47 @@
+# 🧺 Knowledge Basket
+
+A SvelteKit community platform for Events, Funding, Red Pages, Jobs, and Toolbox listings. Public discovery connects to submission/moderation workflows and administration for sources, organizations, venues, and search.
+
+## Status and implemented features
+
+The project describes Events as the strongest operational area and the other four sections as curated beta surfaces. Public submissions create pending records for review. Source health/review, candidate publishing, organization/venue merging, and search administration are implemented in routes and server code. Meilisearch enables multi-section search; degraded fallback search covers events only.
+
+## Setup and usage
+
+Use Node.js 24 and `pnpm@10.32.1`, as declared in the manifest.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check
+```
+
+Configure local database, search, object storage, and other service variables from the repository's example configuration without overwriting existing credentials. Run `pnpm dev` through Portless on loopback. Browse a section, submit a record, and review it through the corresponding admin workflow.
+
+The `start` script runs database migrations before the Node server. Review its target and migration state before use; `start:app` starts the app without that migration step.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Public[Public browse and submissions] --> Web[SvelteKit routes]
+    Admin[Moderation and source operations] --> Web
+    Web --> Data[Server database layer]
+    Web --> Search[Meilisearch or events-only fallback]
+    Web --> Media[Object storage and media]
+```
+
+[docs/README.md](docs/README.md) maps product and operational documentation. [src/routes](src/routes/) and [src/lib/server](src/lib/server/) define current behavior. The original project documentation is retained below.
+
+## Development and validation
+
+The manifest declares `pnpm check`, `pnpm test`, and `pnpm test:e2e`. Verify submission moderation, source-to-live publishing, indexed/degraded search, and permissions against configured test services. Follow [AGENTS.md](AGENTS.md) before code changes.
+
+## Location and recovery
+
+The checkout is `/Volumes/Storage/Projects/web-apps/knowledgebasket-org`. Use `~/dev/web-apps/knowledgebasket-org` as the development alias. Back up PostgreSQL data, MinIO objects, source/import inputs, and service configuration separately. Rebuild search indexes from matching database content when appropriate. Restore operational state before running scripts that publish, merge, seed, or migrate records.
+
+## Earlier project documentation
+
 # Knowledge Basket
 
 Knowledge Basket is a SvelteKit product that brings together five public "coils":
@@ -21,7 +65,7 @@ The code is canonical.
 
 Docs in `docs/` are there to explain the current implementation and intended direction, but if a doc conflicts with route or server code, trust the code first and update the doc.
 
-Use [docs/README.md](/Users/hayden/Desktop/kb/site/docs/README.md) as the map of where product, review, and planning docs currently live.
+Use [docs/README.md](docs/README.md) as the map of where product, review, and planning docs currently live.
 
 ## Current State
 

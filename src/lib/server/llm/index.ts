@@ -16,6 +16,8 @@ const PROVIDER_NAMES: readonly LlmProviderName[] = ['openai', 'anthropic'];
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_ATTEMPTS = 3;
 const MAX_BACKOFF_MS = 20_000;
+/** A provider asking for a longer pause than this fails the call instead of waiting. */
+const MAX_RETRY_AFTER_MS = 60_000;
 
 export interface LlmSelection {
 	/** A provider named in source config or by the caller. */
@@ -82,8 +84,9 @@ export function isLlmConfigured(selection: LlmSelection = {}) {
 
 /**
  * Asks the resolved provider for JSON matching `request.schema`, then parses and
- * validates it. Retries rate limits, timeouts and server errors with backoff,
- * and a reply that fails validation once. Throws LlmError otherwise.
+ * validates it. Retries rate limits, timeouts and server errors with backoff
+ * (or the provider's retry-after, up to a minute), and a reply that fails
+ * validation once. Throws LlmError otherwise.
  */
 export async function generateStructured<T>(
 	request: StructuredRequest,
@@ -122,7 +125,8 @@ export async function generateStructured<T>(
 			const canRetry =
 				attempt < MAX_ATTEMPTS &&
 				(llmError.kind === 'invalid_output' ? !invalidRetried : llmError.retryable);
-			if (!canRetry) throw llmError;
+			const tooLong = llmError.retryAfterMs != null && llmError.retryAfterMs > MAX_RETRY_AFTER_MS;
+			if (!canRetry || tooLong) throw llmError;
 			if (llmError.kind === 'invalid_output') {
 				invalidRetried = true;
 				continue;
@@ -155,7 +159,8 @@ function parseAndValidate<T>(text: string, request: StructuredRequest): T {
 }
 
 function backoffMs(attempt: number, retryAfterMs: number | null) {
-	if (retryAfterMs != null) return Math.min(retryAfterMs, MAX_BACKOFF_MS);
+	// Honor the provider's requested pause in full; retrying sooner fails again.
+	if (retryAfterMs != null) return retryAfterMs;
 	const base = 500 * 2 ** (attempt - 1);
 	return Math.min(base + Math.floor(Math.random() * base), MAX_BACKOFF_MS);
 }

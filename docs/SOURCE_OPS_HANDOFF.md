@@ -288,7 +288,7 @@ How the provider is chosen, first match wins:
 
 The model comes from `aiEnrichment.model`, then `LLM_MODEL`, then the provider default. A model that belongs to the other provider is ignored.
 
-Each call has a 60-second timeout and up to three attempts. Rate limits, timeouts and server errors are retried with backoff, honoring `retry-after`. A reply that doesn't match the schema is retried once. Refusals, truncated replies and other client errors are not retried. A failed record keeps its deterministic data, and the error shows on the run's `ai_enrich` stage.
+Each call has a 60-second timeout, which covers reading the reply, and up to three attempts. Rate limits, timeouts, dropped connections and server errors are retried with backoff. A `retry-after` of up to a minute is waited out in full; a longer one fails the call. A reply that doesn't match the schema is retried once. Refusals, truncated replies and other client errors are not retried. A failed record keeps its deterministic data, and the error shows on the run's `ai_enrich` stage.
 
 Current behavior:
 

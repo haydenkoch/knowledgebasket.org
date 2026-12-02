@@ -52,37 +52,45 @@ async function callResponsesApi(
 		body.reasoning = { effort: request.effort };
 	}
 
+	const signal = request.timeoutMs ? AbortSignal.timeout(request.timeoutMs) : undefined;
 	let response: Response;
+	let payload: Record<string, unknown>;
 	try {
 		response = await fetch(endpoint, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
 			body: JSON.stringify(body),
-			signal: request.timeoutMs ? AbortSignal.timeout(request.timeoutMs) : undefined
+			signal
 		});
+		if (!response.ok) {
+			const retryAfterMs = parseRetryAfter(response.headers?.get?.('retry-after'));
+			// Free the connection; the body is not needed.
+			await response.body?.cancel().catch(() => {});
+			throw new LlmError(
+				response.status === 429 ? 'rate_limited' : 'http',
+				`OpenAI ${request.task} failed with HTTP ${response.status}`,
+				{ retryable: isRetryableStatus(response.status), status: response.status, retryAfterMs }
+			);
+		}
+		// The signal also covers reading the body.
+		payload = (await response.json()) as Record<string, unknown>;
 	} catch (error) {
-		if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+		if (error instanceof LlmError) throw error;
+		if (
+			signal?.aborted ||
+			(error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
+		) {
 			throw new LlmError('timeout', `OpenAI ${request.task} timed out`, {
 				retryable: true,
 				cause: error
 			});
 		}
-		throw new LlmError('http', `OpenAI ${request.task} could not connect`, {
+		throw new LlmError('http', `OpenAI ${request.task} failed before a complete reply`, {
 			retryable: true,
 			cause: error
 		});
 	}
 
-	if (!response.ok) {
-		const retryAfterMs = parseRetryAfter(response.headers?.get?.('retry-after'));
-		throw new LlmError(
-			response.status === 429 ? 'rate_limited' : 'http',
-			`OpenAI ${request.task} failed with HTTP ${response.status}`,
-			{ retryable: isRetryableStatus(response.status), status: response.status, retryAfterMs }
-		);
-	}
-
-	const payload = (await response.json()) as Record<string, unknown>;
 	return {
 		text: extractResponseText(payload, request.task),
 		model: typeof payload.model === 'string' ? payload.model : request.model,

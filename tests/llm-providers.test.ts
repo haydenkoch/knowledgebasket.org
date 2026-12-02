@@ -1,6 +1,9 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createAnthropicProvider } from '../src/lib/server/llm/anthropic';
+import {
+	createAnthropicProvider,
+	type AnthropicMessagesClient
+} from '../src/lib/server/llm/anthropic';
 import { generateStructured, inferProviderFromModel, resolveLlm } from '../src/lib/server/llm';
 import { createOpenAiProvider } from '../src/lib/server/llm/openai';
 import {
@@ -286,7 +289,7 @@ describe('Claude provider', () => {
 		});
 		const [body, options] = create.mock.calls[0] as unknown as [
 			Anthropic.MessageCreateParamsNonStreaming,
-			{ timeout: number }
+			{ timeout: number; signal: AbortSignal }
 		];
 		expect(body.model).toBe('claude-haiku-5-5');
 		expect(body.system).toBe('Return the title.');
@@ -296,7 +299,7 @@ describe('Claude provider', () => {
 			format: { type: 'json_schema', schema: toAnthropicSchema(schema) }
 		});
 		expect(body).not.toHaveProperty('temperature');
-		expect(options).toEqual({ timeout: 5000 });
+		expect(options).toEqual({ timeout: 5000, signal: expect.any(AbortSignal) });
 	});
 
 	it('leaves effort off for models that do not take it', async () => {
@@ -450,5 +453,99 @@ describe('enrichment facts', () => {
 			expect.objectContaining({ code: 'ai_suggested_link', field: 'registration_url' })
 		);
 		expect(flags.some((flag) => flag.field === 'cost')).toBe(false);
+	});
+});
+
+describe('timeouts and retry-after', () => {
+	it('retries an OpenAI reply whose body times out while being read', async () => {
+		clearLlmEnv();
+		let calls = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => {
+				calls += 1;
+				if (calls === 1) {
+					return {
+						ok: true,
+						status: 200,
+						headers: new Headers(),
+						json: async () => {
+							throw new DOMException('The operation timed out.', 'TimeoutError');
+						}
+					} as unknown as Response;
+				}
+				return new Response(JSON.stringify({ output_text: '{"title":"ok","amount":null}' }), {
+					status: 200
+				});
+			})
+		);
+		const sleep = vi.fn(noSleep);
+		const result = await generateStructured(
+			request,
+			{ provider: 'openai', providers: { openai: createOpenAiProvider({ apiKey: 'k' }) } },
+			{ sleep }
+		);
+		expect(result.data).toEqual({ title: 'ok', amount: null });
+		expect(calls).toBe(2);
+		expect(sleep).toHaveBeenCalledTimes(1);
+	});
+
+	it('waits the full retry-after up to a minute, and gives up on longer ones', async () => {
+		clearLlmEnv();
+		const replies = [
+			new Response('busy', { status: 429, headers: { 'retry-after': '45' } }),
+			new Response(JSON.stringify({ output_text: '{"title":"ok","amount":null}' }), { status: 200 })
+		];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => replies.shift())
+		);
+		const sleep = vi.fn(noSleep);
+		const providers = { openai: createOpenAiProvider({ apiKey: 'k' }) };
+		await generateStructured(request, { provider: 'openai', providers }, { sleep });
+		expect(sleep.mock.calls[0]?.[0]).toBe(45_000);
+
+		const slow = vi.fn(
+			async () => new Response('busy', { status: 429, headers: { 'retry-after': '120' } })
+		);
+		vi.stubGlobal('fetch', slow);
+		const noWait = vi.fn(noSleep);
+		await expect(
+			generateStructured(request, { provider: 'openai', providers }, { sleep: noWait })
+		).rejects.toMatchObject({ kind: 'rate_limited', retryAfterMs: 120_000 });
+		expect(slow).toHaveBeenCalledTimes(1);
+		expect(noWait).not.toHaveBeenCalled();
+	});
+
+	it('times out a Claude call that stalls after the response starts', async () => {
+		clearLlmEnv();
+		let calls = 0;
+		const create = vi.fn(
+			(_body: unknown, options?: { timeout?: number; signal?: AbortSignal }) =>
+				new Promise<Anthropic.Message>((resolve, reject) => {
+					calls += 1;
+					if (calls > 1) return resolve(claudeMessage());
+					// Never settles on its own, like a body that stops arriving.
+					options?.signal?.addEventListener('abort', () =>
+						reject(new DOMException('This operation was aborted', 'AbortError'))
+					);
+				})
+		);
+		const sleep = vi.fn(noSleep);
+		const result = await generateStructured(
+			{ ...request, timeoutMs: 20 },
+			{
+				provider: 'anthropic',
+				providers: {
+					anthropic: createAnthropicProvider({
+						client: { messages: { create } as unknown as AnthropicMessagesClient['messages'] }
+					})
+				}
+			},
+			{ sleep }
+		);
+		expect(result.data).toEqual({ title: 'hello', amount: null });
+		expect(create).toHaveBeenCalledTimes(2);
+		expect(sleep).toHaveBeenCalledTimes(1);
 	});
 });

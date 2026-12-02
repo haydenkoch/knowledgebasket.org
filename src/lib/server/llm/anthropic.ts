@@ -17,7 +17,7 @@ export type AnthropicMessagesClient = {
 	messages: {
 		create(
 			body: Anthropic.MessageCreateParamsNonStreaming,
-			options?: { timeout?: number }
+			options?: { timeout?: number; signal?: AbortSignal }
 		): Promise<Anthropic.Message>;
 	};
 };
@@ -52,6 +52,9 @@ async function callMessagesApi(
 	};
 	if (request.effort && supportsEffort(request.model)) outputConfig.effort = request.effort;
 
+	// The SDK's own timeout stops counting once response headers arrive, so a
+	// slow body could hang. This signal covers the whole call, body included.
+	const deadline = request.timeoutMs ? AbortSignal.timeout(request.timeoutMs) : undefined;
 	let message: Anthropic.Message;
 	try {
 		message = await client.messages.create(
@@ -62,9 +65,15 @@ async function callMessagesApi(
 				messages: [{ role: 'user', content: request.input }],
 				output_config: outputConfig
 			},
-			request.timeoutMs ? { timeout: request.timeoutMs } : undefined
+			request.timeoutMs ? { timeout: request.timeoutMs, signal: deadline } : undefined
 		);
 	} catch (error) {
+		if (deadline?.aborted) {
+			throw new LlmError('timeout', `Claude ${request.task} timed out`, {
+				retryable: true,
+				cause: error
+			});
+		}
 		throw toLlmError(error, request.task);
 	}
 

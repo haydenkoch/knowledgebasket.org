@@ -23,6 +23,8 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (data
 
 		// AI enrichment is non-deterministic and would call out; keep it off.
 		vi.stubEnv('OPENAI_API_KEY', '');
+		vi.stubEnv('ANTHROPIC_API_KEY', '');
+		vi.stubEnv('LLM_PROVIDER', 'none');
 		// Serve the test feeds; everything else (Meilisearch) goes to the real fetch.
 		const realFetch = globalThis.fetch;
 		vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {

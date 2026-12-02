@@ -741,7 +741,7 @@ describe('ai enrichment', () => {
 								amount: 55,
 								currency: 'USD',
 								priceText: '$55.00',
-								notes: null,
+								notes: '',
 								confidence: 0.91
 							}
 						],

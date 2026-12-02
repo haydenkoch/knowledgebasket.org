@@ -106,6 +106,7 @@
 				const code = (entry as { code?: string }).code ?? '';
 				if (code === 'conflicting_dates') flags.push('Date conflict');
 				if (code === 'ai_detected_conflict') flags.push('AI found a conflict');
+				if (code === 'ai_suggested_link') flags.push('Link suggested by AI');
 			}
 		}
 		return flags;

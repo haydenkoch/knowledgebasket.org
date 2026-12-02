@@ -11,6 +11,7 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import CoilDetailActionRail from '$lib/components/organisms/CoilDetailActionRail.svelte';
 	import CoilDetailHero from '$lib/components/organisms/CoilDetailHero.svelte';
+	import ListingClosedNotice from '$lib/components/molecules/ListingClosedNotice.svelte';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 
@@ -128,8 +129,12 @@
 		if (days <= 60) return { label: `${days} days left`, urgent: false, closed: false };
 		return null;
 	});
+	const isClosed = $derived(item?.status === 'closed');
+	// Only live listings belong in search engines; closed listings and previews stay out.
+	const isIndexable = $derived(Boolean(item) && (item?.status ?? 'published') === 'published');
+
 	const jsonLd = $derived.by(() => {
-		if (!item) return null;
+		if (!item || !isIndexable) return null;
 		const ld: Record<string, unknown> = {
 			'@context': 'https://schema.org',
 			'@type': 'Grant',
@@ -172,7 +177,7 @@
 		? `${item.title} | Funding | Knowledge Basket`
 		: 'Opportunity not found | Knowledge Basket'}
 	description={item ? metaDescription : 'This funding opportunity is no longer available.'}
-	robotsMode={item ? 'index' : 'noindex-nofollow'}
+	robotsMode={isIndexable ? 'index' : item ? 'noindex-follow' : 'noindex-nofollow'}
 	ogImage={socialImage}
 	ogImageAlt={`${item?.title ?? 'Funding'} social preview`}
 	jsonLd={jsonLd ? [jsonLd] : []}
@@ -198,13 +203,13 @@
 		placeholderKey={item.slug}
 	>
 		{#snippet badges()}
-			{#if applicationStatusLabel}
+			{#if applicationStatusLabel && !isClosed}
 				<span class="kb-coil-tag kb-coil-tag--accent">{applicationStatusLabel}</span>
 			{/if}
 			{#each fundingTypesDisplay as ft (ft)}
 				<span class="kb-coil-tag">{ft}</span>
 			{/each}
-			{#if deadlineCountdown}
+			{#if deadlineCountdown && !isClosed}
 				<span
 					class="kb-coil-tag"
 					class:kb-coil-tag--urgent={deadlineCountdown.urgent}
@@ -217,6 +222,14 @@
 	</CoilDetailHero>
 
 	<div class="kb-funding-wrap">
+		{#if isClosed}
+			<ListingClosedNotice
+				noun="funding opportunity"
+				closedAt={item.closedAt}
+				browseHref="/funding"
+				browseLabel="Browse open funding"
+			/>
+		{/if}
 		<CoilDetailActionRail
 			isAuthed={!!data.user}
 			{isBookmarked}
@@ -227,12 +240,12 @@
 			accent="var(--color-flicker-700, #ca4404)"
 		>
 			{#snippet meta()}
-				{#if deadlineLabel}
+				{#if deadlineLabel && !isClosed}
 					<span class="kb-funding-meta-deadline">Deadline · {deadlineLabel}</span>
 				{/if}
 			{/snippet}
 			{#snippet primary()}
-				{#if item.applyUrl}
+				{#if item.applyUrl && !isClosed}
 					<Button
 						href={item.applyUrl}
 						target="_blank"

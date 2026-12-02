@@ -65,6 +65,9 @@ export const funding = pgTable(
 		unlisted: boolean('unlisted').default(false),
 		publishedAt: timestamp('published_at', { withTimezone: true }),
 		cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+		closedAt: timestamp('closed_at', { withTimezone: true }),
+		// Last time ingestion saw this listing still live at its source.
+		lastConfirmedAt: timestamp('last_confirmed_at', { withTimezone: true }),
 		rejectedAt: timestamp('rejected_at', { withTimezone: true }),
 		rejectionReason: text('rejection_reason'),
 		adminNotes: text('admin_notes'),

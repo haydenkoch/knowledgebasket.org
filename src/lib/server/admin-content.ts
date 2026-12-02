@@ -102,7 +102,29 @@ type ModerationState = {
 	reviewedById?: string | null;
 };
 
-export type ModerationStatus = 'draft' | 'pending' | 'published' | 'rejected' | 'cancelled';
+export type ModerationStatus =
+	| 'draft'
+	| 'pending'
+	| 'published'
+	| 'rejected'
+	| 'cancelled'
+	| 'closed';
+
+/**
+ * The status to save from an admin edit form. If the listing closed (for
+ * example by the expiry sweep) after the editor opened it as published, an
+ * ordinary save keeps it closed; reopening needs choosing Published again.
+ */
+export function resolveEditedStatus<S extends string>(
+	submitted: S,
+	currentStatus: string | null | undefined,
+	loadedStatus: string | null | undefined
+): S | 'closed' {
+	if (submitted === 'published' && currentStatus === 'closed' && loadedStatus === 'published') {
+		return 'closed';
+	}
+	return submitted;
+}
 
 export function buildModerationFields(
 	current: ModerationState,
@@ -133,6 +155,18 @@ export function buildModerationFields(
 			publishedAt: null,
 			rejectedAt: coerceDate(current.rejectedAt) ?? new Date(),
 			rejectionReason: options.rejectionReason ?? null,
+			cancelledAt: null,
+			reviewedById: reviewerId
+		};
+	}
+
+	if (options.status === 'closed') {
+		// A closed listing was public; keep when it was published.
+		return {
+			status: options.status,
+			publishedAt: coerceDate(current.publishedAt) ?? null,
+			rejectedAt: null,
+			rejectionReason: null,
 			cancelledAt: null,
 			reviewedById: reviewerId
 		};

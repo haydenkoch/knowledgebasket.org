@@ -18,6 +18,7 @@ import type { JobSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
 import { toPublicItem } from '$lib/server/public-item';
+import { statusLifecycleFields } from '$lib/server/content-expiry';
 
 export type JobRow = typeof jobsTable.$inferSelect;
 export type JobInsert = typeof jobsTable.$inferInsert;
@@ -98,6 +99,7 @@ function rowToItem(
 		benefits: sanitizeRichTextHtml(row.benefits ?? undefined),
 		applyUrl: row.applyUrl ?? undefined,
 		applicationDeadline: row.applicationDeadline?.toISOString() ?? undefined,
+		openUntilFilled: row.openUntilFilled,
 		applicationInstructions: sanitizeRichTextHtml(row.applicationInstructions ?? undefined),
 		indigenousPriority: row.indigenousPriority ?? undefined,
 		tribalPreference: row.tribalPreference ?? undefined,
@@ -449,7 +451,10 @@ export async function updateJob(
 	data: Partial<Omit<JobInsert, 'id' | 'createdAt'>>,
 	database: DbExecutor = db
 ): Promise<JobRow | null> {
-	const nextData = sanitizeJobRichTextFields(data);
+	const nextData = {
+		...sanitizeJobRichTextFields(data),
+		...statusLifecycleFields(jobsTable, data.status)
+	};
 	const [row] = await database
 		.update(jobsTable)
 		.set(nextData)

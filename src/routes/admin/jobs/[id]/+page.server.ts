@@ -12,7 +12,8 @@ import {
 	validateRequired,
 	validateHttpUrl,
 	validateNumberOrder,
-	buildModerationFields
+	buildModerationFields,
+	resolveEditedStatus
 } from '$lib/server/admin-content';
 import { extractSubmissionContactFromNotes } from '$lib/server/submission-notes';
 
@@ -73,10 +74,14 @@ export const actions: Actions = {
 		const current = await getJobById(params.id);
 		if (!current) return fail(404, { error: 'Job not found' });
 
-		const status = normalizeStatus(
-			formData.get('status'),
-			['draft', 'pending', 'published', 'rejected'] as const,
-			'draft'
+		const status = resolveEditedStatus(
+			normalizeStatus(
+				formData.get('status'),
+				['draft', 'pending', 'published', 'closed', 'rejected'] as const,
+				'draft'
+			),
+			current.status,
+			nullableString(formData, 'loadedStatus')
 		);
 		const moderationFields = buildModerationFields(current, {
 			status,
@@ -111,6 +116,7 @@ export const actions: Actions = {
 			benefits: nullableString(formData, 'benefits'),
 			applyUrl: nullableString(formData, 'applyUrl'),
 			applicationDeadline: parseDateValue(formData, 'applicationDeadline'),
+			openUntilFilled: formData.has('openUntilFilled'),
 			applicationInstructions: nullableString(formData, 'applicationInstructions'),
 			indigenousPriority: formData.has('indigenousPriority'),
 			tribalPreference: nullableString(formData, 'tribalPreference'),

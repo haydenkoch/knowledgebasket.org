@@ -32,7 +32,7 @@ export function toPublicOrganization<T extends object>(organization: T): T {
 }
 
 /** Statuses a signed-out visitor may open at a public detail URL. */
-const PUBLIC_DETAIL_STATUSES = new Set(['published', 'cancelled']);
+const PUBLIC_DETAIL_STATUSES = new Set(['published', 'cancelled', 'closed']);
 
 /**
  * Drafts, pending and rejected items stay reachable by slug only for moderators

@@ -10,7 +10,7 @@ on:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.59 cannot install Chromium on 26.04
     env:
       DATABASE_URL: postgres://kb:kbdev@127.0.0.1:5432/kb
       BETTER_AUTH_SECRET: 12345678901234567890123456789012
@@ -20,6 +20,7 @@ jobs:
       SMTP_FROM: '"Knowledge Basket" <noreply@example.com>'
       MEILISEARCH_HOST: http://127.0.0.1:7700
       MEILISEARCH_API_KEY: kbdev
+      PUBLIC_ASSET_BASE_URL: https://assets.example.com/kb-uploads
       REINDEX_SECRET: ci-reindex-secret-1234567890123456
       SOURCE_OPS_SECRET: ci-source-ops-secret-1234567890
     services:
@@ -49,13 +50,13 @@ jobs:
           --health-retries 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: pnpm
@@ -109,7 +110,7 @@ jobs:
         run: pnpm db:deploy
 
       - name: Seed database
-        run: pnpm db:seed
+        run: pnpm db:seed:ci
 
       - name: Test
         run: pnpm test

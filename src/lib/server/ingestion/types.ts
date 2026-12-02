@@ -500,6 +500,12 @@ export interface SchedulerRunResult {
 	totalFailed: number;
 	totalCandidatesCreated: number;
 	totalAutoApproved: number;
+	/** True when another runner held the run-due lock, so nothing ran. */
+	lockRefused?: boolean;
+	/** Due sources left for the next run because the time budget ran out. */
+	deferredForBudget?: number;
+	/** Runs left in `running` by a crashed process that this run marked failed. */
+	staleRunsClosed?: number;
 	results: SchedulerSourceRunResult[];
 }
 

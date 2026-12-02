@@ -67,7 +67,7 @@ After seeding published content:
 
 ## Scheduler / cron requirements
 
-- Source ingestion automation requires a recurring call to:
+- Source ingestion and listing expiry run on a recurring call to:
   - `POST /api/source-ops/run-due`
 - Protect the endpoint with either:
   - a privileged authenticated session, or
@@ -75,6 +75,32 @@ After seeding published content:
 - Recommended cadence:
   - every 15 minutes for production
   - every 60 minutes for low-volume staging environments
+
+### Railway cron service
+
+Create a second service in the same Railway project from this repository:
+
+1. Settings → Deploy → Custom start command: `pnpm source-ops:run-due`
+2. Settings → Deploy → Cron schedule: `*/15 * * * *`
+3. Variables:
+   - `SOURCE_OPS_URL`: the public app URL, for example `https://knowledgebasket.org`
+   - `SOURCE_OPS_SECRET`: a reference to the web service's `SOURCE_OPS_SECRET`
+4. Leave the pre-deploy command empty, so the cron service never runs migrations.
+
+Each run exits 0 when the pass finished or another pass was already running,
+and 1 otherwise, so failed runs show up in the service's deploy history.
+
+### How a pass behaves
+
+- One pass at a time. A second caller gets HTTP 409 and nothing starts.
+- A source is never ingested twice at once: scheduled runs, admin retries and
+  manual imports share a per-source lock. A busy manual import answers 409.
+- A pass stops starting new sources after 10 minutes. The rest are reported as
+  `deferredForBudget` and stay due for the next pass.
+- Runs left `running` by a crashed or redeployed process are closed as failed:
+  immediately when their source next runs, and after 6 hours otherwise. The
+  count is reported as `staleRunsClosed`.
+- The expiry sweep runs after ingestion in the same request.
 
 ## Starter source activation
 

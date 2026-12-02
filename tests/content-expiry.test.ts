@@ -323,3 +323,75 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 		expect(byId.get(pending)).toBeNull();
 	});
 });
+
+describe('findConfirmedListings', () => {
+	const jobCandidate = (overrides: Record<string, unknown> = {}) =>
+		({
+			normalizedData: { coil: 'jobs', url: 'https://example.org/jobs/42' },
+			sourceItemId: null,
+			dedupe: { result: 'new', match: null, strategyUsed: null },
+			...overrides
+		}) as never;
+	const lookup = (byUrl: string | null, byExternalId: string | null = null) => ({
+		byUrl: vi.fn(async () =>
+			byUrl ? ({ strategy: 'url_match', publishedRecordId: byUrl } as never) : null
+		),
+		byExternalId: vi.fn(async () =>
+			byExternalId ? ({ strategy: 'external_id', publishedRecordId: byExternalId } as never) : null
+		)
+	});
+
+	it('confirms the listing an exact match points at', async () => {
+		const { findConfirmedListings } = await import('../src/lib/server/ingestion/pipeline');
+		const result = await findConfirmedListings(
+			'source-1',
+			[
+				jobCandidate({
+					dedupe: {
+						result: 'duplicate',
+						match: { strategy: 'url_match', publishedRecordId: 'job-1' },
+						strategyUsed: 'url_match'
+					}
+				})
+			],
+			lookup(null)
+		);
+		expect(result).toEqual({ jobs: ['job-1'], funding: [] });
+	});
+
+	it('checks the URL directly when dedupe settled on a composite match', async () => {
+		const { findConfirmedListings } = await import('../src/lib/server/ingestion/pipeline');
+		const result = await findConfirmedListings(
+			'source-1',
+			[
+				jobCandidate({
+					dedupe: {
+						result: 'update',
+						match: { strategy: 'composite_key', publishedRecordId: 'other-job' },
+						strategyUsed: 'composite_key'
+					}
+				})
+			],
+			lookup('job-2')
+		);
+		expect(result.jobs).toEqual(['job-2']);
+	});
+
+	it('does not confirm a listing from a composite or fuzzy match alone', async () => {
+		const { findConfirmedListings } = await import('../src/lib/server/ingestion/pipeline');
+		const result = await findConfirmedListings(
+			'source-1',
+			[
+				jobCandidate({
+					dedupe: {
+						result: 'update',
+						match: { strategy: 'title_fuzzy', publishedRecordId: 'other-job' },
+						strategyUsed: 'title_fuzzy'
+					}
+				})
+			],
+			lookup(null)
+		);
+		expect(result.jobs).toEqual([]);
+	});
+});

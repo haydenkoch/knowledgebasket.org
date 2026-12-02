@@ -29,6 +29,7 @@ import { computeCandidatePriority, computeHealthStatus, computeNextCheckAt } fro
 import { buildAdapterConfig } from './validation';
 import type {
 	CandidateConfidence,
+	DedupeLookup,
 	DedupeResult,
 	EntityMatchSuggestion,
 	FieldProvenanceMap,
@@ -70,6 +71,38 @@ const CONFIRMING_STRATEGIES: ReadonlySet<string> = new Set([
 	'url_match',
 	'content_hash'
 ]);
+
+/**
+ * Published jobs and funding that this run saw still listed at the source.
+ * Only exact identity counts: a fuzzy title or a composite key (title,
+ * employer, state) can point at a different listing. Because dedupe stops at
+ * the first strategy that matches, the source item id and URL are checked
+ * directly when dedupe settled on a looser match.
+ */
+export async function findConfirmedListings(
+	sourceId: string,
+	candidates: Pick<PreviewCandidate, 'normalizedData' | 'dedupe' | 'sourceItemId'>[],
+	lookup: Pick<DedupeLookup, 'byExternalId' | 'byUrl'> = createDedupeLookup()
+): Promise<{ jobs: string[]; funding: string[] }> {
+	const confirmed = { jobs: new Set<string>(), funding: new Set<string>() };
+	for (const candidate of candidates) {
+		const coil = candidate.normalizedData.coil;
+		if (coil !== 'jobs' && coil !== 'funding') continue;
+		const { match } = candidate.dedupe;
+		let publishedRecordId =
+			match && CONFIRMING_STRATEGIES.has(match.strategy) ? match.publishedRecordId : null;
+		if (!publishedRecordId && candidate.sourceItemId) {
+			publishedRecordId =
+				(await lookup.byExternalId(sourceId, candidate.sourceItemId))?.publishedRecordId ?? null;
+		}
+		const url = normalizeUrl(candidate.normalizedData.url);
+		if (!publishedRecordId && url) {
+			publishedRecordId = (await lookup.byUrl(coil, url))?.publishedRecordId ?? null;
+		}
+		if (publishedRecordId) confirmed[coil].add(publishedRecordId);
+	}
+	return { jobs: [...confirmed.jobs], funding: [...confirmed.funding] };
+}
 
 const ACTIVE_IMPORTED_CANDIDATE_STATUSES = [
 	'pending_review',
@@ -248,21 +281,7 @@ export async function ingestSource(
 			batchId = batch?.id ?? null;
 
 			// Listings the source still shows are still live; restart their expiry clock.
-			// Only exact identity matches count: a fuzzy title or a composite key
-			// (title, employer, state) can point at a different listing.
-			const confirmed = { jobs: [] as string[], funding: [] as string[] };
-			for (const candidate of preview.candidates) {
-				const { result, match } = candidate.dedupe;
-				const coil = candidate.normalizedData.coil;
-				if (
-					(result === 'duplicate' || result === 'update') &&
-					match?.publishedRecordId &&
-					CONFIRMING_STRATEGIES.has(match.strategy) &&
-					(coil === 'jobs' || coil === 'funding')
-				) {
-					confirmed[coil].push(match.publishedRecordId);
-				}
-			}
+			const confirmed = await findConfirmedListings(source.id, preview.candidates);
 			try {
 				await markListingsConfirmed('jobs', confirmed.jobs);
 				await markListingsConfirmed('funding', confirmed.funding);

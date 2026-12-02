@@ -67,7 +67,7 @@ After seeding published content:
 
 ## Scheduler / cron requirements
 
-- Source ingestion automation requires a recurring call to:
+- Source ingestion and listing expiry run on a recurring call to:
   - `POST /api/source-ops/run-due`
 - Protect the endpoint with either:
   - a privileged authenticated session, or
@@ -75,6 +75,41 @@ After seeding published content:
 - Recommended cadence:
   - every 15 minutes for production
   - every 60 minutes for low-volume staging environments
+
+### Railway cron service
+
+Create a second service in the same Railway project from this repository:
+
+1. Settings → Config-as-code → path: `/railway.cron.toml`. This step is
+   required. Railway config files override dashboard settings, and the default
+   `railway.toml` would start the web app and run migrations. The cron file
+   sets the start command (`node scripts/trigger-run-due.mjs`), the schedule
+   (`*/15 * * * *`), no pre-deploy command and no build.
+2. Variables:
+   - `SOURCE_OPS_URL`: the public app URL, for example `https://knowledgebasket.org`
+   - `SOURCE_OPS_SECRET`: a reference to the web service's `SOURCE_OPS_SECRET`
+3. After the first deploy, check that the service shows the cron schedule and
+   that its logs show `run-due complete` or `Skipped`.
+
+Each run exits 0 when the pass finished or another pass was already running,
+and 1 otherwise, so failed runs show up in the service's deploy history.
+
+### How a pass behaves
+
+- One pass at a time. A second caller gets HTTP 409 and nothing starts.
+- A source is never ingested twice at once: scheduled runs, admin retries and
+  manual imports share a per-source lock. A busy manual import answers 409.
+- A pass stops starting new sources after 10 minutes. The rest are reported as
+  `deferredForBudget` and stay due for the next pass.
+- Runs left `running` by a crashed or redeployed process are closed as failed,
+  always under the source's lock, so a live run is never closed. When the
+  source next runs, rows older than 30 minutes are closed; each pass also
+  closes rows older than 6 hours. The count is reported as `staleRunsClosed`.
+- If a run's database connection drops, it loses its lock and stops before its
+  next write phase, so another runner cannot overlap it.
+- Lock connections are opened separately from the app's pool, one per held
+  lock, and closed when the lock is released.
+- The expiry sweep runs after ingestion in the same request.
 
 ## Starter source activation
 

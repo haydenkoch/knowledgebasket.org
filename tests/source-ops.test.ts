@@ -983,6 +983,30 @@ describe('source detail actions', () => {
 		);
 	});
 
+	it('answers 409 when another runner is already ingesting the source', async () => {
+		const { SourceBusyError } = await import('../src/lib/server/ingestion/scheduler');
+		const actions = _createSourceDetailActions({
+			updateSource: vi.fn() as never,
+			previewSource: vi.fn() as never,
+			ingestSource: vi.fn(async () => {
+				throw new SourceBusyError();
+			}) as never,
+			runSourceNow: vi.fn() as never
+		});
+
+		const result = await actions.runImport!({
+			params: { id: 'source-1' },
+			locals: { user: { id: 'admin-1' } }
+		} as never);
+
+		expect(result).toEqual(
+			expect.objectContaining({
+				status: 409,
+				data: { error: 'Source is already being ingested by another runner.' }
+			})
+		);
+	});
+
 	it('passes quarantine and source-ops metadata through updateSource', async () => {
 		const updateSource = vi.fn(async () => null);
 		const actions = _createSourceDetailActions({

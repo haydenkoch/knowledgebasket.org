@@ -30,6 +30,7 @@ import { resolveAbsoluteUrl } from '$lib/config/public-assets';
 import { stripHtml } from '$lib/utils/format';
 import type { EventItem, PricingTier } from '$lib/data/kb';
 import { buildModerationFields } from '$lib/server/admin-content';
+import { toPublicItem } from '$lib/server/public-item';
 
 export type EventRow = typeof eventsTable.$inferSelect;
 export type EventInsert = typeof eventsTable.$inferInsert;
@@ -130,6 +131,13 @@ function rowToEventItem(
 	};
 }
 
+/** Item shape safe to send to public pages: moderation and submitter fields removed. */
+function publicRowToEventItem(
+	...args: Parameters<typeof rowToEventItem>
+): ReturnType<typeof rowToEventItem> {
+	return toPublicItem(rowToEventItem(...args));
+}
+
 /**
  * Get all published events from DB.
  * By default excludes unlisted; pass includeUnlisted: true for export/feed surfaces.
@@ -158,7 +166,7 @@ export async function getEvents(options?: {
 			err
 		);
 	}
-	const fromDb = rows.map((r) => rowToEventItem(r));
+	const fromDb = rows.map((r) => publicRowToEventItem(r));
 	fromDb.sort((a, b) => {
 		const aStart = a.startDate ? new Date(a.startDate).getTime() : 0;
 		const bStart = b.startDate ? new Date(b.startDate).getTime() : 0;
@@ -225,7 +233,7 @@ export async function getEventBySlug(slug: string): Promise<EventItem | null> {
 			.limit(1);
 		const r = rows[0];
 		if (!r) return null;
-		const item = rowToEventItem(r.event, {
+		const item = publicRowToEventItem(r.event, {
 			organizationName: r.orgName ?? undefined,
 			venueName: r.venueName ?? undefined,
 			organizationSlug: r.orgSlug ?? undefined,
@@ -275,7 +283,7 @@ export async function getUpcomingEventsByOrganizationId(
 		)
 		.orderBy(asc(eventsTable.startDate))
 		.limit(20);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 export async function getEventsByOrganizationIdForWorkspace(
@@ -305,7 +313,7 @@ export async function getUpcomingEvents(limit: number): Promise<EventItem[]> {
 		)
 		.orderBy(asc(eventsTable.startDate))
 		.limit(limit);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 /**
@@ -323,7 +331,7 @@ export async function getRecentEvents(limit: number): Promise<EventItem[]> {
 		)
 		.orderBy(desc(eventsTable.publishedAt))
 		.limit(limit);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 export interface HomepageQueryOpts {
@@ -370,7 +378,7 @@ export async function queryEventsForHomepage(opts: HomepageQueryOpts): Promise<E
 		.where(and(...conditions))
 		.orderBy(orderFn(sortCol))
 		.limit(opts.limit);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 /**
@@ -390,7 +398,7 @@ export async function getUpcomingEventsByVenueId(venueId: string): Promise<Event
 		)
 		.orderBy(asc(eventsTable.startDate))
 		.limit(20);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 /**
@@ -422,7 +430,7 @@ export async function getRelatedEvents(
 		.where(and(...conditions, sameOrgOrVenue))
 		.orderBy(asc(eventsTable.startDate))
 		.limit(6);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 /** Get submission info (createdAt, submitter) for admin display. */

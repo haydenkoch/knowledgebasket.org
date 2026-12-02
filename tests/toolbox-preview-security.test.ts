@@ -25,7 +25,8 @@ describe('toolbox preview security', () => {
 		await expect(
 			mod.GET({
 				params: { slug: 'unsafe-resource' },
-				fetch: fetchMock
+				fetch: fetchMock,
+				locals: { user: null }
 			} as never)
 		).rejects.toMatchObject({ status: 404 });
 		expect(fetchMock).not.toHaveBeenCalled();
@@ -51,7 +52,8 @@ describe('toolbox preview security', () => {
 
 		const response = await mod.GET({
 			params: { slug: 'safe-resource' },
-			fetch: fetchMock
+			fetch: fetchMock,
+			locals: { user: null }
 		} as never);
 
 		expect(fetchMock).toHaveBeenCalledWith('/uploads/toolbox/original/example.pdf', {

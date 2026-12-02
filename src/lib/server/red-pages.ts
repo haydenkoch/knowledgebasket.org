@@ -16,6 +16,7 @@ import type { RedPagesItem } from '$lib/data/kb';
 import type { RedPagesSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
+import { toPublicItem } from '$lib/server/public-item';
 
 export type RedPagesRow = typeof rpTable.$inferSelect;
 export type RedPagesInsert = typeof rpTable.$inferInsert;
@@ -90,6 +91,11 @@ function rowToItem(
 	};
 }
 
+/** Item shape safe to send to public pages: moderation and submitter fields removed. */
+function publicRowToItem(...args: Parameters<typeof rowToItem>): ReturnType<typeof rowToItem> {
+	return toPublicItem(rowToItem(...args));
+}
+
 function itemToSearchDoc(item: RedPagesItem): RedPagesSearchDoc {
 	return {
 		id: item.id,
@@ -143,7 +149,7 @@ export async function getPublishedBusinesses(): Promise<RedPagesItem[]> {
 		.from(rpTable)
 		.where(eq(rpTable.status, 'published'))
 		.orderBy(asc(rpTable.name));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getRecentBusinesses(limit: number): Promise<RedPagesItem[]> {
@@ -153,7 +159,7 @@ export async function getRecentBusinesses(limit: number): Promise<RedPagesItem[]
 		.where(eq(rpTable.status, 'published'))
 		.orderBy(desc(rpTable.publishedAt))
 		.limit(limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function queryBusinessesForHomepage(opts: {
@@ -187,7 +193,7 @@ export async function queryBusinessesForHomepage(opts: {
 		.where(and(...conditions))
 		.orderBy(orderFn(sortCol))
 		.limit(opts.limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function searchBusinessesFromDb(q: string, limit = 10) {
@@ -219,7 +225,7 @@ export async function getBusinessBySlug(slug: string): Promise<RedPagesItem | nu
 		.limit(1);
 	const r = rows[0];
 	if (!r) return null;
-	const item = rowToItem(r.business, {
+	const item = publicRowToItem(r.business, {
 		organizationName: r.orgName ?? undefined,
 		organizationSlug: r.orgSlug ?? undefined
 	});
@@ -256,7 +262,7 @@ export async function getBusinessesByOrganizationId(orgId: string): Promise<RedP
 		.from(rpTable)
 		.where(and(eq(rpTable.organizationId, orgId), eq(rpTable.status, 'published')))
 		.orderBy(asc(rpTable.name));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 // ── Admin queries ─────────────────────────────────────────

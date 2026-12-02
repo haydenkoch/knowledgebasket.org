@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { canViewItemDetail } from '$lib/server/public-item';
 import { getResourceBySlug } from '$lib/server/toolbox';
 import { fetchSafeOutboundResource, normalizePublicHttpUrl } from '$lib/server/url-safety';
 
@@ -10,9 +11,9 @@ function isLocalPreviewPath(value: string | null | undefined) {
 	return Boolean(value && /^\/(?:uploads|resources)\//.test(value));
 }
 
-export async function GET({ params, fetch }) {
+export async function GET({ params, fetch, locals }) {
 	const item = await getResourceBySlug(params.slug);
-	if (!item) throw error(404, 'Resource not found');
+	if (!item || !canViewItemDetail(item, locals.user)) throw error(404, 'Resource not found');
 
 	const fileUrl = item.fileUrl?.trim() ?? null;
 	const publicFileUrl = normalizePublicHttpUrl(fileUrl);

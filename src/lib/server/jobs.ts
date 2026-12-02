@@ -17,6 +17,7 @@ import type { JobItem } from '$lib/data/kb';
 import type { JobSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
+import { toPublicItem } from '$lib/server/public-item';
 
 export type JobRow = typeof jobsTable.$inferSelect;
 export type JobInsert = typeof jobsTable.$inferInsert;
@@ -122,6 +123,11 @@ function rowToItem(
 	};
 }
 
+/** Item shape safe to send to public pages: moderation and submitter fields removed. */
+function publicRowToItem(...args: Parameters<typeof rowToItem>): ReturnType<typeof rowToItem> {
+	return toPublicItem(rowToItem(...args));
+}
+
 function itemToSearchDoc(item: JobItem): JobSearchDoc {
 	return {
 		id: item.id,
@@ -176,7 +182,7 @@ export async function getPublishedJobs(): Promise<JobItem[]> {
 		.from(jobsTable)
 		.where(eq(jobsTable.status, 'published'))
 		.orderBy(desc(jobsTable.publishedAt));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getRecentJobs(limit: number): Promise<JobItem[]> {
@@ -186,7 +192,7 @@ export async function getRecentJobs(limit: number): Promise<JobItem[]> {
 		.where(eq(jobsTable.status, 'published'))
 		.orderBy(desc(jobsTable.publishedAt))
 		.limit(limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function queryJobsForHomepage(opts: {
@@ -220,7 +226,7 @@ export async function queryJobsForHomepage(opts: {
 		.where(and(...conditions))
 		.orderBy(orderFn(sortCol))
 		.limit(opts.limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function searchJobsFromDb(q: string, limit = 10) {
@@ -271,7 +277,7 @@ export async function getJobBySlug(slug: string, userId?: string): Promise<JobIt
 		userInterested = !!interest;
 	}
 
-	const item = rowToItem(r.job, {
+	const item = publicRowToItem(r.job, {
 		organizationName: r.orgName ?? undefined,
 		organizationSlug: r.orgSlug ?? undefined,
 		interestCount,
@@ -310,7 +316,7 @@ export async function getJobsByOrganizationId(orgId: string): Promise<JobItem[]>
 		.from(jobsTable)
 		.where(and(eq(jobsTable.organizationId, orgId), eq(jobsTable.status, 'published')))
 		.orderBy(desc(jobsTable.publishedAt));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getJobsByOrganizationIdForWorkspace(orgId: string): Promise<JobItem[]> {

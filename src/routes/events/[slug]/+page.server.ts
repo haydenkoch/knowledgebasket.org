@@ -1,6 +1,7 @@
 import { getEventBySlugOrIcalId, getRelatedEvents, getRedirectToSlug } from '$lib/server/events';
 import { isBookmarked, toggleBookmark } from '$lib/server/personalization';
 import { env } from '$env/dynamic/private';
+import { canViewItemDetail } from '$lib/server/public-item';
 import { error, fail, redirect } from '@sveltejs/kit';
 
 export async function load({ params, url, locals }) {
@@ -10,6 +11,7 @@ export async function load({ params, url, locals }) {
 		if (toSlug) redirect(301, `/events/${toSlug}`);
 		throw error(404, 'Event not found');
 	}
+	if (!canViewItemDetail(event, locals.user)) throw error(404, 'Event not found');
 	const isIcalEvent = event.id.startsWith('ical-');
 	const relatedEvents = isIcalEvent
 		? []

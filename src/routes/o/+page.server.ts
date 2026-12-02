@@ -1,5 +1,6 @@
 import { env } from '$env/dynamic/private';
 import { getOrganizations, getOrganizationMapPoints } from '$lib/server/organizations';
+import { toPublicOrganization } from '$lib/server/public-item';
 
 const PAGE_SIZE = 24;
 
@@ -19,7 +20,7 @@ export async function load({ url }) {
 	const mapboxToken = env.MAPBOX_ACCESS_TOKEN ?? env.MAPBOX_TOKEN ?? null;
 
 	return {
-		organizations: orgs,
+		organizations: orgs.map(toPublicOrganization),
 		query: search,
 		mapboxToken,
 		mapPoints: mapPoints.map((p) => ({

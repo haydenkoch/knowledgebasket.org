@@ -45,7 +45,7 @@ export function buildGoogleLinkTargets(options: { next: string; errorPath: strin
 export function getGoogleAuthErrorMessage(errorCode: string | null | undefined): string {
 	switch (errorCode) {
 		case 'account_not_linked':
-			return 'We could not match that Google account to an existing sign-in method.';
+			return 'An account with this email already exists. Sign in with your email and password, then connect Google from account settings.';
 		case "email_doesn't_match":
 			return 'That Google account uses a different email address than this Knowledge Basket account.';
 		case 'account_already_linked_to_different_user':

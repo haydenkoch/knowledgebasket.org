@@ -134,6 +134,29 @@ test('admin users can sign in and reach account and admin workspaces', async ({ 
 	}
 });
 
+test('admin quick find searches admin scopes only for privileged users', async ({ page }) => {
+	const searchUrl = '/api/search?q=kb&surface=admin&scope=sources';
+	const contributor = await createVerifiedCredentialUser('contributor');
+	const admin = await createVerifiedCredentialUser('admin');
+
+	try {
+		await signIn(page, contributor.email, contributor.password);
+		const contributorSearch = await page.request.get(searchUrl);
+		const contributorPayload = await contributorSearch.json();
+		expect(contributorPayload.request).toMatchObject({ surface: 'autocomplete', scope: 'all' });
+
+		await page.context().clearCookies();
+		await signIn(page, admin.email, admin.password);
+		const adminSearch = await page.request.get(searchUrl);
+		expect(adminSearch.headers()['cache-control']).toContain('no-store');
+		const adminPayload = await adminSearch.json();
+		expect(adminPayload.request).toMatchObject({ surface: 'admin', scope: 'sources' });
+	} finally {
+		await contributor.cleanup();
+		await admin.cleanup();
+	}
+});
+
 test('representative public, auth, account, and admin pages pass axe', async ({ page }) => {
 	await page.goto('/');
 	await expect(page.getByRole('heading', { name: 'Search the Knowledge Basket' })).toBeVisible();

@@ -40,4 +40,17 @@ describe('search API contract', () => {
 		expect(payload.fallbackReason).toBe('search-offline');
 		expect(Array.isArray(payload.groups)).toBe(true);
 	});
+	it('ignores admin-only scopes and the admin surface for signed-out callers', async () => {
+		const response = await fetch(`${server.baseUrl}/api/search?q=feed&surface=admin&scope=sources`);
+		expect(response.status).toBe(200);
+		expect(response.headers.get('cache-control') ?? '').not.toContain('private');
+
+		const payload = (await response.json()) as {
+			request: { surface: string; scope: string };
+			groups: Array<{ key: string }>;
+		};
+		expect(payload.request.surface).toBe('autocomplete');
+		expect(payload.request.scope).toBe('all');
+		expect(payload.groups.map((group) => group.key)).not.toContain('sources');
+	});
 });

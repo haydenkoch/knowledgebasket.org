@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
+import { toPublicOrganization } from '$lib/server/public-item';
 import {
 	organizationClaimRequests,
 	organizationInvites,
@@ -176,7 +177,7 @@ export async function listUserOrganizations(userId: string) {
 
 	return rows.map((row) => ({
 		...row.membership,
-		organization: row.organization
+		organization: toPublicOrganization(row.organization)
 	}));
 }
 
@@ -193,7 +194,7 @@ export async function listUserOrganizationClaims(userId: string) {
 
 	return rows.map((row) => ({
 		...row.claim,
-		organization: row.organization
+		organization: toPublicOrganization(row.organization)
 	}));
 }
 
@@ -564,5 +565,5 @@ export async function getOrganizationWorkspaceContext(slug: string, userId: stri
 	const membership = userId ? await getUserOrganizationMembership(userId, organization.id) : null;
 	if (!membership) throw error(403, 'Organization membership required');
 
-	return { organization, membership };
+	return { organization: toPublicOrganization(organization), membership };
 }

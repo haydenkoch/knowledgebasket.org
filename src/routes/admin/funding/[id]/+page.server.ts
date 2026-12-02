@@ -93,7 +93,7 @@ export const actions: Actions = {
 
 		const status = normalizeStatus(
 			formData.get('status'),
-			['draft', 'pending', 'published', 'rejected', 'cancelled'] as const,
+			['draft', 'pending', 'published', 'closed', 'rejected', 'cancelled'] as const,
 			'draft'
 		);
 		const moderationFields = buildModerationFields(current, {

@@ -6,6 +6,7 @@ import { suggestOrganizationMatches } from '$lib/server/organizations';
 import { getSourceById } from '$lib/server/sources';
 import { suggestVenueMatches } from '$lib/server/venues';
 import { approveCandidate } from '$lib/server/import-candidates';
+import { markListingsConfirmed } from '$lib/server/content-expiry';
 import {
 	applyBestImage,
 	computeConfidence,
@@ -238,6 +239,28 @@ export async function ingestSource(
 				})
 				.returning({ id: importBatches.id });
 			batchId = batch?.id ?? null;
+
+			// Listings the source still shows are still live; restart their expiry clock.
+			// Fuzzy title matches are too loose to vouch for a specific listing.
+			const confirmed = { jobs: [] as string[], funding: [] as string[] };
+			for (const candidate of preview.candidates) {
+				const { result, match } = candidate.dedupe;
+				const coil = candidate.normalizedData.coil;
+				if (
+					(result === 'duplicate' || result === 'update') &&
+					match?.publishedRecordId &&
+					match.strategy !== 'title_fuzzy' &&
+					(coil === 'jobs' || coil === 'funding')
+				) {
+					confirmed[coil].push(match.publishedRecordId);
+				}
+			}
+			try {
+				await markListingsConfirmed('jobs', confirmed.jobs);
+				await markListingsConfirmed('funding', confirmed.funding);
+			} catch (error) {
+				console.error('[ingestion] could not record confirmed listings', error);
+			}
 
 			let candidatesCreated = 0;
 			let updatesQueued = 0;

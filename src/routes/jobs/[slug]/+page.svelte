@@ -20,6 +20,7 @@
 	import CoilDetailActionRail from '$lib/components/organisms/CoilDetailActionRail.svelte';
 	import CoilDetailHero from '$lib/components/organisms/CoilDetailHero.svelte';
 	import LocationMap from '$lib/components/molecules/LocationMap.svelte';
+	import ListingClosedNotice from '$lib/components/molecules/ListingClosedNotice.svelte';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 
 	let { data } = $props();
@@ -133,8 +134,12 @@
 				.toUpperCase() || '?'
 	);
 
+	const isClosed = $derived(item?.status === 'closed');
+	// Only live listings belong in search engines; closed jobs and previews stay out.
+	const isIndexable = $derived(Boolean(item) && (item?.status ?? 'published') === 'published');
+
 	const jsonLd = $derived.by(() => {
-		if (!item) return null;
+		if (!item || !isIndexable) return null;
 		return {
 			'@context': 'https://schema.org',
 			'@type': 'JobPosting',
@@ -179,7 +184,7 @@
 		? `${item.title}${item.employerName ? ` | ${item.employerName}` : ''} | Jobs | Knowledge Basket`
 		: 'Job not found | Knowledge Basket'}
 	description={item ? metaDescription : 'This job listing is no longer available.'}
-	robotsMode={item ? 'index' : 'noindex-nofollow'}
+	robotsMode={isIndexable ? 'index' : item ? 'noindex-follow' : 'noindex-nofollow'}
 	ogImage={socialImage}
 	ogImageAlt={`${item?.title ?? 'Jobs'} social preview`}
 	jsonLd={jsonLd ? [jsonLd] : []}
@@ -233,6 +238,14 @@
 	</CoilDetailHero>
 
 	<div class="kb-job-wrap">
+		{#if isClosed}
+			<ListingClosedNotice
+				noun="job"
+				closedAt={item.closedAt}
+				browseHref="/jobs"
+				browseLabel="Browse open jobs"
+			/>
+		{/if}
 		<CoilDetailActionRail
 			isAuthed={!!data.user}
 			{isBookmarked}
@@ -244,12 +257,14 @@
 			hasLogoOverhang
 		>
 			{#snippet meta()}
-				{#if applicationDeadlineLabel}
+				{#if applicationDeadlineLabel && !isClosed}
 					<span class="kb-job-meta-deadline">Apply by · {applicationDeadlineLabel}</span>
 				{/if}
 			{/snippet}
 			{#snippet actions()}
-				{#if data.user}
+				{#if isClosed}
+					<!-- No interest alerts for a closed job. -->
+				{:else if data.user}
 					<form
 						method="POST"
 						action="?/toggleInterest"
@@ -282,7 +297,7 @@
 				{/if}
 			{/snippet}
 			{#snippet primary()}
-				{#if item.applyUrl}
+				{#if item.applyUrl && !isClosed}
 					<Button
 						href={item.applyUrl}
 						target="_blank"

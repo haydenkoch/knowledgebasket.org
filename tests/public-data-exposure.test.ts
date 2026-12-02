@@ -66,9 +66,12 @@ describe('toPublicOrganization', () => {
 });
 
 describe('canViewItemDetail', () => {
-	it.each(['published', 'cancelled', undefined])('lets anyone open %s items', (status) => {
-		expect(canViewItemDetail({ status }, null)).toBe(true);
-	});
+	it.each(['published', 'cancelled', 'closed', undefined])(
+		'lets anyone open %s items',
+		(status) => {
+			expect(canViewItemDetail({ status }, null)).toBe(true);
+		}
+	);
 
 	it.each(['draft', 'pending', 'rejected'])(
 		'hides %s items from visitors and members',
@@ -98,6 +101,12 @@ describe('funding detail route', () => {
 	it('returns 404 for a pending item to a signed-out visitor', async () => {
 		getFundingBySlug.mockResolvedValue({ ...moderatedItem, status: 'pending' });
 		await expect(loadFor(null)).rejects.toMatchObject({ status: 404 });
+	});
+
+	it('keeps a closed listing reachable so old links explain it closed', async () => {
+		getFundingBySlug.mockResolvedValue({ ...moderatedItem, status: 'closed' });
+		const result = await loadFor(null);
+		expect(result.item).toMatchObject({ slug: 'water-grant', status: 'closed' });
 	});
 
 	it('still renders a pending item for an admin preview', async () => {

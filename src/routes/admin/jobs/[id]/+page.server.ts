@@ -75,7 +75,7 @@ export const actions: Actions = {
 
 		const status = normalizeStatus(
 			formData.get('status'),
-			['draft', 'pending', 'published', 'rejected'] as const,
+			['draft', 'pending', 'published', 'closed', 'rejected'] as const,
 			'draft'
 		);
 		const moderationFields = buildModerationFields(current, {
@@ -111,6 +111,7 @@ export const actions: Actions = {
 			benefits: nullableString(formData, 'benefits'),
 			applyUrl: nullableString(formData, 'applyUrl'),
 			applicationDeadline: parseDateValue(formData, 'applicationDeadline'),
+			openUntilFilled: formData.has('openUntilFilled'),
 			applicationInstructions: nullableString(formData, 'applicationInstructions'),
 			indigenousPriority: formData.has('indigenousPriority'),
 			tribalPreference: nullableString(formData, 'tribalPreference'),

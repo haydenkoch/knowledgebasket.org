@@ -13,6 +13,8 @@ import type { FundingSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
 import { toPublicItem } from '$lib/server/public-item';
+import { statusLifecycleFields } from '$lib/server/content-expiry';
+import { normalizeFundingApplicationStatus } from '$lib/utils/funding-status';
 
 export type FundingRow = typeof fundingTable.$inferSelect;
 export type FundingInsert = typeof fundingTable.$inferInsert;
@@ -47,7 +49,7 @@ function rowToItem(
 		eligibilityTypes: row.eligibilityTypes ?? undefined,
 		focusAreas: row.focusAreas ?? undefined,
 		tags: row.tags ?? undefined,
-		applicationStatus: row.applicationStatus,
+		applicationStatus: normalizeFundingApplicationStatus(row.applicationStatus),
 		openDate: row.openDate?.toISOString() ?? undefined,
 		deadline: row.deadline?.toISOString() ?? undefined,
 		awardDate: row.awardDate?.toISOString() ?? undefined,
@@ -76,6 +78,7 @@ function rowToItem(
 		createdAt: row.createdAt?.toISOString() ?? undefined,
 		updatedAt: row.updatedAt?.toISOString() ?? undefined,
 		publishedAt: row.publishedAt?.toISOString() ?? undefined,
+		closedAt: row.closedAt?.toISOString() ?? undefined,
 		rejectedAt: row.rejectedAt?.toISOString() ?? undefined,
 		rejectionReason: row.rejectionReason ?? undefined,
 		adminNotes: row.adminNotes ?? undefined,
@@ -373,7 +376,12 @@ export async function createFunding(
 	const description = sanitizeRichTextHtml(data.description ?? undefined) ?? null;
 	const [row] = await database
 		.insert(fundingTable)
-		.values({ ...data, slug, description })
+		.values({
+			...data,
+			slug,
+			description,
+			applicationStatus: normalizeFundingApplicationStatus(data.applicationStatus)
+		})
 		.returning();
 	if (!row) throw new Error('Insert did not return row');
 	if (row.status === 'published') {
@@ -387,7 +395,10 @@ export async function updateFunding(
 	data: Partial<Omit<FundingInsert, 'id' | 'createdAt'>>,
 	database: DbExecutor = db
 ): Promise<FundingRow | null> {
-	const nextData = { ...data };
+	const nextData = { ...data, ...statusLifecycleFields(fundingTable, data.status) };
+	if (nextData.applicationStatus !== undefined) {
+		nextData.applicationStatus = normalizeFundingApplicationStatus(nextData.applicationStatus);
+	}
 	if ('description' in nextData) {
 		nextData.description = sanitizeRichTextHtml(nextData.description ?? undefined) ?? null;
 	}

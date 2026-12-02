@@ -1,6 +1,7 @@
 import { env } from '$env/dynamic/private';
 import { json } from '@sveltejs/kit';
 import { runDueSources } from '$lib/server/ingestion/scheduler';
+import { sweepExpiredListings } from '$lib/server/content-expiry';
 import type { RequestHandler } from './$types';
 import { requirePrivilegedApiUser } from '$lib/server/access-control';
 import {
@@ -38,6 +39,16 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress, 
 			triggeredBy: locals.user?.id ?? null
 		});
 
+		// Close expired listings after ingestion has refreshed what is still live.
+		let expiry: { closedJobs: number; closedFunding: number } | { error: string };
+		try {
+			const swept = await sweepExpiredListings();
+			expiry = { closedJobs: swept.jobs.length, closedFunding: swept.funding.length };
+		} catch (cause) {
+			await captureServerError('source_ops.expiry_sweep_failed', cause, {});
+			expiry = { error: 'Expiry sweep failed' };
+		}
+
 		logServerEvent('source_ops.run_due_completed', {
 			totalSelected: result.totalSelected,
 			totalProcessed: result.totalProcessed,
@@ -46,7 +57,7 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress, 
 			triggeredBy: locals.user?.id ?? 'secret'
 		});
 
-		return json({ ok: true, ...result }, { headers: buildRateLimitHeaders(rateLimit) });
+		return json({ ok: true, ...result, expiry }, { headers: buildRateLimitHeaders(rateLimit) });
 	} catch (cause) {
 		await captureServerError('source_ops.run_due_failed', cause, {
 			triggeredBy: locals.user?.id ?? 'secret'

@@ -102,7 +102,13 @@ type ModerationState = {
 	reviewedById?: string | null;
 };
 
-export type ModerationStatus = 'draft' | 'pending' | 'published' | 'rejected' | 'cancelled';
+export type ModerationStatus =
+	| 'draft'
+	| 'pending'
+	| 'published'
+	| 'rejected'
+	| 'cancelled'
+	| 'closed';
 
 export function buildModerationFields(
 	current: ModerationState,
@@ -133,6 +139,18 @@ export function buildModerationFields(
 			publishedAt: null,
 			rejectedAt: coerceDate(current.rejectedAt) ?? new Date(),
 			rejectionReason: options.rejectionReason ?? null,
+			cancelledAt: null,
+			reviewedById: reviewerId
+		};
+	}
+
+	if (options.status === 'closed') {
+		// A closed listing was public; keep when it was published.
+		return {
+			status: options.status,
+			publishedAt: coerceDate(current.publishedAt) ?? null,
+			rejectedAt: null,
+			rejectionReason: null,
 			cancelledAt: null,
 			reviewedById: reviewerId
 		};

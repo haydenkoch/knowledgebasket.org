@@ -123,10 +123,10 @@ export const fundingTypeOptions = [
 
 export const fundingStatusOptions = [
 	{ value: '', label: 'Select…' },
-	{ value: 'Open', label: 'Open' },
-	{ value: 'Rolling / Ongoing', label: 'Rolling / Ongoing' },
-	{ value: 'Coming Soon', label: 'Coming Soon' },
-	{ value: 'Closed', label: 'Closed' }
+	{ value: 'open', label: 'Open' },
+	{ value: 'rolling', label: 'Rolling / Ongoing' },
+	{ value: 'coming_soon', label: 'Coming soon' },
+	{ value: 'closed', label: 'Closed' }
 ] as const;
 
 export const fundingFocusOptions = [

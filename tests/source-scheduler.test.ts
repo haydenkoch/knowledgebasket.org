@@ -6,9 +6,11 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source scheduler (database)',
 	let scheduler: Scheduler;
 	let schema: Schema;
 	let withAdvisoryLock: (typeof import('../src/lib/server/db/advisory-lock'))['withAdvisoryLock'];
+	let AdvisoryLockLostError: (typeof import('../src/lib/server/db/advisory-lock'))['AdvisoryLockLostError'];
 	let database: (typeof import('../src/lib/server/db'))['db'];
 	let eq: (typeof import('drizzle-orm'))['eq'];
 	let inArray: (typeof import('drizzle-orm'))['inArray'];
+	let sql: (typeof import('drizzle-orm'))['sql'];
 
 	const tag = `scheduler-test-${Date.now()}`;
 	const sourceIds: string[] = [];
@@ -16,9 +18,10 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source scheduler (database)',
 	beforeAll(async () => {
 		scheduler = await import('../src/lib/server/ingestion/scheduler');
 		schema = await import('../src/lib/server/db/schema');
-		({ withAdvisoryLock } = await import('../src/lib/server/db/advisory-lock'));
+		({ withAdvisoryLock, AdvisoryLockLostError } =
+			await import('../src/lib/server/db/advisory-lock'));
 		({ db: database } = await import('../src/lib/server/db'));
-		({ eq, inArray } = await import('drizzle-orm'));
+		({ eq, inArray, sql } = await import('drizzle-orm'));
 	});
 
 	afterAll(async () => {
@@ -114,28 +117,58 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source scheduler (database)',
 		expect(result.deferredForBudget).toBe(result.totalSelected);
 	});
 
-	it('closes every running row for a locked source, and only old rows globally', async () => {
+	it("closes only a source's rows older than the cutoff", async () => {
 		const target = await insertSource('stale-target');
 		const other = await insertSource('stale-other');
-		const recent = new Date();
+		const cutoff = new Date(Date.now() - scheduler.LOCKED_STALE_RUN_AGE_MS);
+		const beforeCutoff = new Date(cutoff.getTime() - 60_000);
+
+		const targetOld = await insertRun(target, beforeCutoff);
+		const targetRecent = await insertRun(target, new Date());
+		const otherOld = await insertRun(other, beforeCutoff);
+
+		expect(await scheduler.closeStaleRuns(target, cutoff)).toBe(1);
+		expect(await statusOf(targetOld)).toMatchObject({ run: 'failed', batch: 'failed' });
+		expect((await statusOf(targetOld)).runErrors).toEqual([expect.stringContaining('abandoned')]);
+		// Recent rows may belong to an old instance still running during a deploy.
+		expect(await statusOf(targetRecent)).toMatchObject({ run: 'running', batch: 'running' });
+		expect(await statusOf(otherOld)).toMatchObject({ run: 'running', batch: 'running' });
+	});
+
+	it('skips sources whose lock is held when sweeping globally', async () => {
+		const busy = await insertSource('sweep-busy');
+		const idle = await insertSource('sweep-idle');
 		const old = new Date(Date.now() - scheduler.STALE_RUN_AGE_MS - 60_000);
+		const busyRun = await insertRun(busy, old);
+		const idleRun = await insertRun(idle, old);
 
-		const targetRecent = await insertRun(target, recent);
-		const otherRecent = await insertRun(other, recent);
-		const otherOld = await insertRun(other, old);
+		await withAdvisoryLock(scheduler.sourceLockKey(busy), () =>
+			scheduler.sweepStaleRuns(new Date(Date.now() - scheduler.STALE_RUN_AGE_MS))
+		);
 
-		expect(await scheduler.closeStaleRuns({ sourceId: target })).toBe(1);
-		expect(await statusOf(targetRecent)).toMatchObject({ run: 'failed', batch: 'failed' });
-		expect((await statusOf(targetRecent)).runErrors).toEqual([
-			expect.stringContaining('abandoned')
-		]);
-		expect(await statusOf(otherRecent)).toMatchObject({ run: 'running', batch: 'running' });
+		expect(await statusOf(busyRun)).toMatchObject({ run: 'running', batch: 'running' });
+		expect(await statusOf(idleRun)).toMatchObject({ run: 'failed', batch: 'failed' });
+	});
 
-		await scheduler.closeStaleRuns({
-			olderThan: new Date(Date.now() - scheduler.STALE_RUN_AGE_MS)
+	it('reports a lost lock once its connection is gone', async () => {
+		const key = `${tag}:lost`;
+		const outcome = await withAdvisoryLock(key, async (lock) => {
+			await lock.assertHeld();
+			const [{ pid }] = await database.execute<{ pid: number }>(
+				sql`select pid from pg_locks where locktype = 'advisory' and objid = hashtext(${key})::oid and granted`
+			);
+			await database.execute(sql`select pg_terminate_backend(${pid})`);
+			return lock.assertHeld().then(
+				() => 'still held',
+				(error: unknown) => error
+			);
 		});
-		expect(await statusOf(otherOld)).toMatchObject({ run: 'failed', batch: 'failed' });
-		expect(await statusOf(otherRecent)).toMatchObject({ run: 'running', batch: 'running' });
+		expect(outcome.acquired).toBe(true);
+		if (!outcome.acquired) return;
+		expect(outcome.value).toBeInstanceOf(AdvisoryLockLostError);
+
+		// The lock went with the connection, so it can be taken again.
+		expect((await withAdvisoryLock(key, async () => 'retaken')).acquired).toBe(true);
 	});
 
 	it('refuses a manual import while a scheduled run holds the source', async () => {

@@ -476,6 +476,12 @@ export interface IngestionExecutionOptions {
 	triggerRunId?: string | null;
 	triggeredBy?: string | null;
 	enableAutoApprove?: boolean;
+	/**
+	 * Throws when the caller's source lock has been lost. Checked before the
+	 * pipeline starts writing, so a run that lost exclusivity during a slow
+	 * fetch stops instead of racing another runner.
+	 */
+	assertLockHeld?: () => Promise<void>;
 }
 
 export interface SchedulerSourceRunResult {

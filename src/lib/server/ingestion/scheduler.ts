@@ -64,6 +64,14 @@ export const DEFAULT_RUN_BUDGET_MS = 10 * 60 * 1000;
  */
 export const STALE_RUN_AGE_MS = 6 * 60 * 60 * 1000;
 
+/**
+ * A source's own `running` rows are closed when its lock is next taken, but
+ * only once they are this old. During a deploy, an old instance that predates
+ * the per-source lock may still be importing; the grace keeps us from closing
+ * its live rows.
+ */
+export const LOCKED_STALE_RUN_AGE_MS = 30 * 60 * 1000;
+
 export const RUN_DUE_LOCK_KEY = 'source-ops:run-due';
 export const SOURCE_BUSY_MESSAGE = 'Source is already being ingested by another runner.';
 
@@ -104,9 +112,9 @@ export async function runDueSources(options?: {
 			const startedAt = new Date();
 
 			const locked = await withAdvisoryLock(RUN_DUE_LOCK_KEY, async () => {
-				const staleRunsClosed = await closeStaleRuns({
-					olderThan: new Date(startedAt.getTime() - STALE_RUN_AGE_MS)
-				});
+				const staleRunsClosed = await sweepStaleRuns(
+					new Date(startedAt.getTime() - STALE_RUN_AGE_MS)
+				);
 				const dueSources = await selectDueSources(now, limit);
 				const results: SchedulerSourceRunResult[] = [];
 				let deferredForBudget = 0;
@@ -173,9 +181,9 @@ export async function ingestSourceExclusive(
 	sourceId: string,
 	options: IngestionExecutionOptions = {}
 ): Promise<IngestionResult> {
-	const locked = await withAdvisoryLock(sourceLockKey(sourceId), async () => {
-		await closeStaleRuns({ sourceId });
-		return ingestSource(sourceId, options);
+	const locked = await withAdvisoryLock(sourceLockKey(sourceId), async (lock) => {
+		await closeStaleRuns(sourceId, new Date(Date.now() - LOCKED_STALE_RUN_AGE_MS));
+		return ingestSource(sourceId, { ...options, assertLockHeld: lock.assertHeld });
 	});
 	if (!locked.acquired) throw new SourceBusyError();
 	return locked.value;
@@ -234,25 +242,39 @@ export async function runSourceNow(
 }
 
 /**
- * Mark abandoned `running` source runs and import batches as failed.
- *
- * With `sourceId`, the caller must hold that source's lock: no other runner
- * can be ingesting it, so every `running` row for it is abandoned. Without
- * `sourceId`, only rows older than `olderThan` are closed.
+ * Close abandoned runs across all sources. Each source's rows are closed only
+ * while holding that source's lock, so a long import that is still running
+ * keeps its rows; busy sources are skipped until the next pass.
  */
-export async function closeStaleRuns(
-	scope: { sourceId: string; olderThan?: never } | { sourceId?: never; olderThan: Date }
-): Promise<number> {
-	const completedAt = new Date();
-	const runFilter =
-		'sourceId' in scope && scope.sourceId
-			? and(eq(sourceRuns.status, 'running'), eq(sourceRuns.sourceId, scope.sourceId))
-			: and(eq(sourceRuns.status, 'running'), lt(sourceRuns.startedAt, scope.olderThan!));
-	const batchFilter =
-		'sourceId' in scope && scope.sourceId
-			? and(eq(importBatches.status, 'running'), eq(importBatches.sourceId, scope.sourceId))
-			: and(eq(importBatches.status, 'running'), lt(importBatches.startedAt, scope.olderThan!));
+export async function sweepStaleRuns(olderThan: Date): Promise<number> {
+	const staleSources = await db
+		.selectDistinct({ sourceId: sourceRuns.sourceId })
+		.from(sourceRuns)
+		.where(and(eq(sourceRuns.status, 'running'), lt(sourceRuns.startedAt, olderThan)))
+		.unionAll(
+			db
+				.selectDistinct({ sourceId: importBatches.sourceId })
+				.from(importBatches)
+				.where(and(eq(importBatches.status, 'running'), lt(importBatches.startedAt, olderThan)))
+		);
 
+	let closed = 0;
+	for (const sourceId of new Set(staleSources.map((row) => row.sourceId))) {
+		const locked = await withAdvisoryLock(sourceLockKey(sourceId), () =>
+			closeStaleRuns(sourceId, olderThan)
+		);
+		if (locked.acquired) closed += locked.value;
+	}
+	return closed;
+}
+
+/**
+ * Mark a source's `running` source runs and import batches started before
+ * `olderThan` as failed. The caller must hold the source's lock, so no runner
+ * that takes the lock can own these rows.
+ */
+export async function closeStaleRuns(sourceId: string, olderThan: Date): Promise<number> {
+	const completedAt = new Date();
 	const closedRuns = await db
 		.update(sourceRuns)
 		.set({
@@ -260,7 +282,13 @@ export async function closeStaleRuns(
 			completedAt,
 			errors: sql`${sourceRuns.errors} || ${JSON.stringify([STALE_RUN_MESSAGE])}::jsonb`
 		})
-		.where(runFilter)
+		.where(
+			and(
+				eq(sourceRuns.status, 'running'),
+				eq(sourceRuns.sourceId, sourceId),
+				lt(sourceRuns.startedAt, olderThan)
+			)
+		)
 		.returning({ id: sourceRuns.id });
 
 	await db
@@ -272,14 +300,16 @@ export async function closeStaleRuns(
 				{ stage: 'scheduler', error: STALE_RUN_MESSAGE }
 			])}::jsonb`
 		})
-		.where(batchFilter);
+		.where(
+			and(
+				eq(importBatches.status, 'running'),
+				eq(importBatches.sourceId, sourceId),
+				lt(importBatches.startedAt, olderThan)
+			)
+		);
 
 	if (closedRuns.length > 0) {
-		logServerEvent(
-			'ingestion.stale_runs_closed',
-			{ count: closedRuns.length, sourceId: scope.sourceId ?? null },
-			'warn'
-		);
+		logServerEvent('ingestion.stale_runs_closed', { count: closedRuns.length, sourceId }, 'warn');
 	}
 	return closedRuns.length;
 }

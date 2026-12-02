@@ -154,6 +154,7 @@ export async function ingestSource(
 			const triggerRunId = options.triggerRunId ?? null;
 			const triggeredBy = options.triggeredBy ?? null;
 
+			await options.assertLockHeld?.();
 			const sourceRun = await createSourceRun({
 				sourceId: source.id,
 				trigger,
@@ -292,6 +293,7 @@ export async function ingestSource(
 			let candidatesCreated = 0;
 			let updatesQueued = 0;
 			if (batchId) {
+				await options.assertLockHeld?.();
 				for (const candidate of preview.candidates) {
 					if (candidate.dedupe.result === 'duplicate') continue;
 					const candidateId = await upsertImportedCandidate(source, batchId, candidate);

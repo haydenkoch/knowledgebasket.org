@@ -97,9 +97,14 @@ and 1 otherwise, so failed runs show up in the service's deploy history.
   manual imports share a per-source lock. A busy manual import answers 409.
 - A pass stops starting new sources after 10 minutes. The rest are reported as
   `deferredForBudget` and stay due for the next pass.
-- Runs left `running` by a crashed or redeployed process are closed as failed:
-  immediately when their source next runs, and after 6 hours otherwise. The
-  count is reported as `staleRunsClosed`.
+- Runs left `running` by a crashed or redeployed process are closed as failed,
+  always under the source's lock, so a live run is never closed. When the
+  source next runs, rows older than 30 minutes are closed; each pass also
+  closes rows older than 6 hours. The count is reported as `staleRunsClosed`.
+- If a run's database connection drops, it loses its lock and stops before its
+  next write phase, so another runner cannot overlap it.
+- Lock connections are opened separately from the app's pool, one per held
+  lock, and closed when the lock is released.
 - The expiry sweep runs after ingestion in the same request.
 
 ## Starter source activation

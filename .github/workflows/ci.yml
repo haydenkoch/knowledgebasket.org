@@ -20,6 +20,7 @@ jobs:
       SMTP_FROM: '"Knowledge Basket" <noreply@example.com>'
       MEILISEARCH_HOST: http://127.0.0.1:7700
       MEILISEARCH_API_KEY: kbdev
+      PUBLIC_ASSET_BASE_URL: https://assets.example.com/kb-uploads
       REINDEX_SECRET: ci-reindex-secret-1234567890123456
       SOURCE_OPS_SECRET: ci-source-ops-secret-1234567890
     services:

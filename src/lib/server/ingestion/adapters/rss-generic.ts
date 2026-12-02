@@ -260,8 +260,9 @@ function normalizeEvent(item: ParsedItem): NormalizedEvent {
 	const startDate =
 		parseDateLike(item.fields.start_date) ??
 		parseDateLike(item.fields.event_date) ??
-		parseDateLike(item.fields.published_at) ??
-		new Date().toISOString();
+		parseDateLike(item.fields.published_at);
+	// Inventing a date would publish the event on the wrong day.
+	if (!startDate) throw new Error('The source lists no date for this event');
 	const url = normalizeUrl(readString(item.fields.url));
 	const description = cleanText(readString(item.fields.description));
 	const categories = splitTags(item.fields.categories);

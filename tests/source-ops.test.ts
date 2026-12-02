@@ -1832,10 +1832,16 @@ function createFakeDb(initial: {
 								: tableName(table) === tableName(events)
 									? state.events
 									: [];
+				const project = (list: Array<Record<string, unknown>>) =>
+					list.map((row) => projectRow(row, selection));
 				return {
 					where: () => ({
-						limit: async (count: number) =>
-							rows.slice(0, count).map((row) => projectRow(row, selection))
+						limit: (count: number) => {
+							const result = Promise.resolve(project(rows.slice(0, count)));
+							// Row locks (`.for('update')`) are no-ops in this in-memory stand-in.
+							return Object.assign(result, { for: () => result });
+						},
+						for: async () => project(rows)
 					})
 				};
 			}

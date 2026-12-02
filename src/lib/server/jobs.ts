@@ -325,7 +325,8 @@ export async function getJobsByOrganizationIdForWorkspace(orgId: string): Promis
 		.from(jobsTable)
 		.where(eq(jobsTable.organizationId, orgId))
 		.orderBy(desc(jobsTable.updatedAt));
-	return rows.map((row) => rowToItem(row));
+	// Organization editors are not site moderators, so moderation fields stay out.
+	return rows.map((row) => publicRowToItem(row));
 }
 
 // ── Interest tracking ─────────────────────────────────────

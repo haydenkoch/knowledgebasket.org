@@ -17,11 +17,13 @@ const items: Record<string, Record<string, unknown>> = {
 	'event-cancelled': { id: 'event-cancelled', status: 'cancelled', reviewedById: 'admin-1' }
 };
 
+let nextRows: unknown[] = bookmarkRows;
 const chain = {
 	select: () => chain,
 	from: () => chain,
+	innerJoin: () => chain,
 	where: () => chain,
-	orderBy: async () => bookmarkRows
+	orderBy: async () => nextRows
 };
 
 vi.mock('../src/lib/server/db', () => ({ db: chain }));
@@ -33,6 +35,7 @@ vi.mock('../src/lib/server/toolbox', () => ({ getResourceById: async () => null 
 
 describe('saved items', () => {
 	it('drops unpublished items and strips moderation fields from the rest', async () => {
+		nextRows = bookmarkRows;
 		const { getUserBookmarks } = await import('../src/lib/server/personalization');
 		const saved = await getUserBookmarks('u1');
 
@@ -42,5 +45,22 @@ describe('saved items', () => {
 			expect(entry.item).not.toHaveProperty('submitterEmail');
 			expect(entry.item).not.toHaveProperty('reviewedById');
 		}
+	});
+
+	it('omits organization verification notes from followed organizations', async () => {
+		nextRows = [
+			{
+				followedAt: new Date('2026-01-01T00:00:00.000Z'),
+				organization: {
+					id: 'org-1',
+					name: 'River House',
+					verificationNotes: 'Checked against tribal roll',
+					verifiedById: 'admin-1'
+				}
+			}
+		];
+		const { getFollowedOrganizations } = await import('../src/lib/server/personalization');
+		const [follow] = await getFollowedOrganizations('u1');
+		expect(follow.organization).toEqual({ id: 'org-1', name: 'River House' });
 	});
 });

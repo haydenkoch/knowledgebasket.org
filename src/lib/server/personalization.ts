@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
-import { canViewItemDetail, toPublicItem } from '$lib/server/public-item';
+import { canViewItemDetail, toPublicItem, toPublicOrganization } from '$lib/server/public-item';
 import { db } from '$lib/server/db';
 import {
 	bookmarks,
@@ -72,7 +72,7 @@ export async function getFollowedOrganizations(userId: string) {
 		.where(eq(orgFollows.userId, userId))
 		.orderBy(organizations.name);
 
-	return rows;
+	return rows.map((row) => ({ ...row, organization: toPublicOrganization(row.organization) }));
 }
 
 export async function toggleBookmark(userId: string, itemType: BookmarkItemType, itemId: string) {

@@ -257,7 +257,8 @@ export async function getResourcesByOrganizationIdForWorkspace(
 		.from(tbTable)
 		.where(eq(tbTable.organizationId, orgId))
 		.orderBy(desc(tbTable.updatedAt));
-	return rows.map((row) => rowToItem(row));
+	// Organization editors are not site moderators, so moderation fields stay out.
+	return rows.map((row) => publicRowToItem(row));
 }
 
 // ── Admin queries ─────────────────────────────────────────

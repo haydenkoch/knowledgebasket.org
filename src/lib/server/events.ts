@@ -294,7 +294,8 @@ export async function getEventsByOrganizationIdForWorkspace(
 		.from(eventsTable)
 		.where(eq(eventsTable.organizationId, organizationId))
 		.orderBy(desc(eventsTable.updatedAt));
-	return rows.map((row) => rowToEventItem(row));
+	// Organization editors are not site moderators, so moderation fields stay out.
+	return rows.map((row) => publicRowToEventItem(row));
 }
 
 /**

@@ -22,6 +22,15 @@ export function toPublicItem<T extends object>(item: T): T {
 	return copy as T;
 }
 
+/** Verification bookkeeping on organizations that only admins should see. */
+export const INTERNAL_ORGANIZATION_FIELDS = ['verificationNotes', 'verifiedById'] as const;
+
+export function toPublicOrganization<T extends object>(organization: T): T {
+	const copy = { ...organization } as Record<string, unknown>;
+	for (const key of INTERNAL_ORGANIZATION_FIELDS) delete copy[key];
+	return copy as T;
+}
+
 /** Statuses a signed-out visitor may open at a public detail URL. */
 const PUBLIC_DETAIL_STATUSES = new Set(['published', 'cancelled']);
 

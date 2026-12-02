@@ -51,7 +51,8 @@ export async function GET({ params, fetch, locals }) {
 		headers: {
 			'Content-Type': contentType,
 			'Content-Disposition': 'inline',
-			'Cache-Control': 'public, max-age=3600'
+			// Unpublished previews are only served to moderators, so shared caches must not keep them.
+			'Cache-Control': canViewItemDetail(item, null) ? 'public, max-age=3600' : 'private, no-store'
 		}
 	});
 }

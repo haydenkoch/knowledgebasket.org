@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { canViewItemDetail, toPublicItem } from '$lib/server/public-item';
 import { db } from '$lib/server/db';
 import {
 	bookmarks,
@@ -163,7 +164,10 @@ export async function getUserBookmarks(userId: string) {
 		})
 	);
 
-	return resolved.filter((entry) => entry.item);
+	// Saved items stay hidden once unpublished, and never carry moderation fields.
+	return resolved
+		.filter((entry) => entry.item && canViewItemDetail(entry.item, null))
+		.map((entry) => ({ ...entry, item: toPublicItem(entry.item!) }));
 }
 
 export async function getUserNotificationPreferences(

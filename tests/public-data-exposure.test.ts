@@ -1,13 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { canViewItemDetail, INTERNAL_ITEM_FIELDS, toPublicItem } from '$lib/server/public-item';
+import {
+	canViewItemDetail,
+	INTERNAL_ITEM_FIELDS,
+	toPublicItem,
+	toPublicOrganization
+} from '$lib/server/public-item';
 
 const getFundingBySlug = vi.fn();
+const getEventBySlugOrIcalId = vi.fn();
 const isBookmarked = vi.fn(async () => false);
+const toggleBookmark = vi.fn();
 
 vi.mock('../src/lib/server/funding', () => ({ getFundingBySlug }));
+vi.mock('../src/lib/server/events', () => ({
+	getEventBySlugOrIcalId,
+	getRelatedEvents: vi.fn(async () => []),
+	getRedirectToSlug: vi.fn(async () => null)
+}));
 vi.mock('../src/lib/server/personalization', () => ({
 	isBookmarked,
-	toggleBookmark: vi.fn()
+	toggleBookmark
 }));
 
 const moderatedItem = {
@@ -37,6 +49,19 @@ describe('toPublicItem', () => {
 		const input = { ...moderatedItem };
 		toPublicItem(input);
 		expect(input.adminNotes).toBe(moderatedItem.adminNotes);
+	});
+});
+
+describe('toPublicOrganization', () => {
+	it('removes verification bookkeeping and keeps public profile fields', () => {
+		const result = toPublicOrganization({
+			id: 'org-1',
+			name: 'River House',
+			verified: true,
+			verificationNotes: 'Checked against tribal roll',
+			verifiedById: 'admin-1'
+		});
+		expect(result).toEqual({ id: 'org-1', name: 'River House', verified: true });
 	});
 });
 
@@ -79,5 +104,32 @@ describe('funding detail route', () => {
 		getFundingBySlug.mockResolvedValue({ ...moderatedItem, status: 'pending' });
 		const result = await loadFor({ id: 'admin-1', role: 'admin' });
 		expect(result.item.slug).toBe('water-grant');
+	});
+});
+
+describe('event bookmark action', () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	const bookmarkAs = async (user: unknown) => {
+		const mod = await import('../src/routes/events/[slug]/+page.server');
+		return mod.actions.toggleBookmark({
+			params: { slug: 'draft-gathering' },
+			locals: { user }
+		} as never);
+	};
+
+	it('refuses to bookmark an unpublished event for a contributor', async () => {
+		getEventBySlugOrIcalId.mockResolvedValue({ id: 'event-1', status: 'pending' });
+		const result = await bookmarkAs({ id: 'u1', role: 'contributor' });
+		expect(result).toMatchObject({ status: 404 });
+		expect(toggleBookmark).not.toHaveBeenCalled();
+	});
+
+	it('bookmarks a published event', async () => {
+		getEventBySlugOrIcalId.mockResolvedValue({ id: 'event-1', status: 'published' });
+		await expect(bookmarkAs({ id: 'u1', role: 'contributor' })).resolves.toEqual({
+			success: true
+		});
+		expect(toggleBookmark).toHaveBeenCalledWith('u1', 'event', 'event-1');
 	});
 });

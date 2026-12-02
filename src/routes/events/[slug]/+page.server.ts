@@ -30,7 +30,8 @@ export const actions = {
 	toggleBookmark: async ({ locals, params }) => {
 		if (!locals.user) return fail(401, { error: 'Sign in to save events.' });
 		const event = await getEventBySlugOrIcalId(params.slug);
-		if (!event) return fail(404, { error: 'Event not found.' });
+		if (!event || !canViewItemDetail(event, locals.user))
+			return fail(404, { error: 'Event not found.' });
 		await toggleBookmark(locals.user.id, 'event', event.id);
 		return { success: true };
 	}

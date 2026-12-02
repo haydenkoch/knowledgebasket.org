@@ -234,7 +234,13 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (data
 		const [queued] = await candidatesOf(source.id);
 		await database
 			.update(schema.importedCandidates)
-			.set({ sourceContentHash: null, status: 'needs_info', reviewNotes: 'Ask the funder' })
+			.set({
+				sourceContentHash: null,
+				// AI enrichment can give a different fingerprint for unchanged content.
+				contentFingerprint: 'fingerprint-from-an-earlier-enrichment',
+				status: 'needs_info',
+				reviewNotes: 'Ask the funder'
+			})
 			.where(eq(schema.importedCandidates.id, queued!.id));
 
 		const run = await pipeline.ingestSource(source.id);
@@ -291,7 +297,7 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (data
 		const update = (await candidatesOf(source.id)).at(-1)!;
 		expect(update.dedupeResult).toBe('update');
 
-		expect(await approveCandidate(update.id, null, { onlyIfLive: true })).toBeNull();
+		expect(await approveCandidate(update.id, null, { automatic: true })).toBeNull();
 		const [listing] = await database
 			.select({ status: schema.funding.status, description: schema.funding.description })
 			.from(schema.funding)
@@ -301,6 +307,43 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (data
 			rows.filter((row) => row.id === update.id)
 		);
 		expect(still!.status).toBe('pending_review');
+	});
+
+	it('refreshes the waiting candidate for an item without a source id', async () => {
+		const source = await insertFundingSource('no-id-open');
+		const { id: _id, ...withoutId } = grant('g', 'Draft call.');
+		feeds.set(source.fetchUrl, [withoutId]);
+		await pipeline.ingestSource(source.id);
+		feeds.set(source.fetchUrl, [{ ...withoutId, description: 'Final call.' }]);
+		await pipeline.ingestSource(source.id);
+		const rows = await candidatesOf(source.id);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]!.status).toBe('pending_review');
+	});
+
+	it('leaves automatic approval to reviewers and legacy listings to review', async () => {
+		const source = await insertFundingSource('automatic');
+		feeds.set(source.fetchUrl, [grant('h', 'One.')]);
+		await pipeline.ingestSource(source.id);
+		const [created] = await candidatesOf(source.id);
+		await setStatus(created!.id, 'needs_info');
+		expect(await approveCandidate(created!.id, null, { automatic: true })).toBeNull();
+		expect((await candidatesOf(source.id))[0]!.status).toBe('needs_info');
+
+		await approveCandidate(created!.id, null);
+		const [canonical] = await database
+			.select({ id: schema.canonicalRecords.id })
+			.from(schema.canonicalRecords)
+			.where(eq(schema.canonicalRecords.primarySourceId, source.id));
+		await database
+			.update(schema.canonicalRecords)
+			.set({ sourceSnapshot: {} })
+			.where(eq(schema.canonicalRecords.id, canonical!.id));
+		feeds.set(source.fetchUrl, [grant('h', 'Two.')]);
+		await pipeline.ingestSource(source.id);
+		const update = (await candidatesOf(source.id)).at(-1)!;
+		expect(update.dedupeResult).toBe('update');
+		expect(await approveCandidate(update.id, null, { automatic: true })).toBeNull();
 	});
 
 	describe('shouldAutoApproveCandidate', () => {

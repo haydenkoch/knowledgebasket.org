@@ -40,12 +40,16 @@ import type {
 	DedupeResult,
 	EntityMatchSuggestion,
 	FieldProvenanceMap,
+	AdapterConfig,
+	Coil,
 	ImageCandidate,
+	IngestionAdapter,
 	IngestionExecutionOptions,
 	IngestionPreviewResult,
 	IngestionResult,
 	IngestionStage,
 	IngestionStageStatus,
+	NormalizeResult,
 	NormalizedRecord,
 	PreviewCandidate,
 	SourceRecord,
@@ -322,7 +326,7 @@ export async function ingestSource(
 						const approved = await approveCandidate(written.id, null, {
 							reviewNotes: 'Auto-approved by source-ops scheduler',
 							allowAmbiguous: false,
-							onlyIfLive: true
+							automatic: true
 						});
 						if (approved) autoApprovedCount += 1;
 					}
@@ -427,11 +431,23 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		})
 	);
 
+	// Items the adapter cannot normalize are dropped, so every later stage pairs
+	// records with sourceItems, never with parseResult.items by index.
+	let sourceItems: ParsedItem[] = [];
 	let normalizeResult = parseResult.success
 		? await executeStage(
 				stages,
 				'normalize',
-				async () => adapter.normalize(parseResult.items, source.coils[0], config),
+				async () => {
+					const aligned = await normalizeAligned(
+						adapter,
+						parseResult.items,
+						source.coils[0],
+						config
+					);
+					sourceItems = aligned.items;
+					return aligned.result;
+				},
 				(result) => ({
 					itemCount: result.records.length,
 					errors: result.errors.map((error) => error.message)
@@ -456,7 +472,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	const enrichment = await executeStage(
 		stages,
 		'detail_enrich',
-		async () => enrichNormalizedRecords(config, parseResult.items, normalizeResult!.records),
+		async () => enrichNormalizedRecords(config, sourceItems, normalizeResult!.records),
 		(result) => ({
 			itemCount: result.records.length,
 			warnings: result.warnings,
@@ -496,8 +512,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	const classified = await executeStage(
 		stages,
 		'link_classify',
-		async () =>
-			classifyLinkArtifacts(source, parseResult.items, normalizeResult!.records, enrichment),
+		async () => classifyLinkArtifacts(source, sourceItems, normalizeResult!.records, enrichment),
 		(result) => ({
 			itemCount: result.records.length,
 			metrics: {
@@ -517,7 +532,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	const imaged = await executeStage(
 		stages,
 		'image_discover',
-		async () => applyImageArtifacts(parseResult.items, classified),
+		async () => applyImageArtifacts(sourceItems, classified),
 		(result) => ({
 			itemCount: result.records.length,
 			metrics: {
@@ -549,7 +564,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 
 			const enriched = await applyAiEnrichment(
 				source,
-				parseResult.items,
+				sourceItems,
 				imaged.records,
 				imaged.fieldProvenance,
 				imaged.urlRoles,
@@ -606,7 +621,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		stages,
 		'dedupe',
 		async () =>
-			buildPreviewCandidates(source, parseResult.items, flagged.records, sourceContentHashes, {
+			buildPreviewCandidates(source, sourceItems, flagged.records, sourceContentHashes, {
 				fieldProvenance: flagged.fieldProvenance,
 				urlRoles: flagged.urlRoles,
 				imageCandidates: flagged.imageCandidates,
@@ -635,6 +650,39 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		durationMs: Date.now() - startedAt,
 		stages
 	};
+}
+
+/**
+ * Normalize one item at a time so each record stays paired with the item it
+ * came from. Adapters drop items they cannot normalize, which would otherwise
+ * shift every later record onto the wrong source id and URL.
+ */
+export async function normalizeAligned(
+	adapter: IngestionAdapter,
+	items: ParsedItem[],
+	coil: Coil,
+	config: AdapterConfig
+): Promise<{ result: NormalizeResult; items: ParsedItem[] }> {
+	const records: NormalizedRecord[] = [];
+	const errors: NormalizeResult['errors'] = [];
+	const aligned: ParsedItem[] = [];
+	for (let index = 0; index < items.length; index += 1) {
+		const item = items[index]!;
+		const single = await adapter.normalize([item], coil, config);
+		errors.push(...single.errors.map((error) => ({ ...error, itemIndex: index })));
+		if (single.records.length === 1) {
+			records.push(single.records[0]!);
+			aligned.push(item);
+		} else if (single.records.length > 1) {
+			errors.push({
+				itemIndex: index,
+				message: 'The adapter returned more than one record for this item',
+				field: null,
+				rawValue: item.fields
+			});
+		}
+	}
+	return { result: { success: errors.length === 0, records, errors }, items: aligned };
 }
 
 async function buildPreviewCandidates(
@@ -720,10 +768,12 @@ async function upsertImportedCandidate(
 	if (
 		existing &&
 		existing.sourceContentHash === null &&
-		existing.contentFingerprint === candidate.contentFingerprint
+		(existing.status === 'needs_info' ||
+			existing.contentFingerprint === candidate.contentFingerprint)
 	) {
-		// Queued before change detection and still the same content: record the
-		// version and keep the reviewer's state.
+		// Queued before change detection: record the version and keep the
+		// reviewer's state. A needs_info row keeps it even when AI enrichment
+		// produced a different fingerprint, since that is no evidence of change.
 		await db
 			.update(importedCandidates)
 			.set({ sourceContentHash: candidate.sourceContentHash })
@@ -792,6 +842,12 @@ async function upsertImportedCandidate(
 		}
 	}
 
+	// A reviewer may have approved this item since the dedupe stage ran, which
+	// makes a "new" result stale. Leave it for the next run to classify.
+	if (candidate.dedupe.result === 'new' && (await hasSourceLink(source.id, candidate))) {
+		return { id: null, outcome: 'skipped' };
+	}
+
 	// The open-item unique indexes turn a same-content item already queued by
 	// another source, or a concurrent insert, into a no-op.
 	const [created] = await db
@@ -802,15 +858,32 @@ async function upsertImportedCandidate(
 	return created ? { id: created.id, outcome: 'created' } : { id: null, outcome: 'skipped' };
 }
 
-/** This source's item still waiting for review, matched by item id, else by content. */
+/**
+ * Which earlier candidates are the same source item: the source's own item id,
+ * else the item URL it listed, else (for items with neither) the content.
+ */
+function sameSourceItem(candidate: PreviewCandidate) {
+	if (candidate.sourceItemId) return eq(importedCandidates.sourceItemId, candidate.sourceItemId);
+	if (candidate.sourceItemUrl) {
+		return and(
+			isNull(importedCandidates.sourceItemId),
+			eq(importedCandidates.sourceItemUrl, candidate.sourceItemUrl)
+		)!;
+	}
+	return or(
+		eq(importedCandidates.sourceContentHash, candidate.sourceContentHash),
+		eq(importedCandidates.contentFingerprint, candidate.contentFingerprint)
+	)!;
+}
+
+/** This source's item still waiting for review. */
 async function findOpenCandidate(sourceId: string, candidate: PreviewCandidate) {
-	const identity = candidate.sourceItemId
-		? eq(importedCandidates.sourceItemId, candidate.sourceItemId)
-		: eq(importedCandidates.contentFingerprint, candidate.contentFingerprint);
+	const identity = sameSourceItem(candidate);
 
 	const [existing] = await db
 		.select({
 			id: importedCandidates.id,
+			status: importedCandidates.status,
 			sourceContentHash: importedCandidates.sourceContentHash,
 			contentFingerprint: importedCandidates.contentFingerprint
 		})
@@ -827,11 +900,18 @@ async function findOpenCandidate(sourceId: string, candidate: PreviewCandidate) 
 	return existing ?? null;
 }
 
+async function hasSourceLink(sourceId: string, candidate: PreviewCandidate) {
+	if (!candidate.sourceItemId && !candidate.sourceItemUrl) return false;
+	const link = await createDedupeLookup().bySourceLink?.(sourceId, {
+		sourceItemId: candidate.sourceItemId,
+		sourceItemUrl: candidate.sourceItemUrl
+	});
+	return Boolean(link);
+}
+
 /** A reviewer already rejected this exact version from this source. */
 async function wasRejectedUnchanged(sourceId: string, candidate: PreviewCandidate) {
-	const identity = candidate.sourceItemId
-		? eq(importedCandidates.sourceItemId, candidate.sourceItemId)
-		: eq(importedCandidates.contentFingerprint, candidate.contentFingerprint);
+	const identity = sameSourceItem(candidate);
 	// Rows rejected before change detection have no source hash; their
 	// fingerprint still matches when the source has no AI enrichment.
 	const sameVersion = or(

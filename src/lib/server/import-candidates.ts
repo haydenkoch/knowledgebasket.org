@@ -217,24 +217,29 @@ export async function approveCandidate(
 		reviewNotes?: string;
 		allowAmbiguous?: boolean;
 		/**
-		 * Publish only when the matched listing is live. Automatic approval uses
-		 * this so that a listing someone unpublished or withdrew waits for review
-		 * instead of being republished by a source change. Returns null when it
-		 * declines.
+		 * Set for approvals made by the scheduler rather than a reviewer. It
+		 * declines (returns null, leaving the candidate in the queue) unless the
+		 * candidate is still pending_review and, for an update, the listing is
+		 * still published and has a source baseline to tell curator edits from
+		 * source content. A reviewer's concurrent decision therefore wins, and a
+		 * withdrawn or legacy listing waits for review.
 		 */
-		onlyIfLive?: boolean;
+		automatic?: boolean;
 	}
 ): Promise<ImportedCandidateRow | null> {
 	const includeSourceSnapshot = await hasCanonicalSourceSnapshotColumn();
 	try {
 		return await db.transaction(async (tx) => {
+			// Lock the candidate so a concurrent review decision cannot interleave.
 			const [candidate] = await tx
 				.select()
 				.from(importedCandidates)
 				.where(eq(importedCandidates.id, id))
-				.limit(1);
+				.limit(1)
+				.for('update');
 
 			if (!candidate) return null;
+			if (opts?.automatic && candidate.status !== 'pending_review') return null;
 			if (candidate.dedupeResult === 'ambiguous' && !opts?.allowAmbiguous) {
 				throw new Error('This item still needs a match decision before it can be published.');
 			}
@@ -246,9 +251,19 @@ export async function approveCandidate(
 					'Choose the existing listing this update should apply to before publishing.'
 				);
 			}
-			if (opts?.onlyIfLive && canonical) {
-				const live = await getPublishedRecordById(tx, candidate.coil, canonical.publishedRecordId);
-				if ((live as { status?: unknown } | null)?.status !== 'published') return null;
+			if (canonical) {
+				// Lock the listing before reading it, so an edit or unpublish made
+				// while this approval runs is either seen here or waits for it.
+				const liveStatus = await lockPublishedRecord(
+					tx,
+					candidate.coil,
+					canonical.publishedRecordId
+				);
+				if (opts?.automatic) {
+					if (liveStatus !== 'published') return null;
+					const snapshot = asRecord(canonical.sourceSnapshot);
+					if (!includeSourceSnapshot || Object.keys(snapshot).length === 0) return null;
+				}
 			}
 			const published = await publishCandidateRecord(tx, candidate, reviewerId, canonical);
 			const normalized = asRecord(candidate.normalizedData);
@@ -678,7 +693,7 @@ async function publishCandidateRecord(
 			if (publishedRecordId && previousData) {
 				const updated = await updateEvent(
 					publishedRecordId,
-					buildManagedPatch(payload, mergePreview, [
+					buildManagedPatch(payload, mergePreview, previousData, reviewerId, [
 						'status',
 						'source',
 						'reviewedById',
@@ -715,7 +730,7 @@ async function publishCandidateRecord(
 			if (publishedRecordId && previousData) {
 				const updated = await updateFunding(
 					publishedRecordId,
-					buildManagedPatch(payload, mergePreview, [
+					buildManagedPatch(payload, mergePreview, previousData, reviewerId, [
 						'status',
 						'source',
 						'reviewedById',
@@ -751,7 +766,7 @@ async function publishCandidateRecord(
 			if (publishedRecordId && previousData) {
 				const updated = await updateJob(
 					publishedRecordId,
-					buildManagedPatch(payload, mergePreview, [
+					buildManagedPatch(payload, mergePreview, previousData, reviewerId, [
 						'status',
 						'source',
 						'reviewedById',
@@ -787,7 +802,7 @@ async function publishCandidateRecord(
 			if (publishedRecordId && previousData) {
 				const updated = await updateBusiness(
 					publishedRecordId,
-					buildManagedPatch(payload, mergePreview, [
+					buildManagedPatch(payload, mergePreview, previousData, reviewerId, [
 						'status',
 						'source',
 						'reviewedById',
@@ -823,7 +838,7 @@ async function publishCandidateRecord(
 			if (publishedRecordId && previousData) {
 				const updated = await updateResource(
 					publishedRecordId,
-					buildManagedPatch(payload, mergePreview, [
+					buildManagedPatch(payload, mergePreview, previousData, reviewerId, [
 						'status',
 						'source',
 						'reviewedById',
@@ -855,16 +870,80 @@ async function publishCandidateRecord(
 	}
 }
 
-function buildManagedPatch(
+/** Links to organizations and venues that a curator may have chosen by hand. */
+const ASSOCIATION_KEYS = new Set(['organizationId', 'venueId']);
+
+export function buildManagedPatch(
 	basePayload: Record<string, unknown>,
 	mergePreview: MergePreview | null,
+	live: unknown,
+	reviewerId: string | null,
 	metaKeys: string[]
 ) {
+	const liveRecord = asRecord(live);
 	const patch = Object.fromEntries(
-		Object.entries(basePayload).filter(([key]) => metaKeys.includes(key))
+		Object.entries(basePayload).filter(([key, value]) => {
+			if (!metaKeys.includes(key)) return false;
+			if (!ASSOCIATION_KEYS.has(key)) return true;
+			// A source never clears an association, and replaces one only when a
+			// reviewer approves the change; automatic updates fill blanks only.
+			if (value === null || value === undefined) return false;
+			return reviewerId !== null || liveRecord[key] == null;
+		})
 	) as Record<string, unknown>;
 	Object.assign(patch, mergePreview?.patch ?? {});
 	return patch;
+}
+
+async function lockPublishedRecord(
+	tx: DatabaseExecutor,
+	coil: ImportedCandidateRow['coil'],
+	id: string
+): Promise<string | null> {
+	switch (coil) {
+		case 'events': {
+			const [row] = await tx
+				.select({ status: events.status })
+				.from(events)
+				.where(eq(events.id, id))
+				.for('update');
+			return row?.status ?? null;
+		}
+		case 'funding': {
+			const [row] = await tx
+				.select({ status: funding.status })
+				.from(funding)
+				.where(eq(funding.id, id))
+				.for('update');
+			return row?.status ?? null;
+		}
+		case 'jobs': {
+			const [row] = await tx
+				.select({ status: jobs.status })
+				.from(jobs)
+				.where(eq(jobs.id, id))
+				.for('update');
+			return row?.status ?? null;
+		}
+		case 'red_pages': {
+			const [row] = await tx
+				.select({ status: redPagesBusinesses.status })
+				.from(redPagesBusinesses)
+				.where(eq(redPagesBusinesses.id, id))
+				.for('update');
+			return row?.status ?? null;
+		}
+		case 'toolbox': {
+			const [row] = await tx
+				.select({ status: toolboxResources.status })
+				.from(toolboxResources)
+				.where(eq(toolboxResources.id, id))
+				.for('update');
+			return row?.status ?? null;
+		}
+		default:
+			return null;
+	}
 }
 
 async function getPublishedRecordById(

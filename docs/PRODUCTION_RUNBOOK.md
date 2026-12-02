@@ -157,13 +157,21 @@ How changes are detected:
 - An open candidate with the same fingerprint is left as it is, so a
   `needs_info` note survives reruns. A rejected version is never queued again,
   even if the source changes and then reverts to it.
-- Changes apply automatically only while the listing is still published. If
-  someone unpublished, rejected or cancelled it, the change waits for review.
+- Changes apply automatically only while the listing is still published and
+  has a record of what the source last said. If someone unpublished, rejected
+  or cancelled it, or it was published before that record existed, the change
+  waits for review.
+- An automatic approval never overrides a reviewer: if someone rejects or
+  marks the candidate `needs_info` while the run is going, their decision
+  stands.
+- Updates never clear a listing's organization or venue. Automatic updates
+  only fill one in when the listing has none; replacing one needs a reviewer.
 - Events with no date in the source are rejected at import rather than given
   today's date.
 - Links and open candidates from before this existed have no fingerprint. The
-  first run after deploy records one and treats the item as unchanged, keeping
-  any review state.
+  first run after deploy records one and treats the item as unchanged. Open
+  `needs_info` candidates keep their status and notes even when AI enrichment
+  changed their wording.
 
 ## Alert ownership
 

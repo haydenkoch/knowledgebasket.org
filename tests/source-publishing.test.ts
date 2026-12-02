@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { htmlSelectorAdapter } from '../src/lib/server/ingestion/adapters/html-selector';
 import { rssGenericAdapter } from '../src/lib/server/ingestion/adapters/rss-generic';
+import type { IngestionAdapter } from '../src/lib/server/ingestion/types';
 import {
 	publishingFlagsFor,
 	publishingLabel,
@@ -45,5 +46,49 @@ describe('event dates', () => {
 			expect(result.records).toHaveLength(0);
 			expect(result.errors[0]?.message).toBe('The source lists no date for this event');
 		}
+	});
+});
+
+describe('normalizing items', () => {
+	it('keeps each record paired with its item when earlier items fail', async () => {
+		vi.stubEnv('DATABASE_URL', process.env.DATABASE_URL ?? 'postgres://unused');
+		const { normalizeAligned } = await import('../src/lib/server/ingestion/pipeline');
+		const adapter = {
+			normalize: async (items: Array<{ fields: Record<string, unknown> }>) => {
+				const records = items
+					.filter((item) => item.fields.title)
+					.map((item) => ({ coil: 'funding', title: item.fields.title }));
+				return { success: true, records, errors: [] };
+			}
+		} as unknown as IngestionAdapter;
+		const items = [
+			{ fields: {}, sourceItemId: 'a', sourceItemUrl: null },
+			{ fields: { title: 'B' }, sourceItemId: 'b', sourceItemUrl: null }
+		];
+		const aligned = await normalizeAligned(adapter, items, 'funding', {});
+		expect(aligned.items.map((item) => item.sourceItemId)).toEqual(['b']);
+		expect(aligned.result.records).toEqual([{ coil: 'funding', title: 'B' }]);
+		vi.unstubAllEnvs();
+	});
+});
+
+describe('updating a published listing', () => {
+	it('never clears an organization, and replaces one only with a reviewer', async () => {
+		vi.stubEnv('DATABASE_URL', process.env.DATABASE_URL ?? 'postgres://unused');
+		const { buildManagedPatch } = await import('../src/lib/server/import-candidates');
+		const live = { organizationId: 'curated', venueId: null };
+		const keys = ['status', 'organizationId', 'venueId'];
+		const payload = { status: 'published', organizationId: null, venueId: 'venue' };
+		expect(buildManagedPatch(payload, null, live, null, keys)).toEqual({
+			status: 'published',
+			venueId: 'venue'
+		});
+		const replacing = { status: 'published', organizationId: 'other', venueId: null };
+		expect(buildManagedPatch(replacing, null, live, null, keys)).toEqual({ status: 'published' });
+		expect(buildManagedPatch(replacing, null, live, 'reviewer', keys)).toEqual({
+			status: 'published',
+			organizationId: 'other'
+		});
+		vi.unstubAllEnvs();
 	});
 });

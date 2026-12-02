@@ -10,7 +10,7 @@ on:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.59 cannot install Chromium on 26.04
     env:
       DATABASE_URL: postgres://kb:kbdev@127.0.0.1:5432/kb
       BETTER_AUTH_SECRET: 12345678901234567890123456789012

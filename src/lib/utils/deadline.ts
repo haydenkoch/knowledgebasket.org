@@ -15,7 +15,8 @@ type Parts = {
 	second: number;
 };
 
-function zonedParts(date: Date, timeZone: string): Parts {
+/** A date's wall-clock parts in a time zone. */
+export function zonedParts(date: Date, timeZone: string): Parts {
 	const parts = new Intl.DateTimeFormat('en-US', {
 		timeZone,
 		hourCycle: 'h23',
@@ -39,7 +40,21 @@ function zonedParts(date: Date, timeZone: string): Parts {
 
 /** The UTC instant of midnight at the start of a calendar date in a time zone. */
 function zonedMidnight(year: number, month: number, day: number, timeZone: string): Date {
-	const guess = Date.UTC(year, month - 1, day);
+	return zonedTime(year, month, day, 0, timeZone);
+}
+
+/**
+ * The UTC instant of a wall-clock hour on a calendar date in a time zone. Days
+ * past the end of the month roll over, as with Date.UTC.
+ */
+export function zonedTime(
+	year: number,
+	month: number,
+	day: number,
+	hour: number,
+	timeZone: string
+): Date {
+	const guess = Date.UTC(year, month - 1, day, hour);
 	let result = guess;
 	// Two passes settle the offset across a DST change.
 	for (let pass = 0; pass < 2; pass += 1) {

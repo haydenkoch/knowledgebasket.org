@@ -211,6 +211,20 @@ Supported publish targets:
 - `red_pages`
 - `toolbox`
 
+### Weekly review digest
+
+Every Monday at 08:00 Pacific, the web app emails reviewers a summary. It is built in `src/lib/server/review-digest.ts` and scheduled from `src/hooks.server.ts`, so it does not need the cron service.
+
+The email covers:
+
+- how many candidates wait for review, by coil, and the ten that have waited longest, with their flags and links to their review pages
+- how many items trusted sources published without review in the past week, by coil
+- enabled sources whose health is degraded, unhealthy, stale, broken or needs sign-in, or that failed three checks in a row
+
+Recipients are `REVIEW_DIGEST_TO` (comma-separated) when set, otherwise every moderator and admin who is not banned. Set `REVIEW_DIGEST=off` to stop it. Weeks with nothing to report send nothing.
+
+Each week is claimed once in `site_settings` (`review_digest_last_slot`), so several replicas or a restart do not send it twice. If every send fails, the claim is released and the next check, 15 minutes later, tries again. After a first deploy the most recent Monday counts as due, so the first digest goes out within a few minutes.
+
 ### Public provenance flow
 
 Imported public detail pages now resolve provenance from `canonical_records`, `source_record_links`, and `sources`.

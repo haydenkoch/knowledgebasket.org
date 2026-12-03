@@ -8,6 +8,7 @@ import { auth, googleAuthEnabled } from '$lib/server/auth';
 import { guardAdminRequest } from '$lib/server/access-control';
 import { captureServerError } from '$lib/server/observability';
 import { startContentExpirySweep } from '$lib/server/content-expiry';
+import { startReviewDigestSchedule } from '$lib/server/review-digest';
 import { assertProductionRuntimeConfig } from '$lib/server/runtime-config';
 import { getServerRobotsDirective } from '$lib/server/seo';
 import { POSTHOG_DEFAULT_HOST } from '$lib/insights/catalog';
@@ -49,8 +50,10 @@ if (!building && !dev) {
 export const init: ServerInit = () => {
 	// Close expired jobs and funding on a timer. Dev keeps seeded data as-is, and
 	// CONTENT_EXPIRY_SWEEP=off disables it (the run-due cron still sweeps).
-	if (building || dev || privateEnv.CONTENT_EXPIRY_SWEEP === 'off') return;
-	startContentExpirySweep();
+	if (building || dev) return;
+	if (privateEnv.CONTENT_EXPIRY_SWEEP !== 'off') startContentExpirySweep();
+	// Weekly review digest; REVIEW_DIGEST=off disables it.
+	startReviewDigestSchedule();
 };
 
 function allowsSameOriginEmbedding(pathname: string | undefined): boolean {

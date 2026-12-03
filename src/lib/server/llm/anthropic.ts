@@ -68,7 +68,10 @@ async function callMessagesApi(
 			request.timeoutMs ? { timeout: request.timeoutMs, signal: deadline } : undefined
 		);
 	} catch (error) {
-		if (deadline?.aborted) {
+		// An HTTP error whose body read hit the deadline still carries its
+		// status and retry-after, so classify it as that error, not a timeout.
+		const httpError = error instanceof Anthropic.APIError && typeof error.status === 'number';
+		if (deadline?.aborted && !httpError) {
 			throw new LlmError('timeout', `Claude ${request.task} timed out`, {
 				retryable: true,
 				cause: error

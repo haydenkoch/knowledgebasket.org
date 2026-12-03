@@ -548,4 +548,41 @@ describe('timeouts and retry-after', () => {
 		expect(create).toHaveBeenCalledTimes(2);
 		expect(sleep).toHaveBeenCalledTimes(1);
 	});
+
+	it('keeps the HTTP status when a Claude error body stalls past the deadline', async () => {
+		clearLlmEnv();
+		const create = vi.fn(
+			(_body: unknown, options?: { timeout?: number; signal?: AbortSignal }) =>
+				new Promise<Anthropic.Message>((_resolve, reject) => {
+					// The SDK still throws the rate-limit error after the aborted body read.
+					options?.signal?.addEventListener('abort', () =>
+						reject(
+							new Anthropic.APIError(
+								429,
+								{ type: 'error' },
+								'Rate limited',
+								new Headers({ 'retry-after': '120' })
+							)
+						)
+					);
+				})
+		);
+		const sleep = vi.fn(noSleep);
+		await expect(
+			generateStructured(
+				{ ...request, timeoutMs: 20 },
+				{
+					provider: 'anthropic',
+					providers: {
+						anthropic: createAnthropicProvider({
+							client: { messages: { create } as unknown as AnthropicMessagesClient['messages'] }
+						})
+					}
+				},
+				{ sleep }
+			)
+		).rejects.toMatchObject({ kind: 'rate_limited', status: 429, retryAfterMs: 120_000 });
+		expect(create).toHaveBeenCalledTimes(1);
+		expect(sleep).not.toHaveBeenCalled();
+	});
 });

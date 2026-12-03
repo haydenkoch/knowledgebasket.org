@@ -155,9 +155,12 @@ function extractItem($: CheerioAPI, element: HtmlNode, config: HtmlSelectorConfi
 			const raw = extractRuleValue(target, rule);
 			fields[key] = applyTransform(raw, rule.transform);
 		}
-		const sourceItemUrl = normalizeUrl(
-			absoluteUrl(readString(fields.url) ?? readString(fields.link), config.baseUrl ?? '')
-		);
+		// Pages often link items with relative hrefs; resolve them so stored links work.
+		for (const key of ['url', 'link']) {
+			const value = readString(fields[key]);
+			if (value) fields[key] = absoluteUrl(value, config.baseUrl ?? '');
+		}
+		const sourceItemUrl = normalizeUrl(readString(fields.url) ?? readString(fields.link));
 		return {
 			fields,
 			sourceItemId: readString(fields.id) ?? sourceItemUrl,

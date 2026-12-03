@@ -109,8 +109,9 @@ Relevant external references:
 
 ### Seeding
 
-- Seed script: [scripts/seed-sources.ts](/Users/hayden/Desktop/kb/site/scripts/seed-sources.ts)
-- Source seed data: `kb-data/source-ops/data/seed-sources.json`
+- Seed script: [scripts/seed-sources.ts](../scripts/seed-sources.ts), with the upsert in [src/lib/server/ingestion/seed-sources.ts](../src/lib/server/ingestion/seed-sources.ts)
+- Coil sources: [source-ops/data/coil-sources.json](../source-ops/data/coil-sources.json), 30 researched Events, Jobs, Funding and Toolbox sources checked in with the app
+- Older starter data: `kb-data/source-ops/data/seed-sources.json`, read as well when it is checked out next to the app
 
 ## Runtime Behavior
 
@@ -245,18 +246,26 @@ List pages and search cards still do not render provenance.
 pnpm tsx scripts/seed-sources.ts
 ```
 
+With no arguments it reads `source-ops/data/coil-sources.json` and, when present, the `kb-data` starter file. Pass file paths to seed only those. `pnpm db:seed` runs it too.
+
 What this does:
 
-- reads the starter source definitions from `kb-data`
-- upserts by slug
-- preserves the app repo as the publishing/runtime environment
-- refreshes curated adapter config for the automated starter HTML/RSS sources
+- upserts each source by slug
+- inserts new sources switched off, at status `discovered` (`configuring` when they need keys), with review required and no automatic publishing
+- on existing sources, refreshes what the source is and how to read it: name, description, URLs, coils, category, adapter type and config, attribution, risk profile and dedupe settings
+- leaves what operators decide: enabled, status, health, review and auto-approve trust, fetch cadence, confidence score and steward notes
 
-Starter source config ownership:
+Each seed entry's `stewardNotes` records how the source was verified and its caveats. Read them before enabling a source. Every entry in `coil-sources.json` is validated by `tests/seed-sources.test.ts`: the adapter exists and supports the coils, and the adapter config passes validation.
 
-- canonical starter-source config lives in [/Users/hayden/Desktop/kb-data/source-ops/data/seed-sources.json](/Users/hayden/Desktop/kb-data/source-ops/data/seed-sources.json)
-- the app DB is refreshed from that file via the seed script
-- if a seeded HTML/RSS source needs selector or feed changes, update `kb-data` first and then re-run the seed script
+Switching a seeded source on:
+
+1. Open `/admin/sources/[id]`, run the preview and check titles, links and dates.
+2. Enable it and set a cadence. Leave review required until a few runs look right, then raise its trust level if it has earned automatic publishing.
+
+Sources that need setup first:
+
+- `jobs-usajobs-indian-country-agencies` needs `USAJOBS_API_KEY` and `USAJOBS_USER_AGENT` (the email registered with the key).
+- Two active sources cannot share a source URL or a fetch URL. When two sources query the same API endpoint, put the endpoint in `adapterConfig.fetchUrl` on the second one, as `funding-grants-gov-indian-health-service` does.
 
 ### Test a single source manually
 
@@ -325,7 +334,7 @@ This path uses the same scheduler-backed source execution service as automated r
 
 Recommended workflow for a newly added or noisy HTML/RSS source:
 
-1. Update its config in `kb-data/source-ops/data/seed-sources.json`
+1. Update its config in `source-ops/data/coil-sources.json` (or the `kb-data` starter file for older sources)
 2. Re-run `pnpm tsx scripts/seed-sources.ts`
 3. Use `/admin/sources/[id]` to test the staged preview and inspect URL roles, image candidates, and quality flags
 4. Quarantine the source if scheduled runs should stop until adapter/config fixes land

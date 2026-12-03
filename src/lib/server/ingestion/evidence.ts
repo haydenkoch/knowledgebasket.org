@@ -256,6 +256,18 @@ export function computeQualityFlags(
 		});
 	}
 
+	const aiFilledFields = Array.isArray(diagnostics.aiFilledFields)
+		? diagnostics.aiFilledFields.filter((field): field is string => typeof field === 'string')
+		: [];
+	for (const field of aiFilledFields.filter((entry) => entry.endsWith('url'))) {
+		flags.push({
+			code: 'ai_suggested_link',
+			severity: 'warning',
+			message: `AI enrichment supplied the ${field.replace(/_/g, ' ')}. Check that the link is right.`,
+			field
+		});
+	}
+
 	for (const conflict of extractedFacts?.conflicts ?? []) {
 		flags.push({
 			code: conflict.field.toLowerCase().includes('date')

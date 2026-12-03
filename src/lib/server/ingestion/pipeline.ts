@@ -120,12 +120,14 @@ const OPEN_CANDIDATE_STATUSES = ['pending_review', 'needs_info'] as const;
 
 /**
  * Quality flags that send an item to review even from a trusted source: any
- * error, plus warnings where the import or AI enrichment disagreed with itself.
+ * error, warnings where the import or AI enrichment disagreed with itself, and
+ * links that only AI enrichment supplied.
  */
 const AUTO_PUBLISH_BLOCKING_FLAGS: ReadonlySet<string> = new Set([
 	'detail_enrichment_failed',
 	'conflicting_dates',
 	'ai_detected_conflict',
+	'ai_suggested_link',
 	'low_confidence'
 ]);
 

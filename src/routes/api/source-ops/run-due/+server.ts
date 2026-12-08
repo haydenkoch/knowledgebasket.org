@@ -1,7 +1,7 @@
 import { env } from '$env/dynamic/private';
 import { json } from '@sveltejs/kit';
 import { runDueSources } from '$lib/server/ingestion/scheduler';
-import { sweepExpiredListings } from '$lib/server/content-expiry';
+import { contentExpiryEnabled, sweepExpiredListings } from '$lib/server/content-expiry';
 import type { RequestHandler } from './$types';
 import { requirePrivilegedApiUser } from '$lib/server/access-control';
 import {
@@ -40,13 +40,20 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress, 
 		});
 
 		// Close expired listings after ingestion has refreshed what is still live.
-		let expiry: { closedJobs: number; closedFunding: number } | { error: string };
-		try {
-			const swept = await sweepExpiredListings();
-			expiry = { closedJobs: swept.jobs.length, closedFunding: swept.funding.length };
-		} catch (cause) {
-			await captureServerError('source_ops.expiry_sweep_failed', cause, {});
-			expiry = { error: 'Expiry sweep failed' };
+		let expiry:
+			| { closedJobs: number; closedFunding: number }
+			| { error: string }
+			| { skipped: 'CONTENT_EXPIRY_SWEEP is not on' };
+		if (!contentExpiryEnabled()) {
+			expiry = { skipped: 'CONTENT_EXPIRY_SWEEP is not on' };
+		} else {
+			try {
+				const swept = await sweepExpiredListings();
+				expiry = { closedJobs: swept.jobs.length, closedFunding: swept.funding.length };
+			} catch (cause) {
+				await captureServerError('source_ops.expiry_sweep_failed', cause, {});
+				expiry = { error: 'Expiry sweep failed' };
+			}
 		}
 
 		logServerEvent('source_ops.run_due_completed', {

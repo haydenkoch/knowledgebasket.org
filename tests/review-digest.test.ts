@@ -254,16 +254,29 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('review digest (database)', ()
 		});
 	});
 
-	it('sends to moderators and admins who are not banned', async () => {
+	it('sends to verified moderators and admins who are not banned', async () => {
 		vi.stubEnv('REVIEW_DIGEST_TO', '');
 		await inRollback(async (tx) => {
 			await tx.insert(schema.user).values([
-				{ id: `${tag}-mod`, name: 'Mod', email: `${tag}-mod@example.org`, role: 'moderator' },
+				{
+					id: `${tag}-mod`,
+					name: 'Mod',
+					email: `${tag}-mod@example.org`,
+					role: 'moderator',
+					emailVerified: true
+				},
+				{
+					id: `${tag}-unverified`,
+					name: 'Unverified',
+					email: `${tag}-unverified@example.org`,
+					role: 'moderator'
+				},
 				{
 					id: `${tag}-banned`,
 					name: 'Banned',
 					email: `${tag}-banned@example.org`,
 					role: 'admin',
+					emailVerified: true,
 					banned: true
 				},
 				{ id: `${tag}-user`, name: 'User', email: `${tag}-user@example.org` }
@@ -271,6 +284,7 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('review digest (database)', ()
 			const recipients = await digest.digestRecipients(tx);
 			expect(recipients).toContain(`${tag}-mod@example.org`);
 			expect(recipients).not.toContain(`${tag}-banned@example.org`);
+			expect(recipients).not.toContain(`${tag}-unverified@example.org`);
 			expect(recipients).not.toContain(`${tag}-user@example.org`);
 		});
 	});

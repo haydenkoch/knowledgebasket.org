@@ -25,6 +25,7 @@
 		"db:studio": "drizzle-kit studio",
 		"auth:schema": "better-auth generate --config src/lib/server/auth.ts --output src/lib/server/db/auth.schema.ts --yes",
 		"db:seed": "node scripts/seed-launch.mjs",
+		"db:seed:ci": "node scripts/seed-ci.mjs",
 		"funding:sync": "node scripts/sync-curated-funding.mjs",
 		"db:seed:events": "node scripts/seed-events.js",
 		"db:seed:coils": "node scripts/seed-coils.js",

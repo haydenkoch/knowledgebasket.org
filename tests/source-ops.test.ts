@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
@@ -29,15 +29,32 @@ const fixturePath = path.resolve(
 	'fixtures',
 	'smithsonian-sample.ics'
 );
-const seedSourcesPath = path.resolve(
-	process.cwd(),
-	'..',
-	'..',
-	'kb-data',
-	'source-ops',
-	'data',
-	'seed-sources.json'
+// The committed fixture always runs, so standalone CI still checks a seed.
+// The shared seed-sources.json (same lookup as scripts/seed-sources.ts) is
+// what the seed commands load; validate it too whenever it is present.
+const fixtureSeedSourcesPath = path.resolve(
+	path.dirname(fileURLToPath(import.meta.url)),
+	'fixtures',
+	'automated-seed-sources.json'
 );
+const sharedSeedSourcesPath = [
+	path.resolve(process.cwd(), 'source-ops', 'data', 'seed-sources.json'),
+	path.resolve(process.cwd(), '..', 'source-ops', 'data', 'seed-sources.json'),
+	path.resolve(process.cwd(), '..', 'kb-data', 'source-ops', 'data', 'seed-sources.json'),
+	path.resolve(process.cwd(), '..', '..', 'kb-data', 'source-ops', 'data', 'seed-sources.json')
+].find((candidatePath) => existsSync(candidatePath));
+const seedSourceFiles = [
+	{ label: 'committed fixture', filePath: fixtureSeedSourcesPath, expectedAutomated: 10 },
+	...(sharedSeedSourcesPath
+		? [
+				{
+					label: 'shared seed-sources.json',
+					filePath: sharedSeedSourcesPath,
+					expectedAutomated: null
+				}
+			]
+		: [])
+];
 const icsFixture = readFileSync(fixturePath, 'utf8');
 
 describe('ingestion dedupe helpers', () => {
@@ -1619,52 +1636,56 @@ describe('approveCandidate publishing', () => {
 	});
 });
 
-describe('seeded automated source configs', () => {
-	it('ship explicit config for all curated html and rss starter sources', () => {
-		const seedSources = JSON.parse(readFileSync(seedSourcesPath, 'utf8')) as Array<
-			Record<string, unknown>
-		>;
-		const automated = seedSources.filter((source) =>
-			['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
-		);
+describe.each(seedSourceFiles)(
+	'seeded automated source configs ($label)',
+	({ filePath, expectedAutomated }) => {
+		it('ship explicit config for all curated html and rss starter sources', () => {
+			const seedSources = JSON.parse(readFileSync(filePath, 'utf8')) as Array<
+				Record<string, unknown>
+			>;
+			const automated = seedSources.filter((source) =>
+				['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
+			);
 
-		expect(automated).toHaveLength(10);
+			if (expectedAutomated !== null) expect(automated).toHaveLength(expectedAutomated);
+			else expect(automated.length).toBeGreaterThan(0);
 
-		for (const source of automated) {
-			expect(source.adapter_config ?? source.adapterConfig).toBeTruthy();
-			expect(
-				Object.keys((source.adapter_config ?? source.adapterConfig) as Record<string, unknown>)
-			).not.toHaveLength(0);
-		}
-	});
+			for (const source of automated) {
+				expect(source.adapter_config ?? source.adapterConfig).toBeTruthy();
+				expect(
+					Object.keys((source.adapter_config ?? source.adapterConfig) as Record<string, unknown>)
+				).not.toHaveLength(0);
+			}
+		});
 
-	it('validate cleanly through the app adapter registry', () => {
-		const seedSources = JSON.parse(readFileSync(seedSourcesPath, 'utf8')) as Array<
-			Record<string, unknown>
-		>;
-		const automated = seedSources.filter((source) =>
-			['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
-		);
+		it('validate cleanly through the app adapter registry', () => {
+			const seedSources = JSON.parse(readFileSync(filePath, 'utf8')) as Array<
+				Record<string, unknown>
+			>;
+			const automated = seedSources.filter((source) =>
+				['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
+			);
 
-		for (const source of automated) {
-			const validation = validateSourceConfig({
-				id: String(source.slug ?? source.name),
-				name: String(source.name),
-				slug: String(source.slug),
-				sourceUrl: String(source.source_url ?? source.sourceUrl ?? ''),
-				fetchUrl: (source.fetch_url ?? source.fetchUrl ?? null) as string | null,
-				adapterType: String(source.adapter_type ?? source.adapterType),
-				adapterConfig: (source.adapter_config ?? source.adapterConfig ?? {}) as Record<
-					string,
-					unknown
-				>
-			} as never);
+			for (const source of automated) {
+				const validation = validateSourceConfig({
+					id: String(source.slug ?? source.name),
+					name: String(source.name),
+					slug: String(source.slug),
+					sourceUrl: String(source.source_url ?? source.sourceUrl ?? ''),
+					fetchUrl: (source.fetch_url ?? source.fetchUrl ?? null) as string | null,
+					adapterType: String(source.adapter_type ?? source.adapterType),
+					adapterConfig: (source.adapter_config ?? source.adapterConfig ?? {}) as Record<
+						string,
+						unknown
+					>
+				} as never);
 
-			expect(validation.valid, `${source.slug} should validate`).toBe(true);
-			expect(validation.errors).toHaveLength(0);
-		}
-	});
-});
+				expect(validation.valid, `${source.slug} should validate`).toBe(true);
+				expect(validation.errors).toHaveLength(0);
+			}
+		});
+	}
+);
 
 describe('source provenance helper', () => {
 	it('returns primary-source public provenance for a published record', async () => {

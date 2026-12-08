@@ -137,4 +137,26 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('upsertSeedSources (database)'
 			})
 		).rejects.toBeInstanceOf(Rollback);
 	});
+
+	it('updates a starter source that shares a URL with a coil entry instead of failing', async () => {
+		const starter = JSON.parse(
+			readFileSync(join(process.cwd(), 'tests', 'fixtures', 'automated-seed-sources.json'), 'utf-8')
+		) as SeedSource[];
+		const coilPowwows = coilSources.find(
+			(entry) => entry.sourceUrl === 'https://calendar.powwows.com/'
+		)!;
+		await expect(
+			database.transaction(async (tx) => {
+				await upsertSeedSources(tx, starter);
+				await upsertSeedSources(tx, coilSources);
+				const rows = await tx
+					.select()
+					.from(schema.sources)
+					.where(eq(schema.sources.sourceUrl, 'https://calendar.powwows.com/'));
+				expect(rows).toHaveLength(1);
+				expect(rows[0]).toMatchObject({ slug: 'powwow-calendar', name: coilPowwows.name });
+				throw new Rollback();
+			})
+		).rejects.toBeInstanceOf(Rollback);
+	});
 });

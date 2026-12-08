@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { and, inArray, notInArray, or, sql } from 'drizzle-orm';
 import { sources } from '../db/schema/sources';
 
 type SourceInsert = typeof sources.$inferInsert;
@@ -139,12 +139,49 @@ export const seedRefreshColumns = {
 	updatedAt: sql`now()`
 };
 
-type Inserter = { insert: (typeof import('../db'))['db']['insert'] };
+type SeedDatabase = Pick<(typeof import('../db'))['db'], 'insert' | 'select'>;
 
-/** Inserts new sources and refreshes the seed-owned columns of existing ones, by slug. */
-export async function upsertSeedSources(database: Inserter, seedData: SeedSource[]) {
-	const rows = seedSourceRows(seedData);
-	if (rows.length === 0) return 0;
+/**
+ * Inserts new sources and refreshes the seed-owned columns of existing ones, by slug.
+ * A source already active under another slug with the same source or fetch URL is
+ * updated in place, since a second active row with that URL breaks the unique indexes.
+ */
+export async function upsertSeedSources(database: SeedDatabase, seedData: SeedSource[]) {
+	const seeded = seedSourceRows(seedData);
+	if (seeded.length === 0) return 0;
+
+	const urls = [
+		...new Set(seeded.flatMap((row) => [row.sourceUrl, row.fetchUrl ?? null]).filter(Boolean))
+	] as string[];
+	const existing = await database
+		.select({ slug: sources.slug, sourceUrl: sources.sourceUrl, fetchUrl: sources.fetchUrl })
+		.from(sources)
+		.where(
+			and(
+				or(inArray(sources.sourceUrl, urls), inArray(sources.fetchUrl, urls)),
+				notInArray(sources.status, ['deprecated', 'disabled'])
+			)
+		);
+	const slugBySourceUrl = new Map(existing.map((row) => [row.sourceUrl, row.slug]));
+	const slugByFetchUrl = new Map(
+		existing.filter((row) => row.fetchUrl).map((row) => [row.fetchUrl!, row.slug])
+	);
+
+	const usedSlugs = new Set<string>();
+	const rows: SourceInsert[] = [];
+	for (const row of seeded) {
+		const slug =
+			slugBySourceUrl.get(row.sourceUrl) ??
+			(row.fetchUrl ? slugByFetchUrl.get(row.fetchUrl) : undefined) ??
+			row.slug!;
+		if (usedSlugs.has(slug)) {
+			console.warn(`[seed-sources] skipping ${row.slug}: its URL is already seeded as ${slug}`);
+			continue;
+		}
+		usedSlugs.add(slug);
+		rows.push({ ...row, slug });
+	}
+
 	await database
 		.insert(sources)
 		.values(rows)

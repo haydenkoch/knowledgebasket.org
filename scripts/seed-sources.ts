@@ -7,17 +7,18 @@ import postgres from 'postgres';
 import { upsertSeedSources, type SeedSource } from '../src/lib/server/ingestion/seed-sources';
 
 // Usage: pnpm tsx scripts/seed-sources.ts [path/to/seed.json ...]
-// With no paths, reads the in-repo coil sources and, when present, the kb-data starter file.
+// With no paths, reads the kb-data starter file when present, then the in-repo coil sources,
+// so the researched coil entries win where both describe the same source.
 const explicitPaths = process.argv.slice(2).map((path) => resolve(path));
 
 const defaultPaths = [
-	join(process.cwd(), 'source-ops', 'data', 'coil-sources.json'),
 	[
 		join(process.cwd(), 'source-ops', 'data', 'seed-sources.json'),
 		join(process.cwd(), '..', 'source-ops', 'data', 'seed-sources.json'),
 		join(process.cwd(), '..', 'kb-data', 'source-ops', 'data', 'seed-sources.json'),
 		join(process.cwd(), '..', '..', 'kb-data', 'source-ops', 'data', 'seed-sources.json')
-	].find((path) => existsSync(path))
+	].find((path) => existsSync(path)),
+	join(process.cwd(), 'source-ops', 'data', 'coil-sources.json')
 ].filter((path): path is string => Boolean(path) && existsSync(path as string));
 
 const seedPaths = explicitPaths.length > 0 ? explicitPaths : defaultPaths;

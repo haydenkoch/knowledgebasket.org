@@ -22,7 +22,10 @@ describe('digestSlot', () => {
 		['2026-12-07T05:00:00Z', '2026-11-30T16:00:00.000Z'],
 		// The day after spring-forward: 08:00 PDT is 15:00 UTC.
 		['2026-03-10T00:00:00Z', '2026-03-09T15:00:00.000Z'],
-		['2026-03-09T14:59:00Z', '2026-03-02T16:00:00.000Z']
+		['2026-03-09T14:59:00Z', '2026-03-02T16:00:00.000Z'],
+		// Just before the first post-fall-back slot, the previous one is still PDT,
+		// so the reporting window that ends at 2026-11-02T16:00Z is 169 hours long.
+		['2026-11-02T15:59:59.999Z', '2026-10-26T15:00:00.000Z']
 	])('at %s the latest slot is %s', (now, expected) => {
 		expect(digestSlot(new Date(now)).toISOString()).toBe(expected);
 	});

@@ -161,6 +161,7 @@ As of the current takeover baseline:
 - `pnpm test:search:indexed` validates the Meilisearch-backed contract.
 - `pnpm test:search:degraded` validates compatibility-mode search when Meilisearch is unavailable.
 - `pnpm test:e2e` runs browser coverage plus axe checks for representative public, auth, account, and admin flows.
+  Local runs launch the system Google Chrome (`channel: 'chrome'` in `playwright.config.ts`), so install Chrome first; CI (`CI` set) uses Playwright's bundled Chromium instead.
 - `pnpm build` should pass and now targets the Node adapter.
 
 ## Key Docs

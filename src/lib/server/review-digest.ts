@@ -305,7 +305,7 @@ export function renderReviewDigest(digest: ReviewDigest, origin: string): Render
 
 /**
  * Who receives the digest: REVIEW_DIGEST_TO (comma-separated) when set,
- * otherwise every moderator and admin who is not banned.
+ * otherwise every moderator and admin who is not banned and has a verified email.
  */
 export async function digestRecipients(database: DbExecutor = db): Promise<string[]> {
 	const configured = process.env.REVIEW_DIGEST_TO?.trim();
@@ -320,7 +320,13 @@ export async function digestRecipients(database: DbExecutor = db): Promise<strin
 	const rows = await database
 		.select({ email: user.email })
 		.from(user)
-		.where(and(inArray(user.role, [...PRIVILEGED_ROLES]), eq(user.banned, false)));
+		.where(
+			and(
+				inArray(user.role, [...PRIVILEGED_ROLES]),
+				eq(user.banned, false),
+				eq(user.emailVerified, true)
+			)
+		);
 	return unique(rows.map((row) => row.email.trim()).filter(Boolean));
 }
 

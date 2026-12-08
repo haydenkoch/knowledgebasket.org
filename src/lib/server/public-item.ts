@@ -31,16 +31,23 @@ export function toPublicOrganization<T extends object>(organization: T): T {
 	return copy as T;
 }
 
-/** Statuses a signed-out visitor may open at a public detail URL. */
-const PUBLIC_DETAIL_STATUSES = new Set(['published', 'cancelled', 'closed']);
+/**
+ * Statuses a signed-out visitor may open at a public detail URL once the item
+ * has been published. A cancelled or closed item that was never published (a
+ * draft or pending submission cancelled by staff) stays private.
+ */
+const PUBLIC_AFTER_PUBLISH_STATUSES = new Set(['cancelled', 'closed']);
 
 /**
  * Drafts, pending and rejected items stay reachable by slug only for moderators
  * and admins, so previews keep working without exposing unreviewed submissions.
  */
 export function canViewItemDetail(
-	item: { status?: string | null },
+	item: { status?: string | null; publishedAt?: string | Date | null },
 	user: App.Locals['user'] | null | undefined
 ): boolean {
-	return PUBLIC_DETAIL_STATUSES.has(item.status ?? 'published') || hasPrivilegedUser(user);
+	if (hasPrivilegedUser(user)) return true;
+	const status = item.status ?? 'published';
+	if (status === 'published') return true;
+	return PUBLIC_AFTER_PUBLISH_STATUSES.has(status) && Boolean(item.publishedAt);
 }

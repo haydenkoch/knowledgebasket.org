@@ -17,7 +17,18 @@ dump() {
 		grep -v -e '^--' -e '^$' -e '^\\restrict' -e '^\\unrestrict' -e 'SET (pg_attver='
 }
 
-if diff -u <(dump "$a") <(dump "$b"); then
+# Dump to files (not process substitution) so a failed pg_dump fails the script instead of
+# comparing two empty outputs as equal.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+dump "$a" >"$tmp/a.sql" || { echo "pg_dump failed for the first database." >&2; exit 1; }
+dump "$b" >"$tmp/b.sql" || { echo "pg_dump failed for the second database." >&2; exit 1; }
+if ! grep -q 'CREATE TABLE' "$tmp/a.sql"; then
+	echo "First database dump has no tables; refusing to compare." >&2
+	exit 1
+fi
+
+if diff -u "$tmp/a.sql" "$tmp/b.sql"; then
 	echo "Schemas match."
 else
 	echo "Schema mismatch between the two databases (see diff above)." >&2

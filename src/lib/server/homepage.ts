@@ -1,6 +1,7 @@
 /**
  * Homepage configuration: server-side operations (read, write, resolve).
  */
+import { toPublicItem } from '$lib/server/public-item';
 import { getSetting, setSetting } from '$lib/server/settings';
 import { getEventById } from '$lib/server/events';
 import { queryEventsForHomepage } from '$lib/server/events';
@@ -308,7 +309,7 @@ export async function resolveFeaturedItems(
 			try {
 				const item = await resolveItem(ref.coil, ref.itemId);
 				if (!item || item.status !== 'published') return null;
-				return { coil: ref.coil, item } as ResolvedFeaturedItem;
+				return { coil: ref.coil, item: toPublicItem(item) } as ResolvedFeaturedItem;
 			} catch {
 				return null;
 			}

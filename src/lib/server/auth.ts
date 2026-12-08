@@ -23,6 +23,11 @@ export const auth = betterAuth({
 	account: {
 		accountLinking: {
 			enabled: true,
+			// Never attach Google to an existing account by matching email. Otherwise
+			// someone who pre-registers a victim's address with a password keeps access
+			// once the victim signs in with Google (GHSA-g38m-r43w-p2q7). Signed-in users
+			// can still link Google explicitly from account settings.
+			disableImplicitLinking: true,
 			trustedProviders: ['google'],
 			allowDifferentEmails: false
 		}

@@ -169,14 +169,35 @@ function parseFilters(params: URLSearchParams): SearchFilters {
 	) as SearchFilters;
 }
 
+/**
+ * Surfaces a URL may request. 'admin' is deliberately absent: callers that
+ * serve admins must verify the user and set the surface themselves.
+ */
+function parsePublicSurface(value: string | null | undefined): SearchSurface | undefined {
+	return value === 'autocomplete' || value === 'global' || value === 'browse' ? value : undefined;
+}
+
+function isPublicSearchScope(scope: SearchScope): boolean {
+	return scope === 'all' || (PUBLIC_SEARCH_SCOPES as readonly string[]).includes(scope);
+}
+
+/**
+ * Organizations, venues and sources are admin-only indexes. Any non-admin
+ * request for them falls back to the public scopes so a crafted URL cannot
+ * read source configuration or unpublished entity records.
+ */
+export function restrictSearchRequestToSurface(request: SearchRequest): SearchRequest {
+	if (request.surface === 'admin' || isPublicSearchScope(request.scope)) return request;
+	return { ...request, scope: 'all' };
+}
+
 export function parseSearchRequestFromUrl(
 	url: URL,
 	defaults?: Partial<Pick<SearchRequest, 'surface' | 'scope' | 'limit' | 'sort'>>
 ): SearchRequest {
 	return {
 		q: normalizeQuery(url.searchParams.get('q')),
-		surface:
-			defaults?.surface ?? (url.searchParams.get('surface') as SearchSurface | null) ?? 'global',
+		surface: defaults?.surface ?? parsePublicSurface(url.searchParams.get('surface')) ?? 'global',
 		scope: parseScope(
 			url.searchParams.get('scope') ?? url.searchParams.get('coil'),
 			defaults?.scope ?? 'all'
@@ -1098,7 +1119,8 @@ async function runGroupedScopeSearch(
 	);
 }
 
-export async function runUnifiedSearch(request: SearchRequest): Promise<SearchResponse> {
+export async function runUnifiedSearch(input: SearchRequest): Promise<SearchResponse> {
+	const request = restrictSearchRequestToSurface(input);
 	return withSearchSpan('search.run_unified', request, {}, async () => {
 		const startedAt = Date.now();
 		const readiness = await getSearchReadiness();

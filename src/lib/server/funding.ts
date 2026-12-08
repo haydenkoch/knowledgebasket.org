@@ -12,6 +12,7 @@ import type { FundingItem } from '$lib/data/kb';
 import type { FundingSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
+import { toPublicItem } from '$lib/server/public-item';
 
 export type FundingRow = typeof fundingTable.$inferSelect;
 export type FundingInsert = typeof fundingTable.$inferInsert;
@@ -85,6 +86,11 @@ function rowToItem(
 	};
 }
 
+/** Item shape safe to send to public pages: moderation and submitter fields removed. */
+function publicRowToItem(...args: Parameters<typeof rowToItem>): ReturnType<typeof rowToItem> {
+	return toPublicItem(rowToItem(...args));
+}
+
 function itemToSearchDoc(item: FundingItem): FundingSearchDoc {
 	return {
 		id: item.id,
@@ -139,7 +145,7 @@ export async function getPublishedFunding(): Promise<FundingItem[]> {
 		.from(fundingTable)
 		.where(eq(fundingTable.status, 'published'))
 		.orderBy(asc(fundingTable.deadline));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getUpcomingFunding(limit: number): Promise<FundingItem[]> {
@@ -154,7 +160,7 @@ export async function getUpcomingFunding(limit: number): Promise<FundingItem[]> 
 		)
 		.orderBy(asc(fundingTable.deadline))
 		.limit(limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getRecentFunding(limit: number): Promise<FundingItem[]> {
@@ -164,7 +170,7 @@ export async function getRecentFunding(limit: number): Promise<FundingItem[]> {
 		.where(eq(fundingTable.status, 'published'))
 		.orderBy(desc(fundingTable.publishedAt))
 		.limit(limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function queryFundingForHomepage(opts: {
@@ -207,7 +213,7 @@ export async function queryFundingForHomepage(opts: {
 		.where(and(...conditions))
 		.orderBy(orderFn(sortCol))
 		.limit(opts.limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function searchFundingFromDb(q: string, limit = 10) {
@@ -239,7 +245,7 @@ export async function getFundingBySlug(slug: string): Promise<FundingItem | null
 		.limit(1);
 	const r = rows[0];
 	if (!r) return null;
-	const item = rowToItem(r.funding, {
+	const item = publicRowToItem(r.funding, {
 		organizationName: r.orgName ?? undefined,
 		organizationSlug: r.orgSlug ?? undefined
 	});
@@ -276,7 +282,7 @@ export async function getFundingByOrganizationId(orgId: string): Promise<Funding
 		.from(fundingTable)
 		.where(and(eq(fundingTable.organizationId, orgId), eq(fundingTable.status, 'published')))
 		.orderBy(asc(fundingTable.deadline));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 // ── Admin queries ─────────────────────────────────────────

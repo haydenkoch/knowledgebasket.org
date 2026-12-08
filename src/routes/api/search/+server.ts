@@ -7,10 +7,14 @@ import {
 } from '$lib/server/rate-limit';
 import { parseSearchRequestFromUrl, runUnifiedSearch } from '$lib/server/search-service';
 import { logServerEvent } from '$lib/server/observability';
+import { hasPrivilegedUser } from '$lib/server/access-control';
 
 export const GET: RequestHandler = async ({ url, request, locals, getClientAddress }) => {
+	// The admin command palette asks for surface=admin; honour it only for moderators and admins.
+	const adminSurface =
+		url.searchParams.get('surface') === 'admin' && hasPrivilegedUser(locals.user);
 	const searchRequest = parseSearchRequestFromUrl(url, {
-		surface: 'autocomplete',
+		surface: adminSurface ? 'admin' : 'autocomplete',
 		scope: 'all',
 		limit: 5,
 		sort: 'relevance'
@@ -53,5 +57,7 @@ export const GET: RequestHandler = async ({ url, request, locals, getClientAddre
 		);
 	}
 
-	return json(search, { headers: buildRateLimitHeaders(rateLimit) });
+	const headers = new Headers(buildRateLimitHeaders(rateLimit));
+	if (adminSurface) headers.set('cache-control', 'private, no-store');
+	return json(search, { headers });
 };

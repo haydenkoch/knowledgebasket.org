@@ -1,4 +1,5 @@
 import { getEvents, getEventById } from '$lib/server/events';
+import { toPublicItem } from '$lib/server/public-item';
 import { getListBySlug, getPublicListEventIds } from '$lib/server/event-lists';
 import { env } from '$env/dynamic/private';
 import { withPublicDataFallback } from '$lib/server/public-load';
@@ -30,9 +31,9 @@ export async function load({ url }) {
 				await withPublicDataFallback(
 					'featured events',
 					async () =>
-						(await Promise.all(ids.map((id) => getEventById(id)))).filter(Boolean) as Awaited<
-							ReturnType<typeof getEventById>
-						>[],
+						(await Promise.all(ids.map((id) => getEventById(id))))
+							.filter(Boolean)
+							.map((event) => toPublicItem(event!)) as Awaited<ReturnType<typeof getEventById>>[],
 					[]
 				);
 			featuredEvents = featured;

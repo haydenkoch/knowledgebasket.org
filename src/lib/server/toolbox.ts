@@ -17,6 +17,7 @@ import type { ToolboxItem } from '$lib/data/kb';
 import type { ToolboxSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
+import { toPublicItem } from '$lib/server/public-item';
 
 export type ToolboxRow = typeof tbTable.$inferSelect;
 export type ToolboxInsert = typeof tbTable.$inferInsert;
@@ -76,6 +77,11 @@ function rowToItem(
 	};
 }
 
+/** Item shape safe to send to public pages: moderation and submitter fields removed. */
+function publicRowToItem(...args: Parameters<typeof rowToItem>): ReturnType<typeof rowToItem> {
+	return toPublicItem(rowToItem(...args));
+}
+
 function itemToSearchDoc(item: ToolboxItem): ToolboxSearchDoc {
 	return {
 		id: item.id,
@@ -127,7 +133,7 @@ export async function getPublishedResources(): Promise<ToolboxItem[]> {
 		.from(tbTable)
 		.where(eq(tbTable.status, 'published'))
 		.orderBy(desc(tbTable.publishedAt));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getRecentResources(limit: number): Promise<ToolboxItem[]> {
@@ -137,7 +143,7 @@ export async function getRecentResources(limit: number): Promise<ToolboxItem[]> 
 		.where(eq(tbTable.status, 'published'))
 		.orderBy(desc(tbTable.publishedAt))
 		.limit(limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function queryResourcesForHomepage(opts: {
@@ -171,7 +177,7 @@ export async function queryResourcesForHomepage(opts: {
 		.where(and(...conditions))
 		.orderBy(orderFn(sortCol))
 		.limit(opts.limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function searchResourcesFromDb(q: string, limit = 10) {
@@ -203,7 +209,7 @@ export async function getResourceBySlug(slug: string): Promise<ToolboxItem | nul
 		.limit(1);
 	const r = rows[0];
 	if (!r) return null;
-	const item = rowToItem(r.resource, {
+	const item = publicRowToItem(r.resource, {
 		organizationName: r.orgName ?? undefined,
 		organizationSlug: r.orgSlug ?? undefined
 	});
@@ -240,7 +246,7 @@ export async function getResourcesByOrganizationId(orgId: string): Promise<Toolb
 		.from(tbTable)
 		.where(and(eq(tbTable.organizationId, orgId), eq(tbTable.status, 'published')))
 		.orderBy(desc(tbTable.publishedAt));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getResourcesByOrganizationIdForWorkspace(
@@ -251,7 +257,8 @@ export async function getResourcesByOrganizationIdForWorkspace(
 		.from(tbTable)
 		.where(eq(tbTable.organizationId, orgId))
 		.orderBy(desc(tbTable.updatedAt));
-	return rows.map((row) => rowToItem(row));
+	// Organization editors are not site moderators, so moderation fields stay out.
+	return rows.map((row) => publicRowToItem(row));
 }
 
 // ── Admin queries ─────────────────────────────────────────

@@ -25,7 +25,8 @@ describe('toolbox preview security', () => {
 		await expect(
 			mod.GET({
 				params: { slug: 'unsafe-resource' },
-				fetch: fetchMock
+				fetch: fetchMock,
+				locals: { user: null }
 			} as never)
 		).rejects.toMatchObject({ status: 404 });
 		expect(fetchMock).not.toHaveBeenCalled();
@@ -51,7 +52,8 @@ describe('toolbox preview security', () => {
 
 		const response = await mod.GET({
 			params: { slug: 'safe-resource' },
-			fetch: fetchMock
+			fetch: fetchMock,
+			locals: { user: null }
 		} as never);
 
 		expect(fetchMock).toHaveBeenCalledWith('/uploads/toolbox/original/example.pdf', {
@@ -62,5 +64,31 @@ describe('toolbox preview security', () => {
 		expect(response.status).toBe(200);
 		expect(response.headers.get('content-type')).toContain('application/pdf');
 		expect(response.headers.get('content-disposition')).toBe('inline');
+	});
+
+	it('keeps moderator previews of unpublished PDFs out of shared caches', async () => {
+		getResourceBySlug.mockResolvedValueOnce({
+			id: 'resource-3',
+			slug: 'pending-resource',
+			status: 'pending',
+			externalUrl: null,
+			fileUrl: '/uploads/toolbox/original/pending.pdf'
+		});
+
+		const mod = await import('../src/routes/toolbox/[slug]/preview/+server');
+		const fetchMock = vi.fn().mockResolvedValue(
+			new Response(Buffer.from('%PDF-1.4\n'), {
+				status: 200,
+				headers: { 'content-type': 'application/pdf' }
+			})
+		);
+
+		const response = await mod.GET({
+			params: { slug: 'pending-resource' },
+			fetch: fetchMock,
+			locals: { user: { id: 'mod-1', role: 'moderator' } }
+		} as never);
+
+		expect(response.headers.get('cache-control')).toBe('private, no-store');
 	});
 });

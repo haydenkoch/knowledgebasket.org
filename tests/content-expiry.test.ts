@@ -224,6 +224,11 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 				applicationStatus: 'Rolling / Ongoing',
 				publishedAt: ts('1989-01-01T00:00:00Z')
 			});
+			const fundRollingPastRound = await fund('Rolling grant with a past round deadline', {
+				applicationStatus: 'rolling',
+				deadline: ts('1989-12-01T00:00:00Z'),
+				publishedAt: ts('1989-01-01T00:00:00Z')
+			});
 			const fundMarkedClosed = await fund('Marked closed', {
 				applicationStatus: 'Closed',
 				deadline: ts('1990-06-01T00:00:00Z')
@@ -241,7 +246,14 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 			removeDocuments.mockClear();
 			removeDocuments.mockRejectedValueOnce(new Error('search is down'));
 			const result = await expiry.sweepExpiredListings({ now: NOW, database: tx });
-			const fixtureFunding = [fundPast, fundRolling, fundMarkedClosed, fundStale, fundFuture];
+			const fixtureFunding = [
+				fundPast,
+				fundRolling,
+				fundRollingPastRound,
+				fundMarkedClosed,
+				fundStale,
+				fundFuture
+			];
 			expect(result.jobs).toEqual(expect.arrayContaining([pastDeadline, staleNoDeadline]));
 			for (const id of [futureDeadline, deadlineToday, reconfirmed, untilFilled, draft]) {
 				expect(result.jobs).not.toContain(id);
@@ -280,7 +292,7 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 			const funding = await tx
 				.select({ id: schema.funding.id, status: schema.funding.status })
 				.from(schema.funding)
-				.where(inArray(schema.funding.id, [fundRolling, fundFuture]));
+				.where(inArray(schema.funding.id, [fundRolling, fundRollingPastRound, fundFuture]));
 			expect(funding.every((row) => row.status === 'published')).toBe(true);
 
 			removeDocuments.mockClear();

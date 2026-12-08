@@ -16,6 +16,7 @@
  * single guarded UPDATE, needs no lock and is safe to run from several places.
  */
 import { and, eq, gte, inArray, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { env } from '$env/dynamic/private';
 import { db, type DbExecutor } from '$lib/server/db';
 import { funding as fundingTable, jobs as jobsTable } from '$lib/server/db/schema';
 import { removeDocuments } from '$lib/server/meilisearch';
@@ -76,13 +77,14 @@ export type FundingExpiryColumns = {
 
 /**
  * When a funding listing closes, or NULL if it is rolling. A listing whose
- * application status says it is closed closes at `now`.
+ * application status says it is closed closes at `now`. Rolling status wins
+ * over a deadline, which for a rolling program is one round's cutoff.
  */
 export function fundingClosesAtSql(cols: FundingExpiryColumns): SQL<Date | null> {
 	return sql<Date | null>`(case
 		when lower(trim(coalesce(${cols.applicationStatus}, ''))) = 'closed' then ${cols.now}
-		when ${cols.deadline} is not null then ${deadlineCutoffSql(cols.deadline)}
 		when coalesce(${cols.applicationStatus}, '') ~* '(rolling|ongoing)' then null
+		when ${cols.deadline} is not null then ${deadlineCutoffSql(cols.deadline)}
 		else ${lastSeenPlusTtlSql(cols)}
 	end)`;
 }
@@ -187,6 +189,16 @@ export async function markListingsConfirmed(
 		.update(table)
 		.set({ lastConfirmedAt: sql`now()` })
 		.where(and(inArray(table.id, ids), eq(table.status, 'published')));
+}
+
+/**
+ * Automatic closing is opt-in. Existing listings have no lastConfirmedAt and
+ * openUntilFilled defaults to false, so the first sweep closes every published
+ * listing with a passed deadline or no activity for NO_DEADLINE_TTL_DAYS.
+ * Review those rows before setting CONTENT_EXPIRY_SWEEP=on.
+ */
+export function contentExpiryEnabled(): boolean {
+	return env.CONTENT_EXPIRY_SWEEP?.trim().toLowerCase() === 'on';
 }
 
 const SWEEP_INTERVAL_MS = 15 * 60 * 1000;

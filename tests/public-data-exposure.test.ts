@@ -66,12 +66,17 @@ describe('toPublicOrganization', () => {
 });
 
 describe('canViewItemDetail', () => {
-	it.each(['published', 'cancelled', 'closed', undefined])(
-		'lets anyone open %s items',
-		(status) => {
-			expect(canViewItemDetail({ status }, null)).toBe(true);
-		}
-	);
+	it.each(['published', undefined])('lets anyone open %s items', (status) => {
+		expect(canViewItemDetail({ status }, null)).toBe(true);
+	});
+
+	it.each(['cancelled', 'closed'])('shows a %s item only if it was published first', (status) => {
+		expect(canViewItemDetail({ status, publishedAt: '2026-01-01T00:00:00.000Z' }, null)).toBe(true);
+		expect(canViewItemDetail({ status, publishedAt: null }, null)).toBe(false);
+		expect(
+			canViewItemDetail({ status: 'cancelled' }, { id: 'u1', role: 'moderator' } as never)
+		).toBe(true);
+	});
 
 	it.each(['draft', 'pending', 'rejected'])(
 		'hides %s items from visitors and members',
@@ -104,7 +109,11 @@ describe('funding detail route', () => {
 	});
 
 	it('keeps a closed listing reachable so old links explain it closed', async () => {
-		getFundingBySlug.mockResolvedValue({ ...moderatedItem, status: 'closed' });
+		getFundingBySlug.mockResolvedValue({
+			...moderatedItem,
+			status: 'closed',
+			publishedAt: '2026-01-01T00:00:00.000Z'
+		});
 		const result = await loadFor(null);
 		expect(result.item).toMatchObject({ slug: 'water-grant', status: 'closed' });
 	});

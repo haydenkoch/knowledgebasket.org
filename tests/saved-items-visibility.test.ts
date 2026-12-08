@@ -14,7 +14,12 @@ const items: Record<string, Record<string, unknown>> = {
 		submitterEmail: 'a@b.c'
 	},
 	'fund-pending': { id: 'fund-pending', status: 'pending', adminNotes: 'internal' },
-	'event-cancelled': { id: 'event-cancelled', status: 'cancelled', reviewedById: 'admin-1' }
+	'event-cancelled': {
+		id: 'event-cancelled',
+		status: 'cancelled',
+		publishedAt: '2026-01-01T00:00:00.000Z',
+		reviewedById: 'admin-1'
+	}
 };
 
 let nextRows: unknown[] = bookmarkRows;

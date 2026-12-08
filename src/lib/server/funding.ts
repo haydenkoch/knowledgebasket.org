@@ -151,10 +151,11 @@ export async function getPublishedFunding(): Promise<FundingItem[]> {
 	return rows.map((r) => publicRowToItem(r));
 }
 
-/** No deadline, or the deadline (read as a whole Pacific day when date-only) is still ahead. */
+/** Rolling, no deadline, or the deadline (read as a whole Pacific day when date-only) is still ahead. */
 function fundingStillOpen() {
 	return or(
 		isNull(fundingTable.deadline),
+		sql`coalesce(${fundingTable.applicationStatus}, '') ~* '(rolling|ongoing)'`,
 		sql`${deadlineCutoffSql(fundingTable.deadline)} > now()`
 	)!;
 }

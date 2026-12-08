@@ -1203,6 +1203,31 @@ describe('merge-safe source publishing', () => {
 		expect(merge.nextSnapshot.title).toBe('Knowledge Gathering 2026');
 	});
 
+	it('patches rescheduled event dates as Date values the timestamp columns accept', () => {
+		const snapshot = {
+			title: 'Knowledge Gathering',
+			start_date: '2026-05-10T18:00:00.000Z',
+			end_date: '2026-05-10T20:00:00.000Z'
+		};
+		const merge = planCandidateMerge(
+			'events',
+			{
+				coil: 'events',
+				title: 'Knowledge Gathering',
+				start_date: '2026-06-14T18:00:00.000Z',
+				end_date: '2026-06-14T20:00:00.000Z'
+			},
+			snapshot,
+			snapshot
+		);
+
+		expect(merge.appliedFields.map((field) => field.field)).toEqual(
+			expect.arrayContaining(['start_date', 'end_date'])
+		);
+		expect(merge.patch.startDate).toEqual(new Date('2026-06-14T18:00:00.000Z'));
+		expect(merge.patch.endDate).toEqual(new Date('2026-06-14T20:00:00.000Z'));
+	});
+
 	it('preserves curator-edited live values on update candidates', () => {
 		const merge = planCandidateMerge(
 			'events',

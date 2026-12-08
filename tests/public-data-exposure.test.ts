@@ -66,8 +66,18 @@ describe('toPublicOrganization', () => {
 });
 
 describe('canViewItemDetail', () => {
-	it.each(['published', 'cancelled', undefined])('lets anyone open %s items', (status) => {
+	it.each(['published', undefined])('lets anyone open %s items', (status) => {
 		expect(canViewItemDetail({ status }, null)).toBe(true);
+	});
+
+	it('shows a cancelled item only if it was published first', () => {
+		expect(
+			canViewItemDetail({ status: 'cancelled', publishedAt: '2026-01-01T00:00:00.000Z' }, null)
+		).toBe(true);
+		expect(canViewItemDetail({ status: 'cancelled', publishedAt: null }, null)).toBe(false);
+		expect(
+			canViewItemDetail({ status: 'cancelled' }, { id: 'u1', role: 'moderator' } as never)
+		).toBe(true);
 	});
 
 	it.each(['draft', 'pending', 'rejected'])(

@@ -107,7 +107,9 @@ export async function buildReviewDigest(
 	periodEnd: Date,
 	database: DbExecutor = db
 ): Promise<ReviewDigest> {
-	const periodStart = new Date(periodEnd.getTime() - 7 * DAY_MS);
+	// The previous slot, not a fixed 168 hours: across a DST change consecutive
+	// slots are 167 or 169 hours apart, and each publication belongs to one week.
+	const periodStart = digestSlot(new Date(periodEnd.getTime() - 1));
 	const waitingFilter = inArray(importedCandidates.status, [...WAITING_STATUSES]);
 
 	const waitingCounts = await database

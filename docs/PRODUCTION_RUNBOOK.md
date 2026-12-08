@@ -56,7 +56,8 @@ After seeding published content:
 
 ## Migration parity
 
-- Apply the latest Drizzle migrations before launch and after every deployment that adds schema changes.
+- Schema changes reach production only through committed migrations in `drizzle/`, applied by the Railway pre-deploy `pnpm db:migrate`. Never run `drizzle-kit push` against a deployed database. See `docs/DATABASE_MIGRATIONS.md`.
+- A database built before the switch to migrations needs `pnpm db:baseline --apply` once before its first `pnpm db:migrate`.
 - Verify `GET /api/health` reports schema checks as healthy for:
   - source ops
   - privacy request storage

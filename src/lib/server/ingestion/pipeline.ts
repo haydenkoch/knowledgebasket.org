@@ -63,6 +63,7 @@ type ParsedItem = {
 	fields: Record<string, unknown>;
 	sourceItemId: string | null;
 	sourceItemUrl: string | null;
+	positionalId?: boolean;
 };
 
 type CandidateArtifacts = {
@@ -719,6 +720,7 @@ async function buildPreviewCandidates(
 			normalizedData,
 			sourceItemId: parsedItem.sourceItemId,
 			sourceItemUrl: parsedItem.sourceItemUrl,
+			positionalId: parsedItem.positionalId,
 			contentFingerprint: fingerprint,
 			sourceContentHash,
 			compositeKeyRaw: key.raw,
@@ -1537,7 +1539,7 @@ export function shouldAutoApproveCandidate(
 		SourceRecord,
 		'autoApprove' | 'reviewRequired' | 'autoApplyUpdates' | 'confidenceScore'
 	>,
-	candidate: Pick<PreviewCandidate, 'dedupe' | 'confidence' | 'qualityFlags'>,
+	candidate: Pick<PreviewCandidate, 'dedupe' | 'confidence' | 'qualityFlags' | 'positionalId'>,
 	options: Pick<IngestionExecutionOptions, 'enableAutoApprove'>
 ): boolean {
 	if (!options.enableAutoApprove || !source.autoApprove || source.reviewRequired) return false;
@@ -1552,9 +1554,12 @@ export function shouldAutoApproveCandidate(
 	}
 	if (candidate.dedupe.result === 'new') return true;
 	// Only changes to an item this source itself published; a fuzzy or
-	// cross-source match always goes to a reviewer.
+	// cross-source match always goes to a reviewer. A row-number id can point
+	// at a different listing after rows are added or reordered, so those
+	// updates go to a reviewer too.
 	return (
 		candidate.dedupe.result === 'update' &&
+		!candidate.positionalId &&
 		source.autoApplyUpdates &&
 		Boolean(candidate.dedupe.sourceLink)
 	);

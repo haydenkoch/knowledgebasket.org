@@ -361,9 +361,11 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (data
 				sourceLink?: { id: string; contentHash: string | null } | null;
 				overall?: number;
 				flags?: Array<{ code: string; severity: 'info' | 'warning' | 'error' }>;
+				positionalId?: boolean;
 			} = {}
 		) {
 			return {
+				positionalId: overrides.positionalId,
 				dedupe: {
 					result: overrides.result ?? 'new',
 					matches: [],
@@ -421,6 +423,14 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (data
 			).toBe(true);
 			expect(
 				pipeline.shouldAutoApproveCandidate(applyUpdates, candidate({ result: 'update' }), on)
+			).toBe(false);
+			// A CSV row number is not a stable identity.
+			expect(
+				pipeline.shouldAutoApproveCandidate(
+					applyUpdates,
+					candidate({ result: 'update', sourceLink: ownLink, positionalId: true }),
+					on
+				)
 			).toBe(false);
 			expect(
 				pipeline.shouldAutoApproveCandidate(applyUpdates, candidate({ result: 'ambiguous' }), on)

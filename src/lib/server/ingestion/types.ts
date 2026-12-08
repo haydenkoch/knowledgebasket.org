@@ -225,6 +225,8 @@ export interface ParsedItem {
 	fields: Record<string, unknown>;
 	sourceItemId: string | null;
 	sourceItemUrl: string | null;
+	/** sourceItemId is the item's position (a CSV row number), not a stable id. */
+	positionalId?: boolean;
 }
 
 export interface ParseError {
@@ -443,6 +445,7 @@ export interface PreviewCandidate {
 	normalizedData: NormalizedRecord;
 	sourceItemId: string | null;
 	sourceItemUrl: string | null;
+	positionalId?: boolean;
 	contentFingerprint: string;
 	/** Fingerprint before AI enrichment; see importedCandidates.sourceContentHash. */
 	sourceContentHash: string;

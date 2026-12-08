@@ -6,14 +6,15 @@ Nothing diffs the live database against the schema code at deploy time.
 ## Rules
 
 - `src/lib/server/db/schema/` is the source of truth for the schema code.
-- `drizzle/` holds the reviewed SQL migrations generated from it. They are applied in order by
-  `pnpm db:migrate` (`drizzle-kit migrate`). It runs all pending migrations in one transaction,
-  so a failed migration rolls back completely.
+- `drizzle/` holds the reviewed SQL migrations generated from it. `pnpm db:migrate` reads
+  the Drizzle journal and checks applied timestamps and hashes before running pending SQL.
+  The SQL and ledger updates run in one transaction. Keep migration SQL transactional
+  and leave transaction control to the runner.
 - Railway runs `pnpm db:migrate` as the pre-deploy command (`railway.toml`). If it fails, the
   deploy stops and the previous release keeps serving traffic.
 - `pnpm db:push` (`drizzle-kit push`) is for disposable local databases only.
-  `drizzle.config.ts` refuses `push` unless `DATABASE_URL` points at `localhost`, `127.0.0.1`
-  or `::1`. There is no `db:deploy` script any more.
+  The package command uses the repository config, which requires a single loopback
+  host and rejects URL parameters other than SSL options.
 
 ## Changing the schema
 
@@ -28,6 +29,8 @@ Nothing diffs the live database against the schema code at deploy time.
 5. Commit the schema change, the `.sql` file and the `drizzle/meta/` changes together.
 
 Never edit or delete a migration that has already been deployed. Add a new one.
+After rebasing onto a branch that added migrations, regenerate any conflicting or out-of-order
+migration. Journal timestamps must increase strictly in the order the migrations are applied.
 
 ## CI checks
 
@@ -48,36 +51,30 @@ replaced the old `0000`–`0009` chain, which could no longer be replayed on an 
 (`0002` alters `organizations`, which no earlier step creates) and only had snapshots for three of its
 ten steps.
 
-Production and any other database built with the old `drizzle-kit push --force` deploy
-already has this schema. Such a database must have the baseline recorded as applied before
-the first `pnpm db:migrate`, or that migrate will fail on `CREATE TYPE ... already exists`
-and roll back with no changes.
+Production and other databases created by `drizzle-kit push --force` must pass the schema
+comparison before recording the baseline. An empty database can run `pnpm db:migrate` directly.
 
-`pnpm db:baseline` records it:
-
-```sh
-pnpm db:baseline           # dry run: checks every baseline table and column exists, writes nothing
-pnpm db:baseline --apply   # inserts one row into drizzle.__drizzle_migrations
-```
-
-It:
-
-- creates `drizzle.__drizzle_migrations` if it does not exist (an empty or missing table is the
-  expected state on a push-managed database). It keeps any older rows from the pre-squash chain;
-  `drizzle-kit migrate` only compares against the newest `created_at`;
-- refuses if the public schema is empty (run `pnpm db:migrate` instead) or if any baseline
-  table or column is missing;
-- does nothing if the baseline is already recorded, so it is safe to re-run;
-- never changes the public schema.
-
-The table and column check does not compare indexes, constraints, defaults or enum values.
-Before baselining a real database, compare it with a database built from the migrations (see
-the first-deploy plan in the KB-3 pull request), for example:
+Use a disposable local Postgres database with the same major version as the target where possible.
+Create an empty database using your local server's credentials. For example, with the local
+Compose credentials, set `BASELINE_REFERENCE_DATABASE_URL` to
+`postgres://kb:kbdev@127.0.0.1:5432/kb_baseline_ref` and create it on the same server with
+`PGPASSWORD=kbdev createdb -h 127.0.0.1 -p 5432 -U kb kb_baseline_ref`. From the KB-3
+cutover checkout, which contains only the baseline migration, run:
 
 ```sh
-createdb kb_baseline_ref
-DATABASE_URL=postgres://localhost/kb_baseline_ref pnpm db:migrate
-scripts/db-schema-diff.sh postgres://localhost/kb_baseline_ref "$TARGET_DATABASE_URL"
+export BASELINE_REFERENCE_DATABASE_URL
+DATABASE_URL="$BASELINE_REFERENCE_DATABASE_URL" pnpm db:migrate
+DATABASE_URL="$TARGET_DATABASE_URL" pnpm db:baseline
+DATABASE_URL="$TARGET_DATABASE_URL" pnpm db:baseline --apply
 ```
 
-`db-schema-diff.sh` only reads (`pg_dump --schema-only`).
+Use the same explicit target URL for both commands and keep deploys and manual DDL paused
+between the backup, comparison and first deploy. The dry run writes nothing. Both commands
+use `pg_dump --schema-only` to compare the target's `public` schema with the migrated
+reference. Use a `pg_dump` client at least as new as both servers. Review roles,
+ownership and grants separately.
+
+If either command reports a schema or ledger mismatch, stop and investigate before proceeding.
+On a match, `--apply` records the baseline hash and timestamp in `drizzle.__drizzle_migrations`
+and preserves older migration rows. Repeating it with the same schema and baseline
+record writes nothing. The next deploy should report `[migrate] applied 0 migration(s).`

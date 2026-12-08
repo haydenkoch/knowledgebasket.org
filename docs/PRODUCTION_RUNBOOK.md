@@ -56,8 +56,8 @@ After seeding published content:
 
 ## Migration parity
 
-- Schema changes reach production only through committed migrations in `drizzle/`, applied by the Railway pre-deploy `pnpm db:migrate`. Never run `drizzle-kit push` against a deployed database. See `docs/DATABASE_MIGRATIONS.md`.
-- A database built before the switch to migrations needs `pnpm db:baseline --apply` once before its first `pnpm db:migrate`.
+- Railway's pre-deploy `pnpm db:migrate` applies the committed SQL in `drizzle/`. Verify this effective command on the production web service. Railway retires legacy `railway.toml` support on 2027-01-01, so move the settings into the service before that cutoff. [Railway config reference](https://docs.railway.com/config-as-code/reference)
+- Before the first deployment against a push-built database, follow the [baseline cutover](DATABASE_MIGRATIONS.md#the-baseline).
 - Verify `GET /api/health` reports schema checks as healthy for:
   - source ops
   - privacy request storage

@@ -88,7 +88,7 @@ pnpm db:generate --name <change>   # write a migration from schema changes, then
 pnpm db:migrate                    # apply committed migrations (what Railway runs before deploy)
 pnpm db:check-migrations           # fail if the schema has changes with no migration (CI runs this)
 pnpm db:push                       # local disposable databases only; refused for non-local hosts
-pnpm db:baseline                   # one-time: mark the baseline applied on a push-built database
+pnpm db:baseline                   # dry run for the one-time cutover in the migrations guide
 pnpm db:studio
 pnpm db:seed
 pnpm db:seed:events

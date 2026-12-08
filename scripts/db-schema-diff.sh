@@ -10,11 +10,21 @@ set -euo pipefail
 a="${1:?usage: db-schema-diff.sh <url-a> <url-b>}"
 b="${2:?usage: db-schema-diff.sh <url-a> <url-b>}"
 
+# Keep libpq environment defaults from redirecting a URL supplied by the baseline command.
+unset PGHOSTADDR PGSERVICE
+
 dump() {
-	# Drop comments, blank lines, and per-database noise from newer pg_dump clients
-	# (\restrict tokens, pg_attver column options).
-	"${PG_DUMP:-pg_dump}" --schema-only --no-owner --no-privileges --schema=public "$1" |
-		grep -v -e '^--' -e '^$' -e '^\\restrict' -e '^\\unrestrict' -e 'SET (pg_attver='
+	local url="$1"
+	shift
+	# Preserve blank lines and comments in SQL bodies. Normalize only the dump's version
+	# banner, psql guard tokens, and standalone internal column-version metadata.
+	"${PG_DUMP:-pg_dump}" --schema-only --no-owner --no-privileges --schema=public --dbname="$url" "$@" |
+		awk '
+			NR < 10 && /^-- Dumped (from database|by pg_dump) version / { next }
+			/^\\(un)?restrict [[:alnum:]]+$/ { next }
+			/^ALTER TABLE .* ALTER COLUMN .* SET \(pg_attver=\047[0-9]+\/[0-9]+\047\);$/ { next }
+			{ print }
+		'
 }
 
 # Dump to files (not process substitution) so a failed pg_dump fails the script instead of
@@ -22,9 +32,13 @@ dump() {
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 dump "$a" >"$tmp/a.sql" || { echo "pg_dump failed for the first database." >&2; exit 1; }
-dump "$b" >"$tmp/b.sql" || { echo "pg_dump failed for the second database." >&2; exit 1; }
-if ! grep -q 'CREATE TABLE' "$tmp/a.sql"; then
-	echo "First database dump has no tables; refusing to compare." >&2
+snapshot_args=()
+if [[ -n "${3:-}" ]]; then
+	snapshot_args=(--snapshot="$3")
+fi
+dump "$b" "${snapshot_args[@]+"${snapshot_args[@]}"}" >"$tmp/b.sql" || { echo "pg_dump failed for the second database." >&2; exit 1; }
+if ! grep -q '^CREATE TABLE ' "$tmp/a.sql" || ! grep -q '^CREATE TABLE ' "$tmp/b.sql"; then
+	echo "A database dump has no tables; refusing to compare." >&2
 	exit 1
 fi
 

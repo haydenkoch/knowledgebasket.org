@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { config as loadEnv } from 'dotenv';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 import postgres from 'postgres';
 
@@ -112,6 +113,8 @@ async function main() {
 	) {
 		throw new Error('Usage: pnpm db:migrate or pnpm db:baseline [--apply]');
 	}
+	// Match Drizzle Kit's local workflow while keeping baseline targets explicit.
+	if (!mode && process.env.DATABASE_URL === undefined) loadEnv({ quiet: true });
 	const url = process.env.DATABASE_URL;
 	if (!url) throw new Error('DATABASE_URL is not set');
 	const migrations = readMigrationFiles({ migrationsFolder: fileURLToPath(migrationDir) });

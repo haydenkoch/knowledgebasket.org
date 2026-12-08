@@ -7,19 +7,20 @@ if (!process.env.DATABASE_URL) {
 	process.exit(1);
 }
 
+const sql = postgres(process.env.DATABASE_URL);
+
 // These rows are test fixtures, so refuse to write them anywhere but this machine.
-const dbHost = new URL(process.env.DATABASE_URL).hostname;
-if (
-	!['localhost', '127.0.0.1', '[::1]'].includes(dbHost) &&
-	process.env.SEED_CI_ALLOW_REMOTE !== '1'
-) {
+// Check the hosts the driver will connect to: a multi-host URL can name a remote
+// host that URL.hostname does not show.
+const remoteHosts = sql.options.host.filter(
+	(host) => !['localhost', '127.0.0.1', '::1'].includes(host)
+);
+if (remoteHosts.length > 0 && process.env.SEED_CI_ALLOW_REMOTE !== '1') {
 	console.error(
-		`Refusing to seed CI fixtures into ${dbHost}. Set SEED_CI_ALLOW_REMOTE=1 for a throwaway remote database.`
+		`Refusing to seed CI fixtures into ${remoteHosts.join(', ')}. Set SEED_CI_ALLOW_REMOTE=1 for a throwaway remote database.`
 	);
 	process.exit(1);
 }
-
-const sql = postgres(process.env.DATABASE_URL);
 
 async function upsertOrganization() {
 	const rows = await sql`

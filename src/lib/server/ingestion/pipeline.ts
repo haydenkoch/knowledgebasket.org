@@ -1,5 +1,5 @@
 import * as Sentry from '@sentry/sveltekit';
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import {
 	importBatches,
@@ -317,14 +317,28 @@ export async function ingestSource(
 				await options.assertLockHeld?.();
 				await touchSourceLinks(preview.candidates, now);
 				for (const candidate of preview.candidates) {
-					if (candidate.dedupe.result === 'duplicate') continue;
 					// Checked per candidate, so a run that loses its lock stops within
 					// one candidate's writes rather than finishing the whole batch.
+					if (candidate.dedupe.result === 'duplicate') {
+						if (candidate.dedupe.sourceLink) {
+							await options.assertLockHeld?.();
+							await retireSupersededCandidates(source.id, candidate);
+						}
+						continue;
+					}
 					await options.assertLockHeld?.();
 					const written = await upsertImportedCandidate(source, batchId, candidate);
-					if (written.outcome !== 'created' && written.outcome !== 'refreshed') continue;
-					candidatesCreated += 1;
-					if (candidate.dedupe.result === 'update') updatesQueued += 1;
+					const queued = written.outcome === 'created' || written.outcome === 'refreshed';
+					// An unchanged item still waiting gets another chance at automatic
+					// approval: an earlier attempt may have failed, or automatic
+					// publishing may have been turned on since. needs_info stays with
+					// the reviewer.
+					const waiting = written.outcome === 'unchanged' && written.status === 'pending_review';
+					if (!queued && !waiting) continue;
+					if (queued) {
+						candidatesCreated += 1;
+						if (candidate.dedupe.result === 'update') updatesQueued += 1;
+					}
 					if (written.id && shouldAutoApproveCandidate(source, candidate, options)) {
 						const approved = await approveCandidate(written.id, null, {
 							reviewNotes: 'Auto-approved by source-ops scheduler',
@@ -757,6 +771,8 @@ type CandidateWrite = {
 	 * has the same content.
 	 */
 	outcome: 'created' | 'refreshed' | 'unchanged' | 'skipped';
+	/** The open item's review state, when the outcome is unchanged. */
+	status?: (typeof importedCandidates.$inferSelect)['status'];
 };
 
 async function upsertImportedCandidate(
@@ -767,7 +783,7 @@ async function upsertImportedCandidate(
 	const existing = await findOpenCandidate(source.id, candidate);
 	if (existing && existing.sourceContentHash === candidate.sourceContentHash) {
 		// Same version is already waiting; leave its review state alone.
-		return { id: existing.id, outcome: 'unchanged' };
+		return { id: existing.id, outcome: 'unchanged', status: existing.status };
 	}
 	if (
 		existing &&
@@ -788,7 +804,7 @@ async function upsertImportedCandidate(
 					inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
 				)
 			);
-		return { id: existing.id, outcome: 'unchanged' };
+		return { id: existing.id, outcome: 'unchanged', status: existing.status };
 	}
 	// A version a reviewer rejected never replaces anything, even when the
 	// source reverts to it while a later version is waiting.
@@ -940,6 +956,31 @@ async function wasRejectedUnchanged(sourceId: string, candidate: PreviewCandidat
 		.limit(1);
 
 	return Boolean(rejected);
+}
+
+const SUPERSEDED_NOTE = 'Superseded: the source went back to the published version.';
+
+/**
+ * The source lists the version already published again, so any waiting
+ * update to that item describes a version the source withdrew. Archive it so
+ * a reviewer cannot publish the stale version.
+ */
+async function retireSupersededCandidates(sourceId: string, candidate: PreviewCandidate) {
+	await db
+		.update(importedCandidates)
+		.set({
+			status: 'archived',
+			reviewedAt: new Date(),
+			reviewNotes: sql`concat_ws(E'\n', ${importedCandidates.reviewNotes}, ${SUPERSEDED_NOTE}::text)`
+		})
+		.where(
+			and(
+				eq(importedCandidates.sourceId, sourceId),
+				sameSourceItem(candidate),
+				ne(importedCandidates.sourceContentHash, candidate.sourceContentHash),
+				inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
+			)
+		);
 }
 
 function isUniqueViolation(error: unknown): boolean {

@@ -22,6 +22,7 @@ import {
 } from './evidence';
 import { applyAiEnrichment, shouldRunAiEnrichment } from './ai-enrichment';
 import { enrichNormalizedRecords } from './detail-enrichment';
+import { UNDATED_EVENT_MESSAGE } from './shared';
 import {
 	compositeKey,
 	contentFingerprint,
@@ -486,7 +487,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		};
 	}
 
-	const enrichment = await executeStage(
+	let enrichment = await executeStage(
 		stages,
 		'detail_enrich',
 		async () => enrichNormalizedRecords(config, sourceItems, normalizeResult!.records),
@@ -499,6 +500,10 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		})
 	);
 
+	const dated = dropUndatedEvents(sourceItems, enrichment);
+	sourceItems = dated.sourceItems;
+	enrichment = dated.enrichment;
+
 	normalizeResult = {
 		...normalizeResult,
 		records: enrichment.records,
@@ -509,7 +514,8 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 				message,
 				field: 'detailEnrichment',
 				rawValue: null
-			}))
+			})),
+			...dated.errors
 		]
 	};
 
@@ -666,6 +672,40 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		dedupeCounts: countDedupeResults(candidates),
 		durationMs: Date.now() - startedAt,
 		stages
+	};
+}
+
+/**
+ * Events the listing gave no date for wait for detail enrichment to supply
+ * one. Drop any that still have none rather than invent a date, keeping the
+ * items and enrichment artifacts aligned with the records that remain.
+ */
+export function dropUndatedEvents(
+	sourceItems: ParsedItem[],
+	enrichment: Awaited<ReturnType<typeof enrichNormalizedRecords>>
+) {
+	const undated = enrichment.records.flatMap((record, index) =>
+		record.coil === 'events' && !record.start_date ? [index] : []
+	);
+	const errors = undated.map((index) => ({
+		itemIndex: index,
+		message: UNDATED_EVENT_MESSAGE,
+		field: 'start_date',
+		rawValue: sourceItems[index]?.fields ?? null
+	}));
+	if (undated.length === 0) return { sourceItems, enrichment, errors };
+	const keep = (_: unknown, index: number) => !undated.includes(index);
+	return {
+		sourceItems: sourceItems.filter(keep),
+		enrichment: {
+			...enrichment,
+			records: enrichment.records.filter(keep),
+			fieldProvenance: enrichment.fieldProvenance.filter(keep),
+			urlRoles: enrichment.urlRoles.filter(keep),
+			imageCandidates: enrichment.imageCandidates.filter(keep),
+			diagnostics: enrichment.diagnostics.filter(keep)
+		},
+		errors
 	};
 }
 

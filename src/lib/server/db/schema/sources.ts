@@ -238,8 +238,6 @@ export const sources = pgTable(
 		attributionText: text('attribution_text'),
 		reviewRequired: boolean('review_required').notNull().default(true),
 		autoApprove: boolean('auto_approve').notNull().default(false),
-		/** With autoApprove, also publish changes to items this source already published. */
-		autoApplyUpdates: boolean('auto_apply_updates').notNull().default(false),
 		confidenceScore: integer('confidence_score'),
 		riskProfile: jsonb('risk_profile').notNull().default({
 			freshness: 'medium',
@@ -265,7 +263,10 @@ export const sources = pgTable(
 		quarantined: boolean('quarantined').notNull().default(false),
 		quarantineReason: text('quarantine_reason'),
 		adapterVersion: text('adapter_version'),
-		qaNotes: jsonb('qa_notes').notNull().default([])
+		qaNotes: jsonb('qa_notes').notNull().default([]),
+		// Added after the baseline. Listed last to match the column order migrations produce.
+		/** With autoApprove, also publish changes to items this source already published. */
+		autoApplyUpdates: boolean('auto_apply_updates').notNull().default(false)
 	},
 	(t) => [
 		check(
@@ -485,11 +486,6 @@ export const importedCandidates = pgTable(
 			onDelete: 'set null'
 		}),
 		contentFingerprint: text('content_fingerprint'),
-		/**
-		 * Fingerprint of the item as the source listed it, before AI enrichment.
-		 * Stable between runs, so it shows whether the source changed the item.
-		 */
-		sourceContentHash: text('source_content_hash'),
 		sourceAttribution: text('source_attribution'),
 		reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
 		reviewedBy: text('reviewed_by').references(() => user.id, { onDelete: 'set null' }),
@@ -507,7 +503,13 @@ export const importedCandidates = pgTable(
 			.defaultNow()
 			.$onUpdate(() => new Date())
 			.notNull(),
-		expiresAt: timestamp('expires_at', { withTimezone: true })
+		expiresAt: timestamp('expires_at', { withTimezone: true }),
+		// Added after the baseline. Listed last to match the column order migrations produce.
+		/**
+		 * Fingerprint of the item as the source listed it, before AI enrichment.
+		 * Stable between runs, so it shows whether the source changed the item.
+		 */
+		sourceContentHash: text('source_content_hash')
 	},
 	(t) => [
 		// One open review item per source item and per content. Approved rows are
@@ -550,8 +552,6 @@ export const sourceRecordLinks = pgTable(
 		sourceItemId: text('source_item_id'),
 		sourceItemUrl: text('source_item_url'),
 		sourceAttribution: text('source_attribution'),
-		/** sourceContentHash of the version last published from this source. */
-		contentHash: text('content_hash'),
 		lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
 		lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
 		isPrimary: boolean('is_primary').notNull().default(false),
@@ -559,7 +559,10 @@ export const sourceRecordLinks = pgTable(
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.defaultNow()
 			.$onUpdate(() => new Date())
-			.notNull()
+			.notNull(),
+		// Added after the baseline. Listed last to match the column order migrations produce.
+		/** sourceContentHash of the version last published from this source. */
+		contentHash: text('content_hash')
 	},
 	(t) => [
 		uniqueIndex('source_record_links_source_canonical_unique').on(t.sourceId, t.canonicalRecordId),

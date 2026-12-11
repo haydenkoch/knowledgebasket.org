@@ -9,7 +9,7 @@ import {
 	organizations,
 	user as userTable
 } from '$lib/server/db/schema';
-import { indexDocument, removeDocument } from '$lib/server/meilisearch';
+import { indexDocument, removeDocument, removeDocuments } from '$lib/server/meilisearch';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -473,17 +473,34 @@ export async function updateJob(
 	return row;
 }
 
-/** Re-add listings to search if they are published. Used after a bulk search removal. */
+/**
+ * Re-add listings to search if they are published. Used after a bulk search removal.
+ * A listing unpublished or deleted while this ran is removed again; its id is
+ * returned so the caller can check it once more later, in case it was republished.
+ */
 export async function reindexPublishedJobs(
 	ids: string[],
 	database: DbExecutor = db
-): Promise<void> {
-	if (ids.length === 0) return;
+): Promise<string[]> {
+	if (ids.length === 0) return [];
 	const rows = await database
 		.select()
 		.from(jobsTable)
 		.where(and(inArray(jobsTable.id, ids), eq(jobsTable.status, 'published')));
-	for (const row of rows) await indexDocument('jobs', itemToSearchDoc(rowToItem(row)));
+	if (rows.length === 0) return [];
+	for (const row of rows) {
+		await indexDocument('jobs', itemToSearchDoc(rowToItem(row)), { strict: true });
+	}
+	const indexed = rows.map((row) => row.id);
+	const stillPublished = await database
+		.select({ id: jobsTable.id })
+		.from(jobsTable)
+		.where(and(inArray(jobsTable.id, indexed), eq(jobsTable.status, 'published')));
+	const live = new Set(stillPublished.map((row) => row.id));
+	const stale = indexed.filter((id) => !live.has(id));
+	// Search applies tasks in the order they arrive, so this removal lands after the add above.
+	await removeDocuments('jobs', stale);
+	return stale;
 }
 
 export async function deleteJob(id: string): Promise<boolean> {

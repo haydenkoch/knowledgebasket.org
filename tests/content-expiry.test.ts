@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { normalizeFundingApplicationStatus } from '$lib/utils/funding-status';
 import { buildModerationFields, resolveEditedStatus } from '$lib/server/admin-content';
 import { deadlineCutoff, isDeadlinePast } from '$lib/utils/deadline';
@@ -11,6 +11,14 @@ vi.mock('../src/lib/server/meilisearch', () => ({
 	removeDocuments,
 	indexDocument
 }));
+
+// Drop any queued one-off behaviour a failed test left behind.
+beforeEach(() => {
+	for (const mock of [removeDocument, removeDocuments, indexDocument]) {
+		mock.mockReset();
+		mock.mockImplementation(async () => {});
+	}
+});
 
 describe('deadlineCutoff', () => {
 	it.each([
@@ -271,14 +279,17 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 				.select({
 					id: schema.jobs.id,
 					status: schema.jobs.status,
-					closedAt: schema.jobs.closedAt
+					closedAt: schema.jobs.closedAt,
+					publishedAt: schema.jobs.publishedAt
 				})
 				.from(schema.jobs)
 				.where(inArray(schema.jobs.id, jobIds));
 			const byId = new Map(jobs.map((row) => [row.id, row]));
+			// It had no publish date, so closing fills one in to keep its page public.
 			expect(byId.get(pastDeadline)).toMatchObject({
 				status: 'closed',
-				closedAt: new Date('1990-01-11T08:00:00Z')
+				closedAt: new Date('1990-01-11T08:00:00Z'),
+				publishedAt: new Date('1989-01-01T00:00:00Z')
 			});
 			expect(byId.get(staleNoDeadline)).toMatchObject({
 				status: 'closed',
@@ -324,7 +335,9 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 			const result = await expiry.sweepExpiredListings({ now: NOW, database: tx });
 			expect(result.jobs).toContain(id);
 			expect(result.searchErrors).toBe(0);
-			expect(indexDocument).toHaveBeenCalledWith('jobs', expect.objectContaining({ id }));
+			expect(indexDocument).toHaveBeenCalledWith('jobs', expect.objectContaining({ id }), {
+				strict: true
+			});
 		});
 	});
 
@@ -347,11 +360,88 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 			const first = await expiry.sweepExpiredListings({ now: NOW, database: tx });
 			expect(first.searchErrors).toBe(1);
 
-			// The listing is published now, so the next sweep only finds it through the retry.
+			// The listing is published now, so the next sweep only finds it through the
+			// retry, which runs even though that sweep's own removal fails.
 			indexDocument.mockClear();
+			removeDocuments.mockRejectedValueOnce(new Error('delete failed'));
 			const second = await expiry.sweepExpiredListings({ now: NOW, database: tx });
-			expect(second.searchErrors).toBe(0);
-			expect(indexDocument).toHaveBeenCalledWith('jobs', expect.objectContaining({ id }));
+			expect(second.searchErrors).toBe(1);
+			expect(indexDocument).toHaveBeenCalledWith('jobs', expect.objectContaining({ id }), {
+				strict: true
+			});
+		});
+	});
+
+	it('keeps retrying a failed removal after the removal window', async () => {
+		await inRollback(async (tx) => {
+			const id = await insertJob(
+				'Closed during a long outage',
+				{ applicationDeadline: ts('1990-01-10T00:00:00Z') },
+				tx
+			);
+			removeDocuments.mockRejectedValueOnce(new Error('search is down'));
+			await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			removeDocuments.mockClear();
+			const later = new Date(NOW.getTime() + 3 * 24 * 60 * 60 * 1000);
+			await expiry.sweepExpiredListings({ now: later, database: tx });
+			expect(removeDocuments).toHaveBeenCalledWith('jobs', expect.arrayContaining([id]));
+		});
+	});
+
+	it('removes a re-added listing again if it was unpublished during the re-add', async () => {
+		await inRollback(async (tx) => {
+			const id = await insertJob(
+				'Unpublished during re-add',
+				{ applicationDeadline: ts('1990-01-10T00:00:00Z') },
+				tx
+			);
+			const setStatus = (status: string) =>
+				tx
+					.update(schema.jobs)
+					.set({ status })
+					.where(inArray(schema.jobs.id, [id]));
+			removeDocuments.mockImplementationOnce(async () => {
+				await setStatus('published');
+			});
+			indexDocument.mockImplementationOnce(async () => {
+				await setStatus('draft');
+			});
+			const result = await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			expect(result.searchErrors).toBe(0);
+			expect(removeDocuments).toHaveBeenCalledWith('jobs', [id]);
+
+			// The next sweep checks it once more and leaves the draft out of search.
+			indexDocument.mockClear();
+			await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			expect(indexDocument).not.toHaveBeenCalledWith('jobs', expect.objectContaining({ id }), {
+				strict: true
+			});
+		});
+	});
+
+	it('still removes closed jobs from search when closing funding fails', async () => {
+		await inRollback(async (tx) => {
+			const id = await insertJob(
+				'Closed while funding fails',
+				{ applicationDeadline: ts('1990-01-10T00:00:00Z') },
+				tx
+			);
+			const failing = new Proxy(tx, {
+				get(target, prop) {
+					if (prop === 'update') {
+						return (table: unknown) => {
+							if (table === schema.funding) throw new Error('funding update failed');
+							return target.update(table as typeof schema.jobs);
+						};
+					}
+					const value = Reflect.get(target, prop);
+					return typeof value === 'function' ? value.bind(target) : value;
+				}
+			});
+			await expect(
+				expiry.sweepExpiredListings({ now: NOW, database: failing as never })
+			).rejects.toThrow('funding update failed');
+			expect(removeDocuments).toHaveBeenCalledWith('jobs', expect.arrayContaining([id]));
 		});
 	});
 

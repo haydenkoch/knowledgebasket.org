@@ -316,7 +316,7 @@
 								</dd>
 							</div>
 						{/if}
-						{#if applicationStatusLabel}
+						{#if applicationStatusLabel && !isClosed}
 							<div>
 								<dt
 									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"

@@ -9,7 +9,7 @@ export function nullableString(formData: FormData, key: string): string | null {
 
 export function parseDateValue(formData: FormData, key: string): Date | null {
 	const value = parseString(formData, key);
-	return value ? new Date(`${value}T00:00:00`) : null;
+	return value ? new Date(`${value}T00:00:00Z`) : null;
 }
 
 export function parseNumberValue(formData: FormData, key: string): number | null {

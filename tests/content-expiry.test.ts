@@ -305,6 +305,29 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 		});
 	});
 
+	it('re-adds a listing to search when it is republished during the removal', async () => {
+		await inRollback(async (tx) => {
+			const id = await insertJob(
+				'Republished mid-sweep',
+				{ applicationDeadline: ts('1990-01-10T00:00:00Z') },
+				tx
+			);
+			removeDocuments.mockClear();
+			indexDocument.mockClear();
+			// An editor republishes (and indexes) the listing after the sweep read it as closed.
+			removeDocuments.mockImplementationOnce(async () => {
+				await tx
+					.update(schema.jobs)
+					.set({ status: 'published', applicationDeadline: null, openUntilFilled: true })
+					.where(inArray(schema.jobs.id, [id]));
+			});
+			const result = await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			expect(result.jobs).toContain(id);
+			expect(result.searchErrors).toBe(0);
+			expect(indexDocument).toHaveBeenCalledWith('jobs', expect.objectContaining({ id }));
+		});
+	});
+
 	it('republishing a closed listing clears closedAt and restarts the clock', async () => {
 		const { updateJob } = await import('../src/lib/server/jobs');
 		const id = await insertJob('Republished', {
@@ -336,7 +359,8 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 	});
 });
 
-describe('findConfirmedListings', () => {
+// pipeline.ts imports the database module, which needs DATABASE_URL to load.
+describe.runIf(Boolean(process.env.DATABASE_URL))('findConfirmedListings', () => {
 	const jobCandidate = (overrides: Record<string, unknown> = {}) =>
 		({
 			normalizedData: { coil: 'jobs', url: 'https://example.org/jobs/42' },

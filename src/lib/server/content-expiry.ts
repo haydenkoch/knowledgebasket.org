@@ -154,11 +154,15 @@ export async function sweepExpiredListings(
 			.select({ id: table.id })
 			.from(table)
 			.where(and(eq(table.status, 'closed'), gte(table.updatedAt, since)));
+		const ids = rows.map((row) => row.id);
 		try {
-			await removeDocuments(
-				scope,
-				rows.map((row) => row.id)
-			);
+			await removeDocuments(scope, ids);
+			// An editor may have republished and indexed one of these after the read
+			// above, and the removal just deleted it again. Re-add any that are now
+			// published. A republish committed after this read indexes after the removal.
+			if (scope === 'jobs')
+				await (await import('$lib/server/jobs')).reindexPublishedJobs(ids, database);
+			else await (await import('$lib/server/funding')).reindexPublishedFunding(ids, database);
 		} catch (error) {
 			searchErrors += 1;
 			console.error(`[content-expiry] could not remove closed ${scope} from search`, error);

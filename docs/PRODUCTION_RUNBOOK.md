@@ -130,6 +130,50 @@ Recommended launch habit:
 3. Enable only the sources that meet the activation bar.
 4. Confirm `/admin/sources/health` stays readable after the first scheduled runs.
 
+## Publishing and source changes
+
+Each source has one publishing choice on `/admin/sources/[id]`:
+
+- **Review every item.** Everything waits in the review queue.
+- **Publish new items automatically.** New items publish without review; changes
+  to items already on the site wait for review.
+- **Publish new items and changes automatically.** Changes to items this source
+  published also apply without review. Fields someone edited on the site are
+  kept.
+
+Automatic publishing also needs a source confidence score of 4 or 5, a
+candidate confidence of at least 0.82, and no error-level or blocking quality
+flag. Anything else goes to review.
+
+How changes are detected:
+
+- Each run fingerprints every item as the source lists it, before AI
+  enrichment. Case, images and application links count; whitespace and the
+  organization or venue the site matched do not. The link from a published
+  item back to its source stores the fingerprint it was published from.
+- Items are matched to that link by the source's own item id, or by the item
+  URL when the source gives no id.
+- Same fingerprint: the item is skipped as a duplicate. Different fingerprint:
+  a new update candidate is queued. The approved candidate stays as history.
+- An open candidate with the same fingerprint is left as it is, so a
+  `needs_info` note survives reruns. A rejected version is never queued again,
+  even if the source changes and then reverts to it.
+- Changes apply automatically only while the listing is still published and
+  has a record of what the source last said. If someone unpublished, rejected
+  or cancelled it, or it was published before that record existed, the change
+  waits for review.
+- An automatic approval never overrides a reviewer: if someone rejects or
+  marks the candidate `needs_info` while the run is going, their decision
+  stands.
+- Updates never clear a listing's organization or venue. Automatic updates
+  only fill one in when the listing has none; replacing one needs a reviewer.
+- Events with no date in the source are rejected at import rather than given
+  today's date.
+- Links and open candidates from before this existed have no fingerprint. The
+  first run after deploy records one and treats the item as unchanged. Open
+  `needs_info` candidates keep their status and notes even when AI enrichment
+  changed their wording.
+
 ## Alert ownership
 
 - Assign an owner for:

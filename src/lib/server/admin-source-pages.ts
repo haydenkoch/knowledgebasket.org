@@ -1,4 +1,5 @@
 import { desc, eq } from 'drizzle-orm';
+import { publishingFlagsFor } from '$lib/admin/source-publishing';
 import { fail } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { importBatches } from '$lib/server/db/schema';
@@ -267,8 +268,7 @@ export function _createSourceConfigActions(
 					ownerUserId: parseNullableString(fd.get('ownerUserId')),
 					attributionRequired: fd.has('attributionRequired'),
 					attributionText: parseNullableString(fd.get('attributionText')),
-					reviewRequired: fd.has('reviewRequired'),
-					autoApprove: fd.has('autoApprove'),
+					...publishingFlagsFor(fd.get('publishing')),
 					quarantined: fd.has('quarantined'),
 					quarantineReason: parseNullableString(fd.get('quarantineReason')),
 					adapterVersion: parseNullableString(fd.get('adapterVersion')),

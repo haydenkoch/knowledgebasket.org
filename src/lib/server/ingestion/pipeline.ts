@@ -1,7 +1,13 @@
 import * as Sentry from '@sentry/sveltekit';
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
-import { importBatches, importedCandidates, sourceFetchLog, sources } from '$lib/server/db/schema';
+import {
+	importBatches,
+	importedCandidates,
+	sourceFetchLog,
+	sourceRecordLinks,
+	sources
+} from '$lib/server/db/schema';
 import { suggestOrganizationMatches } from '$lib/server/organizations';
 import { getSourceById } from '$lib/server/sources';
 import { suggestVenueMatches } from '$lib/server/venues';
@@ -16,12 +22,14 @@ import {
 } from './evidence';
 import { applyAiEnrichment, shouldRunAiEnrichment } from './ai-enrichment';
 import { enrichNormalizedRecords } from './detail-enrichment';
+import { UNDATED_EVENT_MESSAGE } from './shared';
 import {
 	compositeKey,
 	contentFingerprint,
 	createDedupeLookup,
 	normalizeUrl,
-	runDedupeStrategies
+	runDedupeStrategies,
+	sourceChangeHash
 } from './dedupe';
 import { adapterRegistry } from './registry';
 import { createSourceRun, recordSourceRunStage, updateSourceRun } from './source-runs';
@@ -33,12 +41,16 @@ import type {
 	DedupeResult,
 	EntityMatchSuggestion,
 	FieldProvenanceMap,
+	AdapterConfig,
+	Coil,
 	ImageCandidate,
+	IngestionAdapter,
 	IngestionExecutionOptions,
 	IngestionPreviewResult,
 	IngestionResult,
 	IngestionStage,
 	IngestionStageStatus,
+	NormalizeResult,
 	NormalizedRecord,
 	PreviewCandidate,
 	SourceRecord,
@@ -52,6 +64,7 @@ type ParsedItem = {
 	fields: Record<string, unknown>;
 	sourceItemId: string | null;
 	sourceItemUrl: string | null;
+	positionalId?: boolean;
 };
 
 type CandidateArtifacts = {
@@ -109,12 +122,19 @@ export async function findConfirmedListings(
 	return { jobs: [...confirmed.jobs], funding: [...confirmed.funding] };
 }
 
-const ACTIVE_IMPORTED_CANDIDATE_STATUSES = [
-	'pending_review',
-	'needs_info',
-	'approved',
-	'auto_approved'
-] as const;
+/** Candidates still waiting on a reviewer. Matches the open-item unique indexes. */
+const OPEN_CANDIDATE_STATUSES = ['pending_review', 'needs_info'] as const;
+
+/**
+ * Quality flags that send an item to review even from a trusted source: any
+ * error, plus warnings where the import or AI enrichment disagreed with itself.
+ */
+const AUTO_PUBLISH_BLOCKING_FLAGS: ReadonlySet<string> = new Set([
+	'detail_enrichment_failed',
+	'conflicting_dates',
+	'ai_detected_conflict',
+	'low_confidence'
+]);
 
 export async function previewSource(sourceId: string): Promise<IngestionPreviewResult> {
 	return Sentry.startSpan(
@@ -298,20 +318,40 @@ export async function ingestSource(
 			let candidatesCreated = 0;
 			let updatesQueued = 0;
 			if (batchId) {
+				await options.assertLockHeld?.();
+				await touchSourceLinks(preview.candidates, now);
 				for (const candidate of preview.candidates) {
-					if (candidate.dedupe.result === 'duplicate') continue;
 					// Checked per candidate, so a run that loses its lock stops within
 					// one candidate's writes rather than finishing the whole batch.
+					if (candidate.dedupe.result === 'duplicate') {
+						if (candidate.dedupe.sourceLink) {
+							await options.assertLockHeld?.();
+							await retireSupersededCandidates(source.id, candidate);
+						}
+						continue;
+					}
 					await options.assertLockHeld?.();
-					const candidateId = await upsertImportedCandidate(source, batchId, candidate);
-					candidatesCreated += 1;
-					if (candidate.dedupe.result === 'update') updatesQueued += 1;
-					if (candidateId && shouldAutoApproveCandidate(source, candidate, options)) {
-						await approveCandidate(candidateId, null, {
+					const written = await upsertImportedCandidate(source, batchId, candidate);
+					const queued = written.outcome === 'created' || written.outcome === 'refreshed';
+					// An unchanged item still waiting gets another chance at automatic
+					// approval: an earlier attempt may have failed, or automatic
+					// publishing may have been turned on since. needs_info stays with
+					// the reviewer.
+					const waiting = written.outcome === 'unchanged' && written.status === 'pending_review';
+					if (!queued && !waiting) continue;
+					if (queued) {
+						candidatesCreated += 1;
+						if (candidate.dedupe.result === 'update') updatesQueued += 1;
+					}
+					// A retry is judged on the saved item, which is what gets published.
+					const judged = queued ? candidate : persistedForApproval(candidate, written.persisted);
+					if (written.id && judged && shouldAutoApproveCandidate(source, judged, options)) {
+						const approved = await approveCandidate(written.id, null, {
 							reviewNotes: 'Auto-approved by source-ops scheduler',
-							allowAmbiguous: false
+							allowAmbiguous: false,
+							automatic: true
 						});
-						autoApprovedCount += 1;
+						if (approved) autoApprovedCount += 1;
 					}
 				}
 			}
@@ -414,11 +454,23 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		})
 	);
 
+	// Items the adapter cannot normalize are dropped, so every later stage pairs
+	// records with sourceItems, never with parseResult.items by index.
+	let sourceItems: ParsedItem[] = [];
 	let normalizeResult = parseResult.success
 		? await executeStage(
 				stages,
 				'normalize',
-				async () => adapter.normalize(parseResult.items, source.coils[0], config),
+				async () => {
+					const aligned = await normalizeAligned(
+						adapter,
+						parseResult.items,
+						source.coils[0],
+						config
+					);
+					sourceItems = aligned.items;
+					return aligned.result;
+				},
 				(result) => ({
 					itemCount: result.records.length,
 					errors: result.errors.map((error) => error.message)
@@ -440,10 +492,10 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		};
 	}
 
-	const enrichment = await executeStage(
+	let enrichment = await executeStage(
 		stages,
 		'detail_enrich',
-		async () => enrichNormalizedRecords(config, parseResult.items, normalizeResult!.records),
+		async () => enrichNormalizedRecords(config, sourceItems, normalizeResult!.records),
 		(result) => ({
 			itemCount: result.records.length,
 			warnings: result.warnings,
@@ -452,6 +504,10 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 			}
 		})
 	);
+
+	const dated = dropUndatedEvents(sourceItems, enrichment);
+	sourceItems = dated.sourceItems;
+	enrichment = dated.enrichment;
 
 	normalizeResult = {
 		...normalizeResult,
@@ -463,7 +519,8 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 				message,
 				field: 'detailEnrichment',
 				rawValue: null
-			}))
+			})),
+			...dated.errors
 		]
 	};
 
@@ -483,8 +540,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	const classified = await executeStage(
 		stages,
 		'link_classify',
-		async () =>
-			classifyLinkArtifacts(source, parseResult.items, normalizeResult!.records, enrichment),
+		async () => classifyLinkArtifacts(source, sourceItems, normalizeResult!.records, enrichment),
 		(result) => ({
 			itemCount: result.records.length,
 			metrics: {
@@ -504,7 +560,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	const imaged = await executeStage(
 		stages,
 		'image_discover',
-		async () => applyImageArtifacts(parseResult.items, classified),
+		async () => applyImageArtifacts(sourceItems, classified),
 		(result) => ({
 			itemCount: result.records.length,
 			metrics: {
@@ -512,6 +568,10 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 			}
 		})
 	);
+
+	// Fingerprint each item as the source listed it, before AI enrichment, whose
+	// output varies between runs. Change detection compares these.
+	const sourceContentHashes = imaged.records.map((record) => sourceChangeHash(record));
 
 	const aiEnriched = await executeStage(
 		stages,
@@ -532,7 +592,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 
 			const enriched = await applyAiEnrichment(
 				source,
-				parseResult.items,
+				sourceItems,
 				imaged.records,
 				imaged.fieldProvenance,
 				imaged.urlRoles,
@@ -589,7 +649,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		stages,
 		'dedupe',
 		async () =>
-			buildPreviewCandidates(source, parseResult.items, flagged.records, {
+			buildPreviewCandidates(source, sourceItems, flagged.records, sourceContentHashes, {
 				fieldProvenance: flagged.fieldProvenance,
 				urlRoles: flagged.urlRoles,
 				imageCandidates: flagged.imageCandidates,
@@ -620,10 +680,78 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	};
 }
 
+/**
+ * Events the listing gave no date for wait for detail enrichment to supply
+ * one. Drop any that still have none rather than invent a date, keeping the
+ * items and enrichment artifacts aligned with the records that remain.
+ */
+export function dropUndatedEvents(
+	sourceItems: ParsedItem[],
+	enrichment: Awaited<ReturnType<typeof enrichNormalizedRecords>>
+) {
+	const undated = enrichment.records.flatMap((record, index) =>
+		record.coil === 'events' && !record.start_date ? [index] : []
+	);
+	const errors = undated.map((index) => ({
+		itemIndex: index,
+		message: UNDATED_EVENT_MESSAGE,
+		field: 'start_date',
+		rawValue: sourceItems[index]?.fields ?? null
+	}));
+	if (undated.length === 0) return { sourceItems, enrichment, errors };
+	const keep = (_: unknown, index: number) => !undated.includes(index);
+	return {
+		sourceItems: sourceItems.filter(keep),
+		enrichment: {
+			...enrichment,
+			records: enrichment.records.filter(keep),
+			fieldProvenance: enrichment.fieldProvenance.filter(keep),
+			urlRoles: enrichment.urlRoles.filter(keep),
+			imageCandidates: enrichment.imageCandidates.filter(keep),
+			diagnostics: enrichment.diagnostics.filter(keep)
+		},
+		errors
+	};
+}
+
+/**
+ * Normalize one item at a time so each record stays paired with the item it
+ * came from. Adapters drop items they cannot normalize, which would otherwise
+ * shift every later record onto the wrong source id and URL.
+ */
+export async function normalizeAligned(
+	adapter: IngestionAdapter,
+	items: ParsedItem[],
+	coil: Coil,
+	config: AdapterConfig
+): Promise<{ result: NormalizeResult; items: ParsedItem[] }> {
+	const records: NormalizedRecord[] = [];
+	const errors: NormalizeResult['errors'] = [];
+	const aligned: ParsedItem[] = [];
+	for (let index = 0; index < items.length; index += 1) {
+		const item = items[index]!;
+		const single = await adapter.normalize([item], coil, config);
+		errors.push(...single.errors.map((error) => ({ ...error, itemIndex: index })));
+		if (single.records.length === 1) {
+			records.push(single.records[0]!);
+			aligned.push(item);
+		} else if (single.records.length > 1) {
+			errors.push({
+				itemIndex: index,
+				message: 'The adapter returned more than one record for this item',
+				field: null,
+				rawValue: item.fields
+			});
+		}
+	}
+	return { result: { success: errors.length === 0, records, errors }, items: aligned };
+}
+
 async function buildPreviewCandidates(
 	source: SourceRecord,
 	parsedItems: ParsedItem[],
 	normalizedRecords: NormalizedRecord[],
+	sourceContentHashes: string[],
 	artifacts: Omit<CandidateArtifacts, 'records'>
 ): Promise<PreviewCandidate[]> {
 	const dedupeLookup = createDedupeLookup();
@@ -633,13 +761,18 @@ async function buildPreviewCandidates(
 		const normalizedData = normalizedRecords[index]!;
 		const parsedItem = parsedItems[index]!;
 		const fingerprint = contentFingerprint(normalizedData);
+		const sourceContentHash = sourceContentHashes[index] ?? fingerprint;
 		const key = compositeKey(normalizedData);
 		const dedupe = await runDedupeStrategies(
 			source.dedupeStrategies,
 			normalizedData,
 			source.id,
 			dedupeLookup,
-			{ externalId: parsedItem.sourceItemId }
+			{
+				externalId: parsedItem.sourceItemId,
+				sourceItemUrl: parsedItem.sourceItemUrl,
+				sourceContentHash
+			}
 		);
 
 		candidates.push({
@@ -648,7 +781,9 @@ async function buildPreviewCandidates(
 			normalizedData,
 			sourceItemId: parsedItem.sourceItemId,
 			sourceItemUrl: parsedItem.sourceItemUrl,
+			positionalId: parsedItem.positionalId,
 			contentFingerprint: fingerprint,
+			sourceContentHash,
 			compositeKeyRaw: key.raw,
 			compositeKeyHash: key.hash,
 			dedupe,
@@ -672,12 +807,83 @@ async function buildPreviewCandidates(
 	return candidates;
 }
 
+type CandidateWrite = {
+	id: string | null;
+	/**
+	 * created: a new open review item. refreshed: an open item replaced by a
+	 * changed version. unchanged: the open item already has this version.
+	 * skipped: a reviewer rejected this version, or another source's open item
+	 * has the same content.
+	 */
+	outcome: 'created' | 'refreshed' | 'unchanged' | 'skipped';
+	/** The open item's review state, when the outcome is unchanged. */
+	status?: (typeof importedCandidates.$inferSelect)['status'];
+	/** The open item as saved, when the outcome is unchanged. */
+	persisted?: PersistedCandidate;
+};
+
+type PersistedCandidate = Pick<
+	typeof importedCandidates.$inferSelect,
+	'dedupeResult' | 'matchedCanonicalId' | 'confidence' | 'qualityFlags'
+>;
+
+/**
+ * The saved item in the shape automatic approval checks. Enrichment is not part
+ * of the source hash, so this run's preview can differ from what was saved; a
+ * saved match decision that no longer agrees with this run is left to review.
+ */
+function persistedForApproval(
+	candidate: PreviewCandidate,
+	persisted: PersistedCandidate | undefined
+): PreviewCandidate | null {
+	if (!persisted) return null;
+	if (persisted.dedupeResult !== candidate.dedupe.result) return null;
+	if (persisted.matchedCanonicalId !== (candidate.dedupe.match?.canonicalRecordId ?? null)) {
+		return null;
+	}
+	return {
+		...candidate,
+		confidence: persisted.confidence as PreviewCandidate['confidence'],
+		qualityFlags: persisted.qualityFlags as PreviewCandidate['qualityFlags']
+	};
+}
+
 async function upsertImportedCandidate(
 	source: SourceRecord,
 	batchId: string,
 	candidate: PreviewCandidate
-): Promise<string> {
-	const existing = await findActiveCandidate(source.id, candidate);
+): Promise<CandidateWrite> {
+	const existing = await findOpenCandidate(source.id, candidate);
+	if (existing && existing.sourceContentHash === candidate.sourceContentHash) {
+		// Same version is already waiting; leave its review state alone.
+		return { id: existing.id, outcome: 'unchanged', status: existing.status, persisted: existing };
+	}
+	if (
+		existing &&
+		existing.sourceContentHash === null &&
+		(existing.status === 'needs_info' ||
+			existing.contentFingerprint === candidate.contentFingerprint)
+	) {
+		// Queued before change detection: record the version and keep the
+		// reviewer's state. A needs_info row keeps it even when AI enrichment
+		// produced a different fingerprint, since that is no evidence of change.
+		await db
+			.update(importedCandidates)
+			.set({ sourceContentHash: candidate.sourceContentHash })
+			.where(
+				and(
+					eq(importedCandidates.id, existing.id),
+					isNull(importedCandidates.sourceContentHash),
+					inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
+				)
+			);
+		return { id: existing.id, outcome: 'unchanged', status: existing.status, persisted: existing };
+	}
+	// A version a reviewer rejected never replaces anything, even when the
+	// source reverts to it while a later version is waiting.
+	if (await wasRejectedUnchanged(source.id, candidate)) {
+		return { id: null, outcome: 'skipped' };
+	}
 
 	const values = {
 		sourceId: source.id,
@@ -693,6 +899,7 @@ async function upsertImportedCandidate(
 		dedupeStrategyUsed: candidate.dedupe.strategyUsed,
 		matchedCanonicalId: candidate.dedupe.match?.canonicalRecordId ?? null,
 		contentFingerprint: candidate.contentFingerprint,
+		sourceContentHash: candidate.sourceContentHash,
 		sourceAttribution: candidate.sourceAttribution,
 		reviewedAt: null,
 		reviewedBy: null,
@@ -709,53 +916,180 @@ async function upsertImportedCandidate(
 	};
 
 	if (existing) {
-		const [updated] = await db
-			.update(importedCandidates)
-			.set(values)
-			.where(eq(importedCandidates.id, existing.id))
-			.returning({ id: importedCandidates.id });
-		return updated?.id ?? existing.id;
+		try {
+			const [updated] = await db
+				.update(importedCandidates)
+				.set(values)
+				.where(
+					and(
+						eq(importedCandidates.id, existing.id),
+						inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
+					)
+				)
+				.returning({ id: importedCandidates.id });
+			// A reviewer closed it meanwhile; the next run sees the new state.
+			return updated ? { id: updated.id, outcome: 'refreshed' } : { id: null, outcome: 'skipped' };
+		} catch (error) {
+			if (isUniqueViolation(error)) return { id: null, outcome: 'skipped' };
+			throw error;
+		}
 	}
 
-	const [created] = await db.insert(importedCandidates).values(values).returning({
-		id: importedCandidates.id
-	});
-	return created?.id ?? '';
+	// A reviewer may have approved this item since the dedupe stage ran, which
+	// makes a "new" result stale. Leave it for the next run to classify.
+	if (candidate.dedupe.result === 'new' && (await hasSourceLink(source.id, candidate))) {
+		return { id: null, outcome: 'skipped' };
+	}
+
+	// The open-item unique indexes turn a same-content item already queued by
+	// another source, or a concurrent insert, into a no-op.
+	const [created] = await db
+		.insert(importedCandidates)
+		.values(values)
+		.onConflictDoNothing()
+		.returning({ id: importedCandidates.id });
+	return created ? { id: created.id, outcome: 'created' } : { id: null, outcome: 'skipped' };
 }
 
-async function findActiveCandidate(sourceId: string, candidate: PreviewCandidate) {
-	const conditions = [];
-	if (candidate.sourceItemId) {
-		conditions.push(
-			and(
-				eq(importedCandidates.sourceId, sourceId),
-				eq(importedCandidates.sourceItemId, candidate.sourceItemId)
-			)
-		);
+/**
+ * Which earlier candidates are the same source item: the source's own item id,
+ * else the item URL it listed, else (for items with neither) the content.
+ */
+function sameSourceItem(candidate: PreviewCandidate) {
+	if (candidate.sourceItemId) return eq(importedCandidates.sourceItemId, candidate.sourceItemId);
+	if (candidate.sourceItemUrl) {
+		return and(
+			isNull(importedCandidates.sourceItemId),
+			eq(importedCandidates.sourceItemUrl, candidate.sourceItemUrl)
+		)!;
 	}
-	if (candidate.contentFingerprint) {
-		conditions.push(
-			and(
-				eq(importedCandidates.coil, candidate.normalizedData.coil),
-				eq(importedCandidates.contentFingerprint, candidate.contentFingerprint)
-			)
-		);
-	}
+	return or(
+		eq(importedCandidates.sourceContentHash, candidate.sourceContentHash),
+		eq(importedCandidates.contentFingerprint, candidate.contentFingerprint)
+	)!;
+}
 
-	if (conditions.length === 0) return null;
+/** This source's item still waiting for review. */
+async function findOpenCandidate(sourceId: string, candidate: PreviewCandidate) {
+	const identity = sameSourceItem(candidate);
 
 	const [existing] = await db
-		.select({ id: importedCandidates.id })
+		.select({
+			id: importedCandidates.id,
+			status: importedCandidates.status,
+			sourceContentHash: importedCandidates.sourceContentHash,
+			contentFingerprint: importedCandidates.contentFingerprint,
+			dedupeResult: importedCandidates.dedupeResult,
+			matchedCanonicalId: importedCandidates.matchedCanonicalId,
+			confidence: importedCandidates.confidence,
+			qualityFlags: importedCandidates.qualityFlags
+		})
 		.from(importedCandidates)
 		.where(
 			and(
-				or(...conditions)!,
-				inArray(importedCandidates.status, [...ACTIVE_IMPORTED_CANDIDATE_STATUSES])
+				eq(importedCandidates.sourceId, sourceId),
+				identity,
+				inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
 			)
 		)
 		.limit(1);
 
 	return existing ?? null;
+}
+
+async function hasSourceLink(sourceId: string, candidate: PreviewCandidate) {
+	if (!candidate.sourceItemId && !candidate.sourceItemUrl) return false;
+	const link = await createDedupeLookup().bySourceLink?.(sourceId, {
+		sourceItemId: candidate.sourceItemId,
+		sourceItemUrl: candidate.sourceItemUrl
+	});
+	return Boolean(link);
+}
+
+/** A reviewer already rejected this exact version from this source. */
+async function wasRejectedUnchanged(sourceId: string, candidate: PreviewCandidate) {
+	const identity = sameSourceItem(candidate);
+	// Rows rejected before change detection have no source hash; their
+	// fingerprint still matches when the source has no AI enrichment.
+	const sameVersion = or(
+		eq(importedCandidates.sourceContentHash, candidate.sourceContentHash),
+		and(
+			isNull(importedCandidates.sourceContentHash),
+			eq(importedCandidates.contentFingerprint, candidate.contentFingerprint)
+		)
+	)!;
+
+	const [rejected] = await db
+		.select({ id: importedCandidates.id })
+		.from(importedCandidates)
+		.where(
+			and(
+				eq(importedCandidates.sourceId, sourceId),
+				eq(importedCandidates.status, 'rejected'),
+				identity,
+				sameVersion
+			)
+		)
+		.limit(1);
+
+	return Boolean(rejected);
+}
+
+const SUPERSEDED_NOTE = 'Superseded: the source went back to the published version.';
+
+/**
+ * The source lists the version already published again, so any waiting
+ * update to that item describes a version the source withdrew. Archive it so
+ * a reviewer cannot publish the stale version.
+ */
+async function retireSupersededCandidates(sourceId: string, candidate: PreviewCandidate) {
+	await db
+		.update(importedCandidates)
+		.set({
+			status: 'archived',
+			reviewedAt: new Date(),
+			reviewNotes: sql`concat_ws(E'\n', ${importedCandidates.reviewNotes}, ${SUPERSEDED_NOTE}::text)`
+		})
+		.where(
+			and(
+				eq(importedCandidates.sourceId, sourceId),
+				sameSourceItem(candidate),
+				ne(importedCandidates.sourceContentHash, candidate.sourceContentHash),
+				inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
+			)
+		);
+}
+
+function isUniqueViolation(error: unknown): boolean {
+	const code = (error as { code?: string; cause?: { code?: string } } | null)?.code;
+	const causeCode = (error as { cause?: { code?: string } } | null)?.cause?.code;
+	return code === '23505' || causeCode === '23505';
+}
+
+/**
+ * Record that this run saw the items the source already published. Links made
+ * before change detection take the current version as their baseline, so a
+ * later change shows up as an update.
+ */
+async function touchSourceLinks(candidates: PreviewCandidate[], now: Date) {
+	const seen: string[] = [];
+	for (const candidate of candidates) {
+		const link = candidate.dedupe.sourceLink;
+		if (!link) continue;
+		seen.push(link.id);
+		if (!link.contentHash && candidate.dedupe.result === 'duplicate') {
+			await db
+				.update(sourceRecordLinks)
+				.set({ contentHash: candidate.sourceContentHash })
+				.where(and(eq(sourceRecordLinks.id, link.id), isNull(sourceRecordLinks.contentHash)));
+		}
+	}
+	if (seen.length > 0) {
+		await db
+			.update(sourceRecordLinks)
+			.set({ lastSeenAt: now })
+			.where(inArray(sourceRecordLinks.id, seen));
+	}
 }
 
 async function classifyLinkArtifacts(
@@ -1320,18 +1654,34 @@ function buildBatchErrors(
 	];
 }
 
-function shouldAutoApproveCandidate(
-	source: SourceRecord,
-	candidate: PreviewCandidate,
-	options: IngestionExecutionOptions
-) {
-	return Boolean(
-		options.enableAutoApprove &&
-		source.autoApprove &&
-		!source.reviewRequired &&
-		(source.confidenceScore ?? 0) >= 4 &&
-		candidate.dedupe.result === 'new' &&
-		(candidate.confidence.overall ?? 0) >= 0.82
+export function shouldAutoApproveCandidate(
+	source: Pick<
+		SourceRecord,
+		'autoApprove' | 'reviewRequired' | 'autoApplyUpdates' | 'confidenceScore'
+	>,
+	candidate: Pick<PreviewCandidate, 'dedupe' | 'confidence' | 'qualityFlags' | 'positionalId'>,
+	options: Pick<IngestionExecutionOptions, 'enableAutoApprove'>
+): boolean {
+	if (!options.enableAutoApprove || !source.autoApprove || source.reviewRequired) return false;
+	if ((source.confidenceScore ?? 0) < 4) return false;
+	if ((candidate.confidence.overall ?? 0) < 0.82) return false;
+	if (
+		candidate.qualityFlags.some(
+			(flag) => flag.severity === 'error' || AUTO_PUBLISH_BLOCKING_FLAGS.has(flag.code)
+		)
+	) {
+		return false;
+	}
+	if (candidate.dedupe.result === 'new') return true;
+	// Only changes to an item this source itself published; a fuzzy or
+	// cross-source match always goes to a reviewer. A row-number id can point
+	// at a different listing after rows are added or reordered, so those
+	// updates go to a reviewer too.
+	return (
+		candidate.dedupe.result === 'update' &&
+		!candidate.positionalId &&
+		source.autoApplyUpdates &&
+		Boolean(candidate.dedupe.sourceLink)
 	);
 }
 

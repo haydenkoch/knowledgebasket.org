@@ -270,3 +270,18 @@ export function mapHttpStatusToErrorCategory(status: number): FetchErrorCategory
 	if (status >= 500) return 'server_error';
 	return 'unknown';
 }
+
+export const UNDATED_EVENT_MESSAGE = 'The source lists no date for this event';
+
+/**
+ * Rejects an event the source gave no date for: inventing one would publish it
+ * on the wrong day. When detail-page enrichment is on, the date may still come
+ * from the detail page, so the event is kept with an empty start_date and the
+ * pipeline drops it after enrichment if none turned up.
+ */
+export function requireEventDate(startDate: string | null, config: AdapterConfig | undefined) {
+	if (startDate) return startDate;
+	const detail = config?.detailEnrichment as { enabled?: boolean } | null | undefined;
+	if (detail?.enabled) return '';
+	throw new Error(UNDATED_EVENT_MESSAGE);
+}

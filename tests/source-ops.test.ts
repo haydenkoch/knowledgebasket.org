@@ -1218,6 +1218,31 @@ describe('merge-safe source publishing', () => {
 		expect(merge.nextSnapshot.title).toBe('Knowledge Gathering 2026');
 	});
 
+	it('patches rescheduled event dates as Date values the timestamp columns accept', () => {
+		const snapshot = {
+			title: 'Knowledge Gathering',
+			start_date: '2026-05-10T18:00:00.000Z',
+			end_date: '2026-05-10T20:00:00.000Z'
+		};
+		const merge = planCandidateMerge(
+			'events',
+			{
+				coil: 'events',
+				title: 'Knowledge Gathering',
+				start_date: '2026-06-14T18:00:00.000Z',
+				end_date: '2026-06-14T20:00:00.000Z'
+			},
+			snapshot,
+			snapshot
+		);
+
+		expect(merge.appliedFields.map((field) => field.field)).toEqual(
+			expect.arrayContaining(['start_date', 'end_date'])
+		);
+		expect(merge.patch.startDate).toEqual(new Date('2026-06-14T18:00:00.000Z'));
+		expect(merge.patch.endDate).toEqual(new Date('2026-06-14T20:00:00.000Z'));
+	});
+
 	it('preserves curator-edited live values on update candidates', () => {
 		const merge = planCandidateMerge(
 			'events',
@@ -1851,10 +1876,16 @@ function createFakeDb(initial: {
 								: tableName(table) === tableName(events)
 									? state.events
 									: [];
+				const project = (list: Array<Record<string, unknown>>) =>
+					list.map((row) => projectRow(row, selection));
 				return {
 					where: () => ({
-						limit: async (count: number) =>
-							rows.slice(0, count).map((row) => projectRow(row, selection))
+						limit: (count: number) => {
+							const result = Promise.resolve(project(rows.slice(0, count)));
+							// Row locks (`.for('update')`) are no-ops in this in-memory stand-in.
+							return Object.assign(result, { for: () => result });
+						},
+						for: async () => project(rows)
 					})
 				};
 			}

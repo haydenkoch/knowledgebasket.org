@@ -7,6 +7,7 @@ import {
 	fetchText,
 	inferFeedUrlFromHtml,
 	parseDateLike,
+	requireEventDate,
 	selectSourceUrl,
 	splitTags
 } from '../shared';
@@ -118,14 +119,14 @@ export const rssGenericAdapter: IngestionAdapter = {
 		}
 	},
 
-	async normalize(items, coil): Promise<NormalizeResult> {
+	async normalize(items, coil, config): Promise<NormalizeResult> {
 		const records: Array<NormalizedEvent | NormalizedFunding | NormalizedToolboxItem> = [];
 		const errors: NormalizeResult['errors'] = [];
 
 		items.forEach((item, index) => {
 			try {
 				if (coil === 'events') {
-					records.push(normalizeEvent(item));
+					records.push(normalizeEvent(item, config));
 					return;
 				}
 				if (coil === 'funding') {
@@ -255,13 +256,14 @@ function readMappedSourceItemId(
 	return null;
 }
 
-function normalizeEvent(item: ParsedItem): NormalizedEvent {
+function normalizeEvent(item: ParsedItem, config?: AdapterConfig): NormalizedEvent {
 	const title = readString(item.fields.title) ?? 'Untitled event';
-	const startDate =
+	const startDate = requireEventDate(
 		parseDateLike(item.fields.start_date) ??
-		parseDateLike(item.fields.event_date) ??
-		parseDateLike(item.fields.published_at) ??
-		new Date().toISOString();
+			parseDateLike(item.fields.event_date) ??
+			parseDateLike(item.fields.published_at),
+		config
+	);
 	const url = normalizeUrl(readString(item.fields.url));
 	const description = cleanText(readString(item.fields.description));
 	const categories = splitTags(item.fields.categories);
@@ -278,7 +280,7 @@ function normalizeEvent(item: ParsedItem): NormalizedEvent {
 		image_url: null,
 		start_date: startDate,
 		end_date: null,
-		start_time: startDate,
+		start_time: startDate || null,
 		end_time: null,
 		timezone: null,
 		location_name: readString(item.fields.location),

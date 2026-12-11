@@ -63,11 +63,15 @@ export const csvImportAdapter: IngestionAdapter = {
 						from_line: Number(cfg.skip_rows ?? 0) + 1
 					}) as Array<Record<string, unknown>>);
 
-			const items = rows.map((row, index) => ({
-				fields: row,
-				sourceItemId: readString(row.id) ?? readString(row.OBJECTID) ?? `${index + 1}`,
-				sourceItemUrl: normalizeUrl(readString(row.website) ?? readString(row.url))
-			}));
+			const items = rows.map((row, index) => {
+				const stableId = readString(row.id) ?? readString(row.OBJECTID);
+				return {
+					fields: row,
+					sourceItemId: stableId ?? `${index + 1}`,
+					positionalId: !stableId,
+					sourceItemUrl: normalizeUrl(readString(row.website) ?? readString(row.url))
+				};
+			});
 			return { success: true, items, totalFound: items.length, errors: [] };
 		} catch (error) {
 			return {

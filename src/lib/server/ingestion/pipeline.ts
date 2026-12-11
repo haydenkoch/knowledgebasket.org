@@ -76,13 +76,13 @@ const CONFIRMING_STRATEGIES: ReadonlySet<string> = new Set([
  * Published jobs and funding that this run saw still listed at the source.
  * Only exact identity counts: a fuzzy title or a composite key (title,
  * employer, state) can point at a different listing. Because dedupe stops at
- * the first strategy that matches, the source item id and URL are checked
- * directly when dedupe settled on a looser match.
+ * the first strategy that matches, the source item id, URL and content
+ * fingerprint are checked directly when dedupe settled on a looser match.
  */
 export async function findConfirmedListings(
 	sourceId: string,
 	candidates: Pick<PreviewCandidate, 'normalizedData' | 'dedupe' | 'sourceItemId'>[],
-	lookup: Pick<DedupeLookup, 'byExternalId' | 'byUrl'> = createDedupeLookup()
+	lookup: Pick<DedupeLookup, 'byExternalId' | 'byUrl' | 'byFingerprint'> = createDedupeLookup()
 ): Promise<{ jobs: string[]; funding: string[] }> {
 	const confirmed = { jobs: new Set<string>(), funding: new Set<string>() };
 	for (const candidate of candidates) {
@@ -98,6 +98,11 @@ export async function findConfirmedListings(
 		const url = normalizeUrl(candidate.normalizedData.url);
 		if (!publishedRecordId && url) {
 			publishedRecordId = (await lookup.byUrl(coil, url))?.publishedRecordId ?? null;
+		}
+		if (!publishedRecordId) {
+			publishedRecordId =
+				(await lookup.byFingerprint(coil, contentFingerprint(candidate.normalizedData)))
+					?.publishedRecordId ?? null;
 		}
 		if (publishedRecordId) confirmed[coil].add(publishedRecordId);
 	}

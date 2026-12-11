@@ -1,7 +1,7 @@
 /**
  * Jobs data layer: CRUD, moderation, interest tracking, search indexing.
  */
-import { eq, desc, asc, ilike, or, and, sql, notInArray } from 'drizzle-orm';
+import { eq, desc, asc, ilike, or, and, sql, notInArray, inArray } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
 import {
 	jobs as jobsTable,
@@ -449,7 +449,9 @@ export async function createJob(
 export async function updateJob(
 	id: string,
 	data: Partial<Omit<JobInsert, 'id' | 'createdAt'>>,
-	database: DbExecutor = db
+	database: DbExecutor = db,
+	/** Save only if the row still has this status, so a stale form cannot overwrite a newer close. */
+	expectedStatus?: string
 ): Promise<JobRow | null> {
 	const nextData = {
 		...sanitizeJobRichTextFields(data),
@@ -458,7 +460,9 @@ export async function updateJob(
 	const [row] = await database
 		.update(jobsTable)
 		.set(nextData)
-		.where(eq(jobsTable.id, id))
+		.where(
+			and(eq(jobsTable.id, id), expectedStatus ? eq(jobsTable.status, expectedStatus) : undefined)
+		)
 		.returning();
 	if (!row) return null;
 	if (row.status === 'published') {
@@ -467,6 +471,19 @@ export async function updateJob(
 		await removeDocument('jobs', row.id);
 	}
 	return row;
+}
+
+/** Re-add listings to search if they are published. Used after a bulk search removal. */
+export async function reindexPublishedJobs(
+	ids: string[],
+	database: DbExecutor = db
+): Promise<void> {
+	if (ids.length === 0) return;
+	const rows = await database
+		.select()
+		.from(jobsTable)
+		.where(and(inArray(jobsTable.id, ids), eq(jobsTable.status, 'published')));
+	for (const row of rows) await indexDocument('jobs', itemToSearchDoc(rowToItem(row)));
 }
 
 export async function deleteJob(id: string): Promise<boolean> {

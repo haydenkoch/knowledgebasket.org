@@ -1,6 +1,6 @@
 {
-  "id": "77d75881-9e51-4344-9cc5-0df644b588c6",
-  "prevId": "8179e9e4-6fd8-48b7-b98f-d0373829423b",
+  "id": "b9d32b6d-2af3-4505-ac70-145b9ce32c48",
+  "prevId": "ff5ed406-d12c-4b66-a0e2-ba235fe5c1b4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2069,6 +2069,18 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_confirmed_at": {
+          "name": "last_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -3024,6 +3036,19 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "open_until_filled": {
+          "name": "open_until_filled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "last_confirmed_at": {
+          "name": "last_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

@@ -229,6 +229,62 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (data
 		expect(rows[1]!.sourceContentHash).toBe(versionB!.sourceContentHash);
 	});
 
+	it('archives a waiting update when the source goes back to the published version', async () => {
+		const source = await insertFundingSource('withdrawn-change');
+		feeds.set(source.fetchUrl, [grant('i', 'Version A.')]);
+		await pipeline.ingestSource(source.id);
+		const [versionA] = await candidatesOf(source.id);
+		await approveCandidate(versionA!.id, null);
+
+		feeds.set(source.fetchUrl, [grant('i', 'Version B.')]);
+		await pipeline.ingestSource(source.id);
+		const versionB = (await candidatesOf(source.id)).at(-1)!;
+		expect(versionB).toMatchObject({ status: 'pending_review', dedupeResult: 'update' });
+
+		feeds.set(source.fetchUrl, [grant('i', 'Version A.')]);
+		const reverted = await pipeline.ingestSource(source.id);
+		expect(reverted.candidatesCreated).toBe(0);
+		const [retired] = await database
+			.select({
+				status: schema.importedCandidates.status,
+				reviewNotes: schema.importedCandidates.reviewNotes
+			})
+			.from(schema.importedCandidates)
+			.where(eq(schema.importedCandidates.id, versionB.id));
+		expect(retired!.status).toBe('archived');
+		expect(retired!.reviewNotes).toMatch(/Superseded/);
+
+		// The same change again is queued afresh, not blocked as rejected.
+		feeds.set(source.fetchUrl, [grant('i', 'Version B.')]);
+		const again = await pipeline.ingestSource(source.id);
+		expect(again.candidatesCreated).toBe(1);
+		expect((await candidatesOf(source.id)).at(-1)).toMatchObject({
+			status: 'pending_review',
+			dedupeResult: 'update'
+		});
+	});
+
+	it('retries automatic approval for an unchanged item still waiting for review', async () => {
+		const source = await insertFundingSource('auto-retry');
+		await database
+			.update(schema.sources)
+			.set({ autoApprove: true, reviewRequired: false, confidenceScore: 5 })
+			.where(eq(schema.sources.id, source.id));
+		feeds.set(source.fetchUrl, [grant('j', 'Waiting.'), grant('k', 'Asked about.')]);
+
+		// Automatic publishing off (or a failed attempt): both stay waiting.
+		await pipeline.ingestSource(source.id);
+		const queued = await candidatesOf(source.id);
+		expect(queued.map((row) => row.status)).toEqual(['pending_review', 'pending_review']);
+		await setStatus(queued[1]!.id, 'needs_info');
+
+		const retried = await pipeline.ingestSource(source.id, { enableAutoApprove: true });
+		expect(retried.candidatesCreated).toBe(0);
+		expect(retried.autoApprovedCount).toBe(1);
+		const rows = await candidatesOf(source.id);
+		expect(rows.map((row) => row.status)).toEqual(['auto_approved', 'needs_info']);
+	});
+
 	it('keeps the review state of items queued before change detection', async () => {
 		const source = await insertFundingSource('legacy-open');
 		feeds.set(source.fetchUrl, [grant('d', 'Waiting for review.')]);

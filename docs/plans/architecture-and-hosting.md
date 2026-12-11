@@ -5,10 +5,10 @@ Status: proposal only. Nothing has been deployed, and no DNS, Cloudflare or Rail
 
 ## Recommendation
 
-**Do option D, starting with Phase 0 (Railway cleanup) and Phase 1 (cache public pages at Cloudflare's edge).**
+**Do option D. Start with Phase 0 (Railway cleanup), then Phase 1 (search on Postgres, which also fixes the slow list pages) and Phase 2 (cache public pages at Cloudflare's edge).**
 
-- **Speed is the real problem, not hosting.** Live public pages take **0.4–1.5 s to first byte**, even `/about`. Hosting moves alone won't fix that: you need edge caching for anonymous visitors, and fixed list pages that currently load whole tables.
-- **Cost is mostly Railway sizing.** About $163/mo is high for a site whose CI-seeded database is 11 MB. Phase 0 removes the broken staging stack and right-sizes the services, which should cut the bill without any code changes.
+- **Speed is the real problem, not hosting.** Live public pages take **0.4–1.5 s to first byte**, even `/about`. Hosting moves alone won't fix that: you need edge caching for anonymous visitors, and list pages that stop loading whole tables.
+- **Cost is mostly Railway sizing.** About $163/mo is high for a site whose CI-seeded database is 11 MB. Phase 0 removes the broken staging stack and right-sizes the services, which should cut the bill without any code changes. Moving search into Postgres (decided) then retires the Meilisearch service.
 - **Splitting ingestion out (option B) can wait.** Production `/api/health` reports **20 sources, 0 enabled, 0 due**, so there is no ingestion load to move yet.
 - **A full Workers rewrite isn't worth it yet.** It costs 2–3 weeks of agent work, and edge-caching the HTML gets most of the TTFB win for a fraction of that.
 
@@ -29,7 +29,7 @@ Status: proposal only. Nothing has been deployed, and no DNS, Cloudflare or Rail
 
 - Response headers: `server: railway-hikari`, `x-railway-edge: lax1`, and no `cf-ray`, which confirms DNS is not proxied.
 - Every HTML response carries a **per-request CSP nonce** (`script-src 'nonce-…'`), injected in [`hooks.server.ts`](../../src/hooks.server.ts). As built, no HTML response can be shared from a cache.
-- The root [`+layout.server.ts`](../../src/routes/+layout.server.ts) returns `user: locals.user ?? null`. For anonymous visitors that is `null`, so their pages are identical. That is what makes Phase 1 possible.
+- The root [`+layout.server.ts`](../../src/routes/+layout.server.ts) returns `user: locals.user ?? null`. For anonymous visitors that is `null`, so their pages are identical. That is what makes Phase 2 possible.
 - No public HTML route sets `Cache-Control`. Only feeds, `og.png`, the manifest and uploads do.
 - Production `/api/health`: database, search (`ready`) and object storage are all available. `sourceOps.totalSources = 20`, `enabledSources = 0`.
 
@@ -64,16 +64,16 @@ Not tested: a real Cloudflare deploy, Hyperdrive, R2, Cron Triggers, real CPU-ti
 
 All costs are monthly, in USD. Railway figures start from the actual ~$163/mo. Savings are estimated at ~$10 per GB-month of RAM removed. The vendor prices used are listed in [Unit prices](#unit-prices-checked-2026-12-11).
 
-| Option                                                | Monthly cost                                                                                             | Public-page TTFB (expected)                                                                    | Edge cache hit rate (public HTML)                 | Effort (weeks of agent work)                  | Risk        | What breaks / must change                                                                                                                                                                                                                                        |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **A. Today, as is**                                   | **~$163**                                                                                                | 0.4–0.6 s (light pages), 1.3–1.5 s (list pages), measured                                      | 0% (not proxied, nonce CSP)                       | 0                                             | Low         | Nothing. Staging stays broken and keeps billing.                                                                                                                                                                                                                 |
-| **B. Split site from ingestion**                      | ~$45–90 (Railway ~$35–80 for PG + Meili + small web, plus $5 Workers; Containers ~$0–10 if used briefly) | Edge hit: ~20–80 ms; miss: about the same as today unless the list pages are fixed             | 50–90% for anonymous traffic, inferred (see note) | 3–5                                           | Medium–high | Everything in [Workers blockers](#workers-blockers-found-in-the-code), plus a new ingestion runtime, a new deploy pipeline, a scheduler lock that works without session locks, and `sharp`/`og.png`. Today ingestion has no production load (0 sources enabled). |
-| **C. Swap managed pieces** (R2, Neon, Meili decision) | ~$110–150 (keep Meili) or ~$95–135 (Postgres FTS instead of Meili)                                       | About the same as today. Neon over the network can **add** 5–30 ms per query unless co-located | 0% (C alone adds no edge caching)                 | 1–2                                           | Medium      | `ensureBucket()` calls `PutBucketPolicy`, which R2 doesn't implement (code fix). Postgres cutover needs a short write freeze. Dropping Meili moves search to the database fallback (`resultSource: 'database'`), with weaker relevance and facets.               |
-| **D. Recommended combination**                        | **~$50–90** after Phases 0–3                                                                             | Edge hit: ~20–80 ms; miss: ~0.2–0.5 s once list pages are fixed                                | 50–90% for anonymous traffic, inferred            | ~1.5–2.5 for Phases 0–3; more phases optional | Low–medium  | CSP moves from per-request nonces to hashes for cacheable pages. HTML caching is bypassed for anyone with a session cookie. MinIO is retired.                                                                                                                    |
+| Option                                              | Monthly cost                                                                                     | Public-page TTFB (expected)                                                                    | Edge cache hit rate (public HTML)                 | Effort (weeks of agent work)                  | Risk        | What breaks / must change                                                                                                                                                                                                                                        |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A. Today, as is**                                 | **~$163**                                                                                        | 0.4–0.6 s (light pages), 1.3–1.5 s (list pages), measured                                      | 0% (not proxied, nonce CSP)                       | 0                                             | Low         | Nothing. Staging stays broken and keeps billing.                                                                                                                                                                                                                 |
+| **B. Split site from ingestion**                    | ~$40–80 (Railway ~$30–70 for PG + small web, plus $5 Workers; Containers ~$0–10 if used briefly) | Edge hit: ~20–80 ms; miss: about the same as today unless the list pages are fixed             | 50–90% for anonymous traffic, inferred (see note) | 3–5                                           | Medium–high | Everything in [Workers blockers](#workers-blockers-found-in-the-code), plus a new ingestion runtime, a new deploy pipeline, a scheduler lock that works without session locks, and `sharp`/`og.png`. Today ingestion has no production load (0 sources enabled). |
+| **C. Swap managed pieces** (R2, Postgres FTS, Neon) | ~$95–135                                                                                         | About the same as today. Neon over the network can **add** 5–30 ms per query unless co-located | 0% (C alone adds no edge caching)                 | 1–2                                           | Medium      | `ensureBucket()` calls `PutBucketPolicy`, which R2 doesn't implement (code fix). Postgres cutover needs a short write freeze. Search moves to Postgres FTS: weaker typo tolerance (see [Search](#search-meilisearch--postgres-full-text-search)).                |
+| **D. Recommended combination**                      | **~$40–80** after Phases 0–4                                                                     | Edge hit: ~20–80 ms; miss: ~0.2–0.5 s once list pages are fixed                                | 50–90% for anonymous traffic, inferred            | ~2.5–3.5 for Phases 0–4; more phases optional | Low–medium  | CSP moves from per-request nonces to hashes for cacheable pages. HTML caching is bypassed for anyone with a session cookie. Meilisearch and MinIO are retired; typo tolerance narrows to titles and names.                                                       |
 
-**About hit rate:** Cloudflare caches per data center. A low-traffic site sees many first visits to a cold location. Expect the high end of the range only with Tiered Cache turned on (included on all plans) and `stale-while-revalidate`. Measure it with Cloudflare Analytics after Phase 1 instead of trusting this estimate.
+**About hit rate:** Cloudflare caches per data center. A low-traffic site sees many first visits to a cold location. Expect the high end of the range only with Tiered Cache turned on (included on all plans) and `stale-while-revalidate`. Measure it with Cloudflare Analytics after Phase 2 instead of trusting this estimate.
 
-**About TTFB:** cache hits and misses above are **estimates**, not measurements. The only measured numbers are the live baseline. A cache hit served from a nearby data center is normally tens of milliseconds. Misses depend on the origin, which is why Phase 2 fixes the slow list queries.
+**About TTFB:** cache hits and misses above are **estimates**, not measurements. The only measured numbers are the live baseline. A cache hit served from a nearby data center is normally tens of milliseconds. Misses depend on the origin, which is why Phase 1 fixes the slow list queries.
 
 ### A. Keep today's setup on Railway
 
@@ -96,14 +96,137 @@ One SvelteKit `adapter-node` service, plus Postgres, Meilisearch and MinIO, all 
   - Put Neon in the **same region as the app**. Every list page issues several queries, so cross-region latency multiplies.
   - Hyperdrive only helps if the app runs on Workers. From Node on Railway, connect to Neon directly with pooling.
   - Do not use Hyperdrive with `prepare: false`.
-- **Meilisearch:** three choices.
-  - **Keep it** (recommended): the cheapest strong-relevance option once right-sized, and already healthy.
-  - **Meilisearch Cloud** from ~$20/mo: costs more than a right-sized Railway instance.
-  - **Postgres FTS:** the code already has a database fallback path (`resultSource: 'database'` in [`search-service.ts`](../../src/lib/server/search-service.ts)). Dropping Meili is possible, but relevance, typo tolerance and facets get worse. That needs product sign-off, not just an infra decision.
+- **Meilisearch → Postgres FTS (decided):** see [Search](#search-meilisearch--postgres-full-text-search). This removes a service in every option. It also means Neon or Hyperdrive carries search queries, which favours keeping the database in the same region as the app.
 
 ### D. Recommended combination
 
-Proxy Railway through Cloudflare, cache anonymous HTML at the edge, fix the slow list queries, right-size Railway and delete the broken staging stack, then move MinIO to R2. Keep Postgres and Meilisearch on Railway for now, and decide on Neon after the right-sizing shows what Postgres really costs. Defer the ingestion split and the Workers move until there is load to justify them.
+Right-size Railway and delete the broken staging stack. Move search into Postgres, which also fixes the slow list queries, and retire Meilisearch. Proxy Railway through Cloudflare and cache anonymous HTML at the edge, then move MinIO to R2. Keep Postgres on Railway for now, and decide on Neon after the right-sizing shows what Postgres really costs. Defer the ingestion split and the Workers move until there is load to justify them.
+
+## Search: Meilisearch → Postgres full-text search
+
+**Decision (Hayden, 2026-12-11):** search moves to Postgres built-in full-text search: `tsvector` columns with GIN indexes, plus `pg_trgm` for typo tolerance and `unaccent` for diacritics. Meilisearch is removed from every option's target architecture.
+
+### What search does today
+
+| Aspect            | Today (read from [`meilisearch.ts`](../../src/lib/server/meilisearch.ts) and [`search-service.ts`](../../src/lib/server/search-service.ts))                                                                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Indexes           | 8 Meilisearch indexes: `events`, `funding`, `red_pages`, `jobs`, `toolbox` (public) and `organizations`, `venues`, `sources` (admin command palette and `/admin/settings/search`). Settings version `2026-04-unified-search-v1`.                                                            |
+| Searchable fields | Per index, in priority order: an `exactTitle`, then `title`, `summary`, `description`, then coil fields (events: location, region, host org, organization, venue, type, tags; funding: funder, focus areas, eligibility, funding type; and so on).                                          |
+| Filters           | `scope`, `coil`, `status`, `region`, `type`, `cost`, `sortDate` (events); `fundingType`, `applicationStatus` (funding); `serviceType`, `region` (red pages); `jobType`, `sector`, `seniority`, `workArrangement` (jobs); `mediaType`, `category` (toolbox); plus date ranges on `sortDate`. |
+| Facets            | Counts per value for the same filter fields on each coil's browse page (e.g. jobs: Job Type, Sector, Level, Work Arrangement). Grouped `/search` shows one "Content Areas" facet with counts per coil.                                                                                      |
+| Sorting           | `relevance`, `recent` (`updatedAt:desc`), `title` (`title:asc`), `date` (`sortDate` asc for events, desc elsewhere).                                                                                                                                                                        |
+| Ranking           | Meili rules `words, typo, proximity, attribute, sort, exactness`, then the app's own `semanticSearchAdapter.rerankResults` ([`search-semantic.ts`](../../src/lib/server/search-semantic.ts)): exact/prefix title boosts and a recency boost.                                                |
+| Typo tolerance    | On, all searchable fields except `slug`: 1 typo for words of 4+ characters, 2 typos for 8+. Prefix matching on the last word (search-as-you-type in the command palettes).                                                                                                                  |
+| Synonyms          | 10 shared pairs, e.g. `tribe ↔ tribal`, `job ↔ employment/career`, `funding ↔ grant/capital`, `business ↔ vendor`.                                                                                                                                                                          |
+| Highlighting      | **Not used.** No `attributesToHighlight` or `_formatted` anywhere in the code.                                                                                                                                                                                                              |
+| Minimum query     | 2 characters, unless a browse page asks for `allowEmpty`.                                                                                                                                                                                                                                   |
+| Fallback          | When Meili isn't ready, `search-service.ts` already serves results from the database (`resultSource: 'database'`): it loads every item and filters, sorts and counts facets in JS.                                                                                                          |
+
+Where the code calls Meilisearch:
+
+- **Writes:** `indexDocument` / `removeDocument` / `reindexScope` in [`events.ts`](../../src/lib/server/events.ts), [`funding.ts`](../../src/lib/server/funding.ts), [`jobs.ts`](../../src/lib/server/jobs.ts), [`red-pages.ts`](../../src/lib/server/red-pages.ts), [`toolbox.ts`](../../src/lib/server/toolbox.ts), [`search-ops.ts`](../../src/lib/server/search-ops.ts), [`admin/events/[id]/+page.server.ts`](../../src/routes/admin/events/[id]/+page.server.ts), [`api/reindex`](../../src/routes/api/reindex/+server.ts), [`admin/settings/search`](../../src/routes/admin/settings/search/+page.server.ts) and [`scripts/lib/curated-funding-sync.mjs`](../../scripts/lib/curated-funding-sync.mjs).
+- **Reads:** `searchIndex` and `searchScopesWithStatus` via `search-service.ts`, used by `/search`, `/api/search`, the public and admin command palettes, and the `/funding`, `/jobs`, `/red-pages` and `/toolbox` browse pages.
+- **Health:** `getSearchReadiness` in [`/api/health`](../../src/routes/api/health/+server.ts).
+- **Tests and CI:** `tests/meilisearch-readiness.test.ts`, `tests/search-indexed-mode.test.ts`, `tests/search-service.test.ts`, and the `getmeili/meilisearch:v1.15` service in [`ci.yml`](../../.github/workflows/ci.yml).
+
+**One more finding:** even on the Meilisearch path, `runSingleScopeBrowseSearch` calls `config.getItems()` to hydrate the hits, which loads **every published row** of the coil (e.g. `getPublishedFunding()` with no limit). That is the likely cause of the 1.3–1.5 s TTFB on `/funding`, `/jobs`, `/toolbox` and `/red-pages`. A Postgres query returns the rows it matched, so the search move fixes this too.
+
+### How each piece maps to Postgres
+
+| Today (Meilisearch)                                | Postgres                                                                                                                                                                        | Worse?                                                                                               |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Searchable attributes in priority order            | One generated `search_vector tsvector` column per table, built with `setweight`: title **A**, summary and key coil fields **B**, description **C**, tags and other fields **D** | Same idea, coarser: 4 weight levels instead of an ordered list                                       |
+| Ranking (`words, proximity, attribute, exactness`) | `ts_rank_cd(search_vector, query)` (cover density, which rewards proximity), plus an exact-title boost in SQL, then the existing `rerankResults`                                | Somewhat. Needs tuning against real queries (see shadow mode below)                                  |
+| Typo tolerance                                     | Primary: FTS with the `english` stemmer. When FTS returns nothing, fall back to `pg_trgm` `word_similarity` against title (and organization name)                               | **Yes.** Typos are only forgiven in titles and names, and only as a fallback, not mixed into ranking |
+| Prefix / search-as-you-type                        | `to_tsquery('english', 'indigen:* & summ:*')`: prefix on each term                                                                                                              | Equal                                                                                                |
+| Synonyms                                           | Expand the query in the app from the same `SHARED_SYNONYMS` map into `OR` groups. Stemming already covers plurals (`tribes` → `tribe`), but not `tribal` → `tribe`              | Equal, once ported                                                                                   |
+| Diacritics                                         | `unaccent` inside the generated column (through an `IMMUTABLE` wrapper, since `unaccent()` itself isn't immutable)                                                              | Equal                                                                                                |
+| Filters                                            | Plain `WHERE` on real columns                                                                                                                                                   | Better: exact, no schema to keep in sync                                                             |
+| Facets                                             | `GROUP BY` counts on the matched set: one small query per facet field, or a single query with `GROUPING SETS`                                                                   | Equal; counts become exact instead of estimated                                                      |
+| Sorting                                            | `ORDER BY` on real columns                                                                                                                                                      | Equal                                                                                                |
+| `estimatedTotalHits`                               | `count(*)` over the matched set (exact)                                                                                                                                         | Better                                                                                               |
+| Highlighting                                       | Unused today. `ts_headline` is available if it's ever wanted                                                                                                                    | n/a                                                                                                  |
+| Stop words                                         | The `english` config drops stop words (`the`, `and`), so a query of only stop words returns nothing. Meili had none configured                                                  | Slightly, for odd queries                                                                            |
+| Non-English names                                  | Indigenous place and nation names can stem oddly under `english`. Also index the title under the `simple` config (no stemming) at weight A                                      | Mitigated                                                                                            |
+
+**What gets worse, in plain terms:** typo tolerance becomes title-and-name only, and relevance needs a tuning pass. Everything else is equal or better. With a few hundred public items (production `sitemap.xml` lists about 300 public URLs), relevance is less sensitive than on a large corpus.
+
+### Schema and index changes (a reviewed migration under #33's process)
+
+Ship this as a reviewed SQL migration under the process in #33 (`pnpm db:migrate` runs pending SQL in one transaction under an advisory lock). **It depends on #33 merging first.**
+
+1. A custom migration (`drizzle-kit generate --custom`), because Drizzle doesn't emit extensions:
+
+   ```sql
+   CREATE EXTENSION IF NOT EXISTS pg_trgm;
+   CREATE EXTENSION IF NOT EXISTS unaccent;
+   CREATE OR REPLACE FUNCTION kb_unaccent(text) RETURNS text
+     LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT
+     AS $$ SELECT public.unaccent('public.unaccent'::regdictionary, $1) $$;
+   ```
+
+2. A generated migration from the Drizzle schema (`customType` for `tsvector`, `.generatedAlwaysAs(sql…)`, `index().using('gin', …)`). For `events`, it looks like:
+
+   ```sql
+   ALTER TABLE events ADD COLUMN search_vector tsvector GENERATED ALWAYS AS (
+     setweight(to_tsvector('simple',  kb_unaccent(coalesce(title, ''))), 'A') ||
+     setweight(to_tsvector('english', kb_unaccent(coalesce(title, ''))), 'A') ||
+     setweight(to_tsvector('english', kb_unaccent(coalesce(location, '') || ' ' || coalesce(region, '') || ' ' || coalesce(host_org, '') || ' ' || coalesce(type, ''))), 'B') ||
+     setweight(to_tsvector('english', kb_unaccent(coalesce(description, ''))), 'C')
+   ) STORED;
+   CREATE INDEX events_search_vector_idx ON events USING gin (search_vector);
+   CREATE INDEX events_title_trgm_idx ON events USING gin (kb_unaccent(lower(title)) gin_trgm_ops);
+   ```
+
+   The same applies to `funding`, `jobs`, `red_pages_businesses`, `toolbox_resources`, `organizations`, `venues` and `sources`, with fields taken from each index's `searchableAttributes` list in `meilisearch.ts`. Add b-tree indexes for facet and filter columns only where `EXPLAIN` shows they're needed.
+
+Notes for review:
+
+- **Organization and venue names** come from joins, and a generated column can only read its own row. Match them at query time instead, by `OR`-ing the joined `organizations.search_vector` / `venues.search_vector`. Never copy them into the content row; that would bring stale data back.
+- **Locks:** a `STORED` generated column rewrites the table under an `ACCESS EXCLUSIVE` lock. At this row count that takes milliseconds. `CREATE INDEX CONCURRENTLY` can't run inside #33's single-transaction migrator; at this size plain `CREATE INDEX` is fine.
+- **Privileges:** `CREATE EXTENSION` needs a role that is allowed to create extensions. Railway's default Postgres user and Neon both allow `pg_trgm` and `unaccent` (inferred from their documentation, not verified on this database). The CI image `postgres:16` ships both.
+- **Rollback:** the migration is additive. Leaving the columns in place is harmless. A follow-up migration can `DROP COLUMN search_vector` and the indexes.
+
+### Keeping search in sync, and #35
+
+**Confirmed by reading the code: Postgres FTS removes the stale-index class of bug that #35 patched,** because there is no second copy of the data:
+
+- **Unlisted items stayed searchable** (#35 part 1). Visibility becomes a `WHERE status = 'published' AND NOT unlisted` predicate on the live row, so an item that stops being public stops matching in the same transaction.
+- **An admin save of published + unlisted left the old entry.** There is no entry to leave; the query reads the row as it is now.
+- **Merged events stayed in the index after deletion.** The rows are deleted, so they cannot match.
+- **Edits.** A generated column is recomputed by Postgres on every `UPDATE`, so no app code path can forget to reindex.
+
+Two conditions keep this true:
+
+1. Put the visibility rule in **one SQL helper** (the SQL form of `isPublicSearchItem` from #35) and use it in every search query. Port #35's tests so they assert on query results.
+2. **Don't add a denormalized search table or materialized view later.** At this data size there is no performance reason to, and doing so would bring the stale-index problem back.
+
+After cutover, delete every `indexDocument` / `removeDocument` / `reindex*` call, `/api/reindex`, the search readiness machinery and the Meilisearch part of `/api/health`.
+
+### Expected query latency
+
+**Measured** on a local Postgres 18.6 (this Mac), using a synthetic `events`-like table with **10,000 rows** (about 30× the ~300 public items today), a weighted generated `tsvector`, a GIN index and a trigram index. Figures are `EXPLAIN ANALYZE` execution times over 3 runs each:
+
+| Query                                                              | Execution time |
+| ------------------------------------------------------------------ | -------------- |
+| Ranked FTS page (`websearch_to_tsquery`, `ts_rank_cd`, `LIMIT 24`) | 0.3–0.6 ms     |
+| Prefix typeahead (`indigen:* & summ:*`)                            | ~0.4 ms        |
+| Facet counts (`GROUP BY region` on the matched set)                | 1.1–1.3 ms     |
+| Exact total count                                                  | ~1.1 ms        |
+| Trigram typo fallback (`word_similarity`, `<%`)                    | 2.7–3.0 ms     |
+| Worst case: a term that matches every row, ranked                  | ~9 ms          |
+
+GIN index size was 2.1 MB, and the trigram index 0.7 MB. At production size (hundreds of rows), expect **1–5 ms per search request inside the database**, plus one private-network round trip from the web service. Today the Meilisearch call has a 1.5 s timeout budget, and the browse pages then load whole tables on top of it. A production estimate is an inference; confirm it with Sentry spans in shadow mode.
+
+### Cutover with rollback
+
+1. **Migration ships** (additive; search still on Meilisearch). Rollback: none needed.
+2. **Postgres backend behind a flag.** Add `src/lib/server/search-pg.ts`, implementing the same contract that `search-service.ts` uses today (`hits`, total, `facetDistribution`), so the service layer barely changes. Add `SEARCH_BACKEND=meilisearch|shadow|postgres`, default `meilisearch`.
+3. **Shadow mode for about a week.** Serve Meilisearch results, run the Postgres query in the background, and log latency plus result overlap (top-10 overlap per query) to Sentry. Tune weights and synonyms until overlap is acceptable for the top real queries.
+4. **Flip to `postgres`** with an env var change (Railway restarts the service, but no code ships). Meilisearch keeps receiving writes while the flag exists. **Rollback:** set the flag back to `meilisearch`.
+5. **After two quiet weeks, remove Meilisearch:** delete the client code, the readiness and health checks, the `meilisearch` dependency, the CI service and the `MEILISEARCH_*` env vars, then delete the Railway service. Rollback after this point: revert the removal PR, redeploy a Meilisearch service and run the old reindex. That takes hours, not minutes, which is why step 4 waits two weeks first.
+
+**Cost effect:** one fewer always-on Railway service. At ~$10/GB-month, a right-sized 0.5–1 GB Meilisearch is about **$5–10/mo**, and an oversized one more (the per-service figures are unknown; see Phase 0). The extra Postgres load is negligible at these query times.
 
 ## Staging and idle or oversized services
 
@@ -114,7 +237,7 @@ Proxy Railway through Cloudflare, cache anonymous HTML at the edge, fix the slow
 - **Likely oversized (inferred from $163 against this workload; confirm against Railway's Metrics tab):**
   - **web:** a SvelteKit Node server at this traffic normally sits around 200–400 MB. Cap memory near 1 GB.
   - **MinIO:** retired in Phase 3. Until then, cap it at 512 MB.
-  - **Meilisearch:** 8 small indexes. 512 MB–1 GB is plenty. Meili uses memory-mapped files, so check the actual RSS, not the limit.
+  - **Meilisearch:** retired in Phase 1. Until then, cap it at 512 MB–1 GB (8 small indexes). Meili uses memory-mapped files, so check the actual RSS, not the limit.
   - **Postgres:** a small DB. 1 GB is plenty. Lower `shared_buffers` if it was sized for a bigger box.
 - **Check for idle services:** anything with no deploys and no traffic in 30 days, such as old one-off seed or cron services, or a staging Postgres. Rule of thumb: every GB of steady RAM removed saves ~$10/mo.
 
@@ -122,19 +245,27 @@ Proxy Railway through Cloudflare, cache anonymous HTML at the edge, fix the slow
 
 Each phase ships on its own, leaves the site working, and has its own rollback.
 
-| Phase                                                  | What ships                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Effort    | Expected effect                                             | Rollback                                                                                     |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| **0. Railway cleanup** (do first)                      | Map service IDs to names. Delete `staging-web` and any staging-only services (take a final `pg_dump` first). Set memory limits per service from real metrics. Remove idle services.                                                                                                                                                                                                                                                                                                                                                                                                | 1–2 days  | Bill down, plausibly by $40–90/mo (estimate)                | Redeploy from the last image/commit, and restore the staging DB from the dump if ever needed |
-| **1. Edge-cache public pages** (do first, alongside 0) | Proxy the DNS record (SSL **Full (strict)**). Switch to SvelteKit's `kit.csp` with `mode: 'hash'` for public routes, replacing the regex nonce injection. Send `Cache-Control: public, s-maxage=300, stale-while-revalidate=86400` on anonymous public GETs only. Add a Cloudflare Cache Rule that caches HTML and **bypasses when any cookie whose name contains `better-auth.session_token` is present** (on HTTPS, Better Auth adds the `__Secure-` prefix) or the path is under `/admin`, `/account`, `/auth` or `/api`. Turn on Tiered Cache. Purge affected URLs on publish. | 3–5 days  | Anonymous TTFB of tens of ms on a hit; origin load falls    | Turn off the Cache Rule, or grey-cloud the record; the code change can stay                  |
-| **2. Fix slow list pages**                             | `/funding`, `/jobs`, `/toolbox` and `/red-pages` stop loading whole tables (paginate in SQL, or serve the list from Meilisearch). Add indexes for the filters. Make `/api/health` cheap for load balancers (keep a deep `/api/health?deep=1` for ops).                                                                                                                                                                                                                                                                                                                             | 3–5 days  | Cache-miss TTFB from 1.3–1.5 s toward 0.2–0.5 s (estimate)  | Revert the PR                                                                                |
-| **3. MinIO → R2**                                      | Fix `ensureBucket()` (no `PutBucketPolicy`, `region: 'auto'`). `rclone sync` the bucket. Point `MINIO_*` and `PUBLIC_ASSET_BASE_URL` at R2 and its custom domain. Run `assets:normalize-legacy` if URLs change. Keep MinIO read-only for 2 weeks, then delete it.                                                                                                                                                                                                                                                                                                                  | 2–3 days  | One fewer Railway service; free egress                      | Point the env vars back at MinIO, and copy back any objects written to R2 since the switch   |
-| **4. Postgres decision** (optional)                    | After Phase 0, if Postgres is still a large line item, move it to Neon in the same region: logical replication, a short write freeze, then switch `DATABASE_URL`.                                                                                                                                                                                                                                                                                                                                                                                                                  | 3–5 days  | A few $/mo either way; per-PR DB branches                   | Switch `DATABASE_URL` back. Keep the old DB as a subscriber until confident                  |
-| **5. Ingestion split** (when sources are enabled)      | Railway cron service (B3), or Workers Cron + Queues (B1) if Phase 6 has happened. Replace session advisory locks with a lease row.                                                                                                                                                                                                                                                                                                                                                                                                                                                 | 1–2 weeks | Web service stops spiking during runs                       | Turn the old external `run-due` caller back on                                               |
-| **6. Public site on Workers** (optional)               | Only if a cache miss still matters after Phases 1–2. Follow the [Workers blockers](#workers-blockers-found-in-the-code) list, then flip a Worker route.                                                                                                                                                                                                                                                                                                                                                                                                                            | 2–3 weeks | Miss TTFB served near the user; Railway web service retired | Delete the Worker route; traffic returns to the Railway origin within seconds                |
+| Phase                                                           | What ships                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Effort      | Expected effect                                                                                                                                | Rollback                                                                                            |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **0. Railway cleanup** (do first)                               | Map service IDs to names. Delete `staging-web` and any staging-only services (take a final `pg_dump` first). Set memory limits per service from real metrics. Remove idle services.                                                                                                                                                                                                                                                                                                                                                                                                | 1–2 days    | Bill down, plausibly by $40–90/mo (estimate)                                                                                                   | Redeploy from the last image/commit, and restore the staging DB from the dump if ever needed        |
+| **1. Search → Postgres FTS, and list pages** (first code phase) | After #33 merges: an additive FTS migration, then `search-pg.ts` behind `SEARCH_BACKEND`, shadow mode, flip, then remove Meilisearch (see [Cutover with rollback](#cutover-with-rollback)). The browse pages for `/funding`, `/jobs`, `/toolbox` and `/red-pages` query Postgres for one page plus facet counts instead of loading whole tables. Make `/api/health` cheap for load balancers (keep a deep `/api/health?deep=1` for ops).                                                                                                                                           | 1.5–2 weeks | One fewer Railway service (~$5–10/mo or more); cache-miss TTFB on list pages from 1.3–1.5 s toward 0.2–0.5 s (estimate); fixes #35's bug class | Flip `SEARCH_BACKEND` back to `meilisearch` until the removal PR; after that, revert it and reindex |
+| **2. Edge-cache public pages**                                  | Proxy the DNS record (SSL **Full (strict)**). Switch to SvelteKit's `kit.csp` with `mode: 'hash'` for public routes, replacing the regex nonce injection. Send `Cache-Control: public, s-maxage=300, stale-while-revalidate=86400` on anonymous public GETs only. Add a Cloudflare Cache Rule that caches HTML and **bypasses when any cookie whose name contains `better-auth.session_token` is present** (on HTTPS, Better Auth adds the `__Secure-` prefix) or the path is under `/admin`, `/account`, `/auth` or `/api`. Turn on Tiered Cache. Purge affected URLs on publish. | 3–5 days    | Anonymous TTFB of tens of ms on a hit; origin load falls                                                                                       | Turn off the Cache Rule, or grey-cloud the record; the code change can stay                         |
+| **3. MinIO → R2**                                               | Fix `ensureBucket()` (no `PutBucketPolicy`, `region: 'auto'`). `rclone sync` the bucket. Point `MINIO_*` and `PUBLIC_ASSET_BASE_URL` at R2 and its custom domain. Run `assets:normalize-legacy` if URLs change. Keep MinIO read-only for 2 weeks, then delete it.                                                                                                                                                                                                                                                                                                                  | 2–3 days    | One fewer Railway service; free egress                                                                                                         | Point the env vars back at MinIO, and copy back any objects written to R2 since the switch          |
+| **4. Postgres decision** (optional)                             | After Phase 0, if Postgres is still a large line item, move it to Neon in the same region: logical replication, a short write freeze, then switch `DATABASE_URL`.                                                                                                                                                                                                                                                                                                                                                                                                                  | 3–5 days    | A few $/mo either way; per-PR DB branches                                                                                                      | Switch `DATABASE_URL` back. Keep the old DB as a subscriber until confident                         |
+| **5. Ingestion split** (when sources are enabled)               | Railway cron service (B3), or Workers Cron + Queues (B1) if Phase 6 has happened. Replace session advisory locks with a lease row.                                                                                                                                                                                                                                                                                                                                                                                                                                                 | 1–2 weeks   | Web service stops spiking during runs                                                                                                          | Turn the old external `run-due` caller back on                                                      |
+| **6. Public site on Workers** (optional)                        | Only if a cache miss still matters after Phases 1 and 2. Follow the [Workers blockers](#workers-blockers-found-in-the-code) list, then flip a Worker route.                                                                                                                                                                                                                                                                                                                                                                                                                        | 2–3 weeks   | Miss TTFB served near the user; Railway web service retired                                                                                    | Delete the Worker route; traffic returns to the Railway origin within seconds                       |
 
-**Do first:** Phases 0 and 1. Phase 0 costs nothing to try and attacks the bill. Phase 1 is the largest performance win per day of work, and both roll back in minutes.
+**Do first:** Phase 0, today. It needs no code, rolls back in minutes, and the staging stack is probably the largest single saving.
 
-### Phase 1 caching details that matter
+**Should search come first?** It should be the **first code phase**, but not ahead of Phase 0:
+
+- It is gated on #33 (reviewed migrations) merging.
+- It is the largest code change in Phases 0–3.
+- It saves less per month than Phase 0 probably does. Retiring a right-sized Meilisearch is about $5–10/mo, while staging and oversizing likely account for tens of dollars.
+
+Start it as soon as #33 lands. It fixes the slow list pages as a side effect, so it should also go ahead of Phase 2: cached pages need a fast origin for their misses. Phase 2 can run in parallel if there is capacity.
+
+### Phase 2 caching details that matter
 
 - Never cache a response that set a cookie. Better Auth refreshes the session cookie, so the bypass rule has to key on the cookie being present, not on the path alone. In production the cookie is `__Secure-better-auth.session_token`, so match on `contains "better-auth.session_token"` (or the exact prefixed name), not on the bare name.
 - Per-request nonces in cached HTML would be shared by every visitor, which defeats the CSP. Hash mode avoids this. PostHog, Sentry and Mapbox origins are already allow-listed by host in `buildContentSecurityPolicy`, so they keep working.
@@ -143,8 +274,8 @@ Each phase ships on its own, leaves the site working, and has its own rollback.
 
 ## Cutover and rollback for a later Workers move (Phase 6)
 
-1. Do it after Phase 1, so DNS is already proxied and the route flip is instant.
-2. Deploy the Worker with bindings (Hyperdrive → production Postgres, R2, Meili URL, secrets) and **no route**. Smoke-test it on `workers.dev`.
+1. Do it after Phase 2, so DNS is already proxied and the route flip is instant.
+2. Deploy the Worker with bindings (Hyperdrive → production Postgres, R2, secrets) and **no route**. Smoke-test it on `workers.dev`.
 3. Ship no schema change during cutover. Run migrations from CI earlier.
 4. Add the Worker route. Both runtimes share one database, so no data sync is needed and Better Auth sessions survive.
 5. Watch Sentry (after fixing its Workers init), the logs and `/api/health` for an hour.
@@ -179,15 +310,14 @@ Status key: **Real** = failed in the local Workers test. **Real (by reading)** =
 
 ## Unit prices (checked 2026-12-11)
 
-| Item              | Price (from vendor pages)                                                                                                      |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Railway           | Hobby $5/mo incl. $5 usage; Pro $20/mo incl. $20. RAM ~$10/GB-mo, vCPU ~$20/vCPU-mo, volumes ~$0.15/GB-mo, egress $0.05/GB     |
-| Workers Paid      | $5/mo; 10M requests and 30M CPU-ms included, then $0.30/M requests and $0.02/M CPU-ms. Hyperdrive included (unlimited on Paid) |
-| Queues            | 1M operations/mo included on Paid, then $0.40/M                                                                                |
-| R2                | $0.015/GB-mo (rising to $0.0185 for new subscriptions from 2027-01-01). 10 GB, 1M Class A and 10M Class B free. Egress free    |
-| Containers        | Active vCPU $0.000020/s; memory $0.0000025/GiB-s (provisioned); disk $0.00000007/GB-s, beyond monthly allowances               |
-| Neon Launch       | $0.106/CU-hour, $0.35/GB-mo storage, no minimum; scales to zero                                                                |
-| Meilisearch Cloud | From ~$20/mo (XS 0.5 vCPU / 1 GB)                                                                                              |
+| Item         | Price (from vendor pages)                                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| Railway      | Hobby $5/mo incl. $5 usage; Pro $20/mo incl. $20. RAM ~$10/GB-mo, vCPU ~$20/vCPU-mo, volumes ~$0.15/GB-mo, egress $0.05/GB     |
+| Workers Paid | $5/mo; 10M requests and 30M CPU-ms included, then $0.30/M requests and $0.02/M CPU-ms. Hyperdrive included (unlimited on Paid) |
+| Queues       | 1M operations/mo included on Paid, then $0.40/M                                                                                |
+| R2           | $0.015/GB-mo (rising to $0.0185 for new subscriptions from 2027-01-01). 10 GB, 1M Class A and 10M Class B free. Egress free    |
+| Containers   | Active vCPU $0.000020/s; memory $0.0000025/GiB-s (provisioned); disk $0.00000007/GB-s, beyond monthly allowances               |
+| Neon Launch  | $0.106/CU-hour, $0.35/GB-mo storage, no minimum; scales to zero                                                                |
 
 Workers limits used above:
 
@@ -203,6 +333,7 @@ Workers limits used above:
 
 - Railway service ID → name map and per-service usage (needed to finish Phase 0 numbers).
 - Does `staging-web` have its own Postgres, Meilisearch or MinIO?
+- What are the top real search queries? They are needed to tune Postgres ranking during shadow mode. PostHog or Sentry may already have them.
 - What calls `/api/source-ops/run-due` today, and are the 20 disabled sources meant to be switched on soon?
 - Is there a `resources/` directory on the Railway instance (for `/resources/*`)?
 - Which SMTP provider is used, and on which port?

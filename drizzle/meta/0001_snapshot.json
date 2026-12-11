@@ -1,6 +1,6 @@
 {
-  "id": "8179e9e4-6fd8-48b7-b98f-d0373829423b",
-  "prevId": "597ffbd4-f858-433e-8ed6-ae18edd6f13f",
+  "id": "b9d32b6d-2af3-4505-ac70-145b9ce32c48",
+  "prevId": "ff5ed406-d12c-4b66-a0e2-ba235fe5c1b4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -178,6 +178,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "impersonated_by": {
+          "name": "impersonated_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -267,6 +273,25 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'contributor'"
+        },
+        "banned": {
+          "name": "banned",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "ban_reason": {
+          "name": "ban_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ban_expires": {
+          "name": "ban_expires",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
         },
         "bio": {
           "name": "bio",
@@ -2044,6 +2069,18 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_confirmed_at": {
+          "name": "last_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -2999,6 +3036,19 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "open_until_filled": {
+          "name": "open_until_filled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "last_confirmed_at": {
+          "name": "last_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

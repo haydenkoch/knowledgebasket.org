@@ -31,12 +31,18 @@ Nothing diffs the live database against the schema code at deploy time.
 Never edit or delete a migration that has already been deployed. Add a new one.
 After rebasing onto a branch that added migrations, regenerate any conflicting or out-of-order
 migration. Journal timestamps must increase strictly in the order the migrations are applied.
+Every entry's `when` in `drizzle/meta/_journal.json` must be greater than the entry before it,
+starting with the baseline (`1796708514013`). Databases that were baselined ignore ledger rows
+older than the baseline, so an earlier timestamp (for example, a migration generated on a branch
+before the baseline existed, or on a machine with a wrong clock) would be skipped there.
+`pnpm db:check-migrations` fails when this rule is broken.
 
 ## CI checks
 
 The `checks` job in `.github/workflows/ci.yml`:
 
-1. `pnpm db:check-migrations` runs `drizzle-kit generate` against a temporary copy of
+1. `pnpm db:check-migrations` checks that journal timestamps increase strictly, then runs
+   `drizzle-kit generate` against a temporary copy of
    `drizzle/` and fails if the schema code has changes with no committed migration.
 2. `pnpm db:migrate` builds the CI database from the committed migrations. Tests, seed and
    e2e then run against that database.

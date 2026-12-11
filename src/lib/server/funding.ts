@@ -4,7 +4,7 @@
 import { eq, desc, asc, ilike, or, and, sql, isNull, notInArray, inArray } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
 import { funding as fundingTable, organizations, user as userTable } from '$lib/server/db/schema';
-import { indexDocument, removeDocument, removeDocuments } from '$lib/server/meilisearch';
+import { indexDocument, removeDocument } from '$lib/server/meilisearch';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -430,21 +430,27 @@ export async function updateFunding(
 
 /**
  * Re-add listings to search if they are published. Used after a bulk search removal.
- * A listing unpublished or deleted while this ran is removed again; its id is
- * returned so the caller can check it once more later, in case it was republished.
+ * Returns the ids of listings unpublished or deleted while this ran, which the
+ * caller must remove from search again, and the first add that failed, if any.
  */
 export async function reindexPublishedFunding(
 	ids: string[],
 	database: DbExecutor = db
-): Promise<string[]> {
-	if (ids.length === 0) return [];
+): Promise<{ stale: string[]; error: unknown }> {
+	if (ids.length === 0) return { stale: [], error: null };
 	const rows = await database
 		.select()
 		.from(fundingTable)
 		.where(and(inArray(fundingTable.id, ids), eq(fundingTable.status, 'published')));
-	if (rows.length === 0) return [];
+	if (rows.length === 0) return { stale: [], error: null };
+	// Keep going past a failed add so every listing still gets its add and recheck.
+	let error: unknown = null;
 	for (const row of rows) {
-		await indexDocument('funding', itemToSearchDoc(rowToItem(row)), { strict: true });
+		try {
+			await indexDocument('funding', itemToSearchDoc(rowToItem(row)), { strict: true });
+		} catch (caught) {
+			error ??= caught;
+		}
 	}
 	const indexed = rows.map((row) => row.id);
 	const stillPublished = await database
@@ -452,10 +458,7 @@ export async function reindexPublishedFunding(
 		.from(fundingTable)
 		.where(and(inArray(fundingTable.id, indexed), eq(fundingTable.status, 'published')));
 	const live = new Set(stillPublished.map((row) => row.id));
-	const stale = indexed.filter((id) => !live.has(id));
-	// Search applies tasks in the order they arrive, so this removal lands after the add above.
-	await removeDocuments('funding', stale);
-	return stale;
+	return { stale: indexed.filter((id) => !live.has(id)), error };
 }
 
 export async function deleteFunding(id: string): Promise<boolean> {

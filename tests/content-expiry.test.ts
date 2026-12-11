@@ -5,7 +5,7 @@ import { deadlineCutoff, isDeadlinePast } from '$lib/utils/deadline';
 
 const removeDocument = vi.fn(async () => {});
 const removeDocuments = vi.fn(async (_scope: string, _ids: string[]) => {});
-const indexDocument = vi.fn(async () => {});
+const indexDocument = vi.fn(async (_scope: string, _doc: { id: string }, _options?: unknown) => {});
 vi.mock('../src/lib/server/meilisearch', () => ({
 	removeDocument,
 	removeDocuments,
@@ -26,11 +26,14 @@ describe('deadlineCutoff', () => {
 		['1989-01-10T00:00:00Z', '1989-01-11T08:00:00.000Z'],
 		['1989-07-10T00:00:00Z', '1989-07-11T07:00:00.000Z'],
 		['1989-01-10T08:00:00Z', '1989-01-11T08:00:00.000Z'],
+		// Older CSV imports stored date-only deadlines at noon UTC.
+		['1989-01-10T12:00:00Z', '1989-01-11T08:00:00.000Z'],
 		['1989-01-31T00:00:00Z', '1989-02-01T08:00:00.000Z'],
 		// Spring-forward day: the next midnight is PDT.
 		['2026-03-08T00:00:00Z', '2026-03-09T07:00:00.000Z'],
 		// A deadline with a time of day closes at that moment.
-		['1989-01-10T23:59:00Z', '1989-01-10T23:59:00.000Z']
+		['1989-01-10T23:59:00Z', '1989-01-10T23:59:00.000Z'],
+		['1989-01-10T12:30:00Z', '1989-01-10T12:30:00.000Z']
 	])('closes %s at %s', (deadline, expected) => {
 		expect(deadlineCutoff(new Date(deadline)).toISOString()).toBe(expected);
 	});
@@ -134,6 +137,11 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 
 	it('treats a midnight-Pacific deadline as the whole day too', async () => {
 		expect(await cutoff('1989-01-10T08:00:00Z')).toBe('1989-01-11T08:00:00.000Z');
+	});
+
+	it('treats a noon-UTC deadline from an older CSV import as the whole day', async () => {
+		expect(await cutoff('1989-01-10T12:00:00Z')).toBe('1989-01-11T08:00:00.000Z');
+		expect(await cutoff('1989-01-10T12:30:00Z')).toBe('1989-01-10T12:30:00.000Z');
 	});
 
 	it('closes a deadline with a time of day at that exact moment', async () => {
@@ -426,7 +434,12 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 			});
 			const result = await expiry.sweepExpiredListings({ now: NOW, database: tx });
 			expect(result.searchErrors).toBe(0);
-			expect(removeDocuments).toHaveBeenCalledWith('jobs', [id]);
+			// The second removal must come after the re-add, or search keeps the draft.
+			const removals = removeDocuments.mock.calls
+				.map((call, index) => ({ call, order: removeDocuments.mock.invocationCallOrder[index]! }))
+				.filter(({ call }) => call[0] === 'jobs' && call[1].includes(id));
+			expect(removals).toHaveLength(2);
+			expect(removals[1]!.order).toBeGreaterThan(indexDocument.mock.invocationCallOrder[0]!);
 
 			// The next sweep checks it once more and leaves the draft out of search.
 			indexDocument.mockClear();
@@ -434,6 +447,73 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 			expect(indexDocument).not.toHaveBeenCalledWith('jobs', expect.objectContaining({ id }), {
 				strict: true
 			});
+		});
+	});
+
+	it('retries removing an unpublished re-add when that removal fails', async () => {
+		await inRollback(async (tx) => {
+			const id = await insertJob(
+				'Removal of re-add fails',
+				{ applicationDeadline: ts('1990-01-10T00:00:00Z') },
+				tx
+			);
+			const setStatus = (status: string) =>
+				tx
+					.update(schema.jobs)
+					.set({ status })
+					.where(inArray(schema.jobs.id, [id]));
+			removeDocuments
+				.mockImplementationOnce(async () => {
+					await setStatus('published');
+				})
+				.mockImplementationOnce(async () => {
+					throw new Error('search is down');
+				});
+			indexDocument.mockImplementationOnce(async () => {
+				await setStatus('draft');
+			});
+			const first = await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			expect(first.searchErrors).toBe(1);
+
+			// The draft is no longer closed, so only the retry list brings it back.
+			removeDocuments.mockClear();
+			await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			expect(removeDocuments).toHaveBeenCalledWith('jobs', expect.arrayContaining([id]));
+		});
+	});
+
+	it('still rechecks earlier re-adds when a later re-add fails', async () => {
+		await inRollback(async (tx) => {
+			const unpublished = await insertJob(
+				'Unpublished during re-add',
+				{ applicationDeadline: ts('1990-01-10T00:00:00Z') },
+				tx
+			);
+			const failing = await insertJob(
+				'Re-add fails',
+				{ applicationDeadline: ts('1990-01-10T00:00:00Z') },
+				tx
+			);
+			const ids = [unpublished, failing];
+			removeDocuments.mockImplementationOnce(async () => {
+				await tx
+					.update(schema.jobs)
+					.set({ status: 'published' })
+					.where(inArray(schema.jobs.id, ids));
+			});
+			indexDocument.mockImplementation(async (_scope, doc) => {
+				if (doc.id === unpublished) {
+					await tx
+						.update(schema.jobs)
+						.set({ status: 'draft' })
+						.where(inArray(schema.jobs.id, [unpublished]));
+				}
+				if (doc.id === failing) throw new Error('add failed');
+			});
+			const result = await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			expect(result.searchErrors).toBe(1);
+			expect(indexDocument).toHaveBeenCalledTimes(2);
+			expect(removeDocuments).toHaveBeenCalledWith('jobs', [unpublished]);
 		});
 	});
 

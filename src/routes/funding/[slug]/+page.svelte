@@ -8,6 +8,7 @@
 	import { buildOgImagePath } from '$lib/seo/metadata';
 	import { formatDisplayValue } from '$lib/utils/display.js';
 	import { stripHtml } from '$lib/utils/format';
+	import { deadlineCutoff } from '$lib/utils/deadline';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import CoilDetailActionRail from '$lib/components/organisms/CoilDetailActionRail.svelte';
 	import CoilDetailHero from '$lib/components/organisms/CoilDetailHero.svelte';
@@ -114,15 +115,15 @@
 		return item.recurringSchedule ? `Recurring — ${item.recurringSchedule}` : 'Recurring';
 	});
 
-	// Deadline countdown — parse the raw deadline (not the formatted label).
+	// Deadline countdown — parse the raw deadline (not the formatted label). A date-only
+	// deadline stays open through that day in Pacific time, as the listing filters do.
 	const deadlineCountdown = $derived.by(() => {
 		if (!item?.deadline) return null;
 		const parsed = new Date(item.deadline);
 		if (Number.isNaN(parsed.getTime())) return null;
-		const now = Date.now();
-		const ms = parsed.getTime() - now;
-		const days = Math.ceil(ms / (1000 * 60 * 60 * 24));
-		if (days < 0) return { label: 'Closed', urgent: false, closed: true };
+		const ms = deadlineCutoff(parsed).getTime() - Date.now();
+		if (ms <= 0) return { label: 'Closed', urgent: false, closed: true };
+		const days = Math.floor(ms / (1000 * 60 * 60 * 24));
 		if (days === 0) return { label: 'Closes today', urgent: true, closed: false };
 		if (days === 1) return { label: '1 day left', urgent: true, closed: false };
 		if (days <= 14) return { label: `${days} days left`, urgent: true, closed: false };

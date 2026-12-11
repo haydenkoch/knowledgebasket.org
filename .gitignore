@@ -25,3 +25,6 @@ vite.config.ts.timestamp-*
 .claude/
 test-results/
 .gitnexus
+
+# scratch copy made by scripts/db-check-migrations.sh
+.drizzle-drift-check.*

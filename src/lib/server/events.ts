@@ -140,7 +140,7 @@ function publicRowToEventItem(
 
 /**
  * Get all published events from DB.
- * By default excludes unlisted; pass includeUnlisted: true for export/feed surfaces.
+ * By default excludes unlisted; pass includeUnlisted: true only for admin surfaces.
  */
 export async function getEvents(options?: {
 	includeIcal?: boolean;
@@ -977,13 +977,17 @@ export async function mergeEvents(keeperId: string, mergeIds: string[]): Promise
 	}
 
 	await db.delete(eventsTable).where(inArray(eventsTable.id, mergeIds));
+	for (const id of mergeIds) await removeDocument('events', id);
 
 	const [updated] = await db
 		.select()
 		.from(eventsTable)
 		.where(eq(eventsTable.id, keeperId))
 		.limit(1);
-	return updated ? rowToEventItem(updated) : null;
+	if (!updated) return null;
+	const item = rowToEventItem(updated);
+	await indexEvent(item);
+	return item;
 }
 
 /**

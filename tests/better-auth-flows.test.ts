@@ -56,8 +56,12 @@ function postForm(path: string, body: Record<string, string>, cookie = '') {
 	});
 }
 
-async function signIn(email: string, password: string) {
-	const response = await postForm('/auth/login?/signIn', { email, password });
+async function signIn(email: string, password: string, redirect?: string) {
+	const response = await postForm('/auth/login?/signIn', {
+		email,
+		password,
+		...(redirect ? { redirect } : {})
+	});
 	return { response, cookie: cookieHeaderFrom(response) };
 }
 
@@ -153,6 +157,10 @@ describe('better-auth flows', () => {
 		});
 		expect(listUsers.status).toBe(200);
 		expect(Array.isArray(((await listUsers.json()) as { users: unknown[] }).users)).toBe(true);
+
+		const explicit = await signIn(admin.email, admin.password, '/account');
+		expect(explicit.response.status).toBe(302);
+		expect(explicit.response.headers.get('location')).toBe('/account');
 	});
 
 	it('keeps contributors out of the admin area and the admin plugin API', async () => {
@@ -203,7 +211,15 @@ describe('better-auth flows', () => {
 		const googleSubject = `google-sub-${randomUUID()}`;
 		await sql`insert into account (id, account_id, provider_id, user_id, access_token, access_token_expires_at, created_at, updated_at)
 			values (${rowId}, ${googleSubject}, 'google', ${user.id}, 'test-access-token', now() + interval '1 hour', now(), now())`;
-		const { cookie } = await signIn(user.email, user.password);
+		// Sign in through better-auth directly: the login form's app rate limit (8 per
+		// window, shared by every request in this file) is already spent by earlier tests.
+		const signInResponse = await fetch(`${server.baseUrl}/api/auth/sign-in/email`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', origin: server.baseUrl },
+			body: JSON.stringify({ email: user.email, password: user.password })
+		});
+		expect(signInResponse.status).toBe(200);
+		const cookie = cookieHeaderFrom(signInResponse);
 
 		const accountInfo = (accountId: string) =>
 			fetch(`${server.baseUrl}/api/auth/account-info?accountId=${encodeURIComponent(accountId)}`, {

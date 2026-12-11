@@ -54,7 +54,8 @@ export const actions: Actions = {
 		const formData = await event.request.formData();
 		const email = formData.get('email')?.toString().trim() ?? '';
 		const password = formData.get('password')?.toString() ?? '';
-		const redirectTo = safeRedirectPath(formData.get('redirect')?.toString() ?? null);
+		const requestedRedirect = formData.get('redirect')?.toString() || null;
+		const redirectTo = safeRedirectPath(requestedRedirect);
 
 		if (!email || !password) {
 			return fail(400, { message: 'Email and password are required.', email });
@@ -75,9 +76,9 @@ export const actions: Actions = {
 			return fail(500, { message: 'Something went wrong. Please try again.', email });
 		}
 
-		// After sign in, check role to determine redirect destination
-		if (role === 'moderator' || role === 'admin') {
-			throw redirect(302, redirectTo.startsWith('/admin') ? redirectTo : '/admin');
+		// Moderators and admins land on /admin unless they asked for a specific page.
+		if (!requestedRedirect && (role === 'moderator' || role === 'admin')) {
+			throw redirect(302, '/admin');
 		}
 		throw redirect(302, redirectTo);
 	},

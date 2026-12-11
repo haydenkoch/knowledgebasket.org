@@ -1,5 +1,6 @@
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
+import { parseDateValue } from '$lib/server/admin-content';
 import { createJob, getJobsByOrganizationIdForWorkspace } from '$lib/server/jobs';
 import {
 	canManageOrganization,
@@ -35,9 +36,7 @@ export const actions: Actions = {
 			employerName: context.organization.name,
 			organizationId: context.organization.id,
 			applyUrl: formData.get('applyUrl')?.toString().trim() || null,
-			applicationDeadline: formData.get('applicationDeadline')?.toString()
-				? new Date(`${formData.get('applicationDeadline')?.toString()}T00:00:00`)
-				: null,
+			applicationDeadline: parseDateValue(formData, 'applicationDeadline'),
 			location: formData.get('location')?.toString().trim() || null,
 			status: 'pending',
 			source: 'organization_workspace',

@@ -29,8 +29,7 @@ export const actions: Actions = {
 		}
 
 		try {
-			// auth.api.forgetPassword exists at runtime but is not typed in the minimal import
-			await (auth.api as Record<string, (args: unknown) => Promise<unknown>>)['forgetPassword']?.({
+			await auth.api.requestPasswordReset({
 				body: { email, redirectTo: '/auth/reset-password' }
 			});
 		} catch {

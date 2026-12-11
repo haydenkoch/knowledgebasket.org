@@ -1,7 +1,7 @@
 /**
  * When a deadline stops accepting applications. This mirrors deadlineCutoffSql
- * in $lib/server/content-expiry: a deadline stored at midnight UTC or midnight
- * Pacific is a date-only deadline and stays open through the end of that
+ * in $lib/server/content-expiry: a deadline stored at midnight UTC, noon UTC
+ * (older CSV imports) or midnight Pacific is a date-only deadline and stays open through the end of that
  * calendar day in Pacific time. Any other deadline closes at its exact moment.
  */
 export const SITE_TIME_ZONE = 'America/Los_Angeles';
@@ -67,12 +67,13 @@ export function zonedTime(
 
 export function deadlineCutoff(deadline: Date): Date {
 	if (Number.isNaN(deadline.getTime())) return deadline;
-	const isUtcMidnight =
-		deadline.getUTCHours() === 0 &&
+	// The CSV importer stored date-only deadlines at noon UTC, so read those as dates too.
+	const isUtcDateOnly =
+		(deadline.getUTCHours() === 0 || deadline.getUTCHours() === 12) &&
 		deadline.getUTCMinutes() === 0 &&
 		deadline.getUTCSeconds() === 0 &&
 		deadline.getUTCMilliseconds() === 0;
-	if (isUtcMidnight) {
+	if (isUtcDateOnly) {
 		return zonedMidnight(
 			deadline.getUTCFullYear(),
 			deadline.getUTCMonth() + 1,

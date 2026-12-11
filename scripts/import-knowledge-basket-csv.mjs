@@ -155,6 +155,12 @@ function firstDateFromText(value) {
 	return dateAtNoonUtc(parseMonthDate(value));
 }
 
+/** Job and funding deadlines are date-only: store them at UTC midnight, as the app does. */
+function deadlineFromText(value) {
+	const dateOnly = parseMonthDate(value);
+	return dateOnly ? new Date(`${dateOnly}T00:00:00.000Z`) : null;
+}
+
 async function uniqueSlug(table, title) {
 	const base = slugify(title);
 	let slug = base;
@@ -333,7 +339,7 @@ function mapRow(row) {
 					focusAreas: ['Arts & Humanities'],
 					tags,
 					applicationStatus: 'Open',
-					deadline: firstDateFromText(deadlineText),
+					deadline: deadlineFromText(deadlineText),
 					fundingCycleNotes: buildFundingNotes(row),
 					region: 'National',
 					applyUrl: normalizeUrl(resolvedLink),
@@ -356,7 +362,7 @@ function mapRow(row) {
 					focusAreas: ['Education', 'Workforce Development'],
 					tags,
 					applicationStatus: 'Open',
-					deadline: firstDateFromText(deadlineText),
+					deadline: deadlineFromText(deadlineText),
 					region: 'National',
 					applyUrl: normalizeUrl(resolvedLink),
 					status: 'published',
@@ -378,7 +384,7 @@ function mapRow(row) {
 					focusAreas: ['Education', 'Workforce Development'],
 					tags,
 					applicationStatus: 'Open',
-					deadline: firstDateFromText(deadlineText),
+					deadline: deadlineFromText(deadlineText),
 					fundingCycleNotes: buildFundingNotes(row),
 					region: 'National',
 					applyUrl: normalizeUrl(resolvedLink),
@@ -432,7 +438,7 @@ function mapRow(row) {
 					compensationDescription:
 						'$18.27 - $24.62 / Hour · Part-time, Off-campus · Student Assistant',
 					applyUrl: normalizeUrl(resolvedLink),
-					applicationDeadline: firstDateFromText(deadlineText),
+					applicationDeadline: deadlineFromText(deadlineText),
 					status: 'published',
 					source: 'admin',
 					publishedAt: new Date()
@@ -456,7 +462,7 @@ function mapRow(row) {
 					region: 'California',
 					tags,
 					applyUrl,
-					applicationDeadline: firstDateFromText(deadlineText),
+					applicationDeadline: deadlineFromText(deadlineText),
 					applicationInstructions: buildJobApplicationInstructions(row),
 					status: 'published',
 					source: 'admin',
@@ -523,7 +529,7 @@ function mapRow(row) {
 					region: 'California',
 					tags,
 					applyUrl: normalizeUrl(resolvedLink),
-					applicationDeadline: firstDateFromText(deadlineText),
+					applicationDeadline: deadlineFromText(deadlineText),
 					status: 'published',
 					source: 'admin',
 					publishedAt: new Date()
@@ -550,7 +556,7 @@ function mapRow(row) {
 						'Benefits include health, dental, retirement savings, robust holiday, vacation, and sick leave, ongoing training, intergenerational healing opportunities.'
 					),
 					applyUrl: normalizeUrl(resolvedLink),
-					applicationDeadline: firstDateFromText(deadlineText),
+					applicationDeadline: deadlineFromText(deadlineText),
 					applicationInstructions: textToHtml(
 						'To apply for this position, email your resume, cover letter and writing sample to general@Indian-Affairs.org on or before March 27, 2026 at 11:59 pm Eastern.'
 					),

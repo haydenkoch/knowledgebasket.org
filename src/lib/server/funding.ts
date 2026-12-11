@@ -13,11 +13,8 @@ import type { FundingSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
 import { toPublicItem } from '$lib/server/public-item';
-<<<<<<< HEAD
 import { deadlineCutoffSql, statusLifecycleFields } from '$lib/server/content-expiry';
 import { normalizeFundingApplicationStatus } from '$lib/utils/funding-status';
-=======
->>>>>>> origin/main
 
 export type FundingRow = typeof fundingTable.$inferSelect;
 export type FundingInsert = typeof fundingTable.$inferInsert;
@@ -152,7 +149,6 @@ export async function getPublishedFunding(): Promise<FundingItem[]> {
 		.where(eq(fundingTable.status, 'published'))
 		.orderBy(asc(fundingTable.deadline));
 	return rows.map((r) => publicRowToItem(r));
-<<<<<<< HEAD
 }
 
 /** Rolling, no deadline, or the deadline (read as a whole Pacific day when date-only) is still ahead. */
@@ -162,8 +158,6 @@ function fundingStillOpen() {
 		sql`coalesce(${fundingTable.applicationStatus}, '') ~* '(rolling|ongoing)'`,
 		sql`${deadlineCutoffSql(fundingTable.deadline)} > now()`
 	)!;
-=======
->>>>>>> origin/main
 }
 
 export async function getUpcomingFunding(limit: number): Promise<FundingItem[]> {

@@ -52,7 +52,8 @@ export function parseIcalEvents(rawContent: string): ParsedIcalEvent[] {
 
 		events.push({
 			uid,
-			summary: (value.summary ?? 'Untitled event').trim(),
+			// Some calendars encode titles as HTML (&#39;, &amp;).
+			summary: (value.summary ? stripHtml(value.summary) : '') || 'Untitled event',
 			description: value.description ? stripHtml(value.description) : null,
 			location: value.location?.trim() || null,
 			url: value.url?.trim() || null,

@@ -149,7 +149,7 @@ describe('email transport (nodemailer)', () => {
 
 		await auth.options.emailVerification!.sendVerificationEmail!({ user, url, token: 't1' });
 		await auth.options.emailAndPassword!.sendResetPassword!({ user, url, token: 't2' });
-		await auth.options.user!.changeEmail!.sendChangeEmailVerification!({
+		await auth.options.user!.changeEmail!.sendChangeEmailConfirmation!({
 			user,
 			newEmail: 'new@example.com',
 			url,

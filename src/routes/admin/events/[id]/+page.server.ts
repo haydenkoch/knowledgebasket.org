@@ -12,6 +12,7 @@ import {
 	cloneEvent
 } from '$lib/server/events';
 import { indexEvent, removeDocument } from '$lib/server/meilisearch';
+import { isPublicSearchItem } from '$lib/server/search-visibility';
 import { getAllOrganizations } from '$lib/server/organizations';
 import { getAllVenues } from '$lib/server/venues';
 import { getTags, getOptions } from '$lib/server/taxonomy';
@@ -205,9 +206,11 @@ export const actions: Actions = {
 			...moderationFields,
 			unlisted: fd.has('unlisted')
 		});
-		if (status === 'published') {
-			const item = await getEventById(params.id);
-			if (item) await indexEvent(item);
+		// indexEvent skips unlisted events, so anything not publicly searchable
+		// must be removed or a previously indexed copy stays in search.
+		const item = status === 'published' ? await getEventById(params.id) : null;
+		if (item && isPublicSearchItem(item)) {
+			await indexEvent(item);
 		} else {
 			await removeDocument('events', params.id);
 		}

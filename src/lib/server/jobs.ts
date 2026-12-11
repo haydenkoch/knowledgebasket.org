@@ -18,7 +18,10 @@ import type { JobSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
 import { toPublicItem } from '$lib/server/public-item';
+<<<<<<< HEAD
 import { statusLifecycleFields } from '$lib/server/content-expiry';
+=======
+>>>>>>> origin/main
 
 export type JobRow = typeof jobsTable.$inferSelect;
 export type JobInsert = typeof jobsTable.$inferInsert;

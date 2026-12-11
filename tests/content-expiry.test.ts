@@ -384,15 +384,24 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 		await inRollback(async (tx) => {
 			let release!: () => void;
 			const gate = new Promise<void>((resolve) => (release = resolve));
+			let started!: () => void;
+			const removalStarted = new Promise<void>((resolve) => (started = resolve));
 			removeDocuments.mockImplementationOnce(async () => {
+				started();
 				await gate;
 			});
 			const first = expiry.sweepExpiredListings({ now: NOW, database: tx });
 			const second = expiry.sweepExpiredListings({ now: NOW, database: tx });
-			await new Promise((resolve) => setTimeout(resolve, 100));
-			// The second sweep waits while the first is still removing from search.
-			expect(removeDocuments).toHaveBeenCalledTimes(1);
-			release();
+			try {
+				await removalStarted;
+				// Give an unqueued second sweep time to reach its own removal.
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				// The second sweep waits while the first is still removing from search.
+				expect(removeDocuments).toHaveBeenCalledTimes(1);
+			} finally {
+				release();
+				await Promise.allSettled([first, second]);
+			}
 			await Promise.all([first, second]);
 			expect(removeDocuments.mock.calls.length).toBeGreaterThan(2);
 		});

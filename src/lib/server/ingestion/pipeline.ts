@@ -282,8 +282,8 @@ export async function ingestSource(
 			batchId = batch?.id ?? null;
 
 			// Listings the source still shows are still live; restart their expiry clock.
-			const confirmed = await findConfirmedListings(source.id, preview.candidates);
 			try {
+				const confirmed = await findConfirmedListings(source.id, preview.candidates);
 				await markListingsConfirmed('jobs', confirmed.jobs);
 				await markListingsConfirmed('funding', confirmed.funding);
 			} catch (error) {

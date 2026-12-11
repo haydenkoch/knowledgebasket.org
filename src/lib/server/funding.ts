@@ -1,7 +1,7 @@
 /**
  * Funding data layer: CRUD, moderation, search indexing.
  */
-import { eq, desc, asc, ilike, or, and, sql, isNull, notInArray } from 'drizzle-orm';
+import { eq, desc, asc, ilike, or, and, sql, isNull, notInArray, inArray } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
 import { funding as fundingTable, organizations, user as userTable } from '$lib/server/db/schema';
 import { indexDocument, removeDocument } from '$lib/server/meilisearch';
@@ -397,7 +397,9 @@ export async function createFunding(
 export async function updateFunding(
 	id: string,
 	data: Partial<Omit<FundingInsert, 'id' | 'createdAt'>>,
-	database: DbExecutor = db
+	database: DbExecutor = db,
+	/** Save only if the row still has this status, so a stale form cannot overwrite a newer close. */
+	expectedStatus?: string
 ): Promise<FundingRow | null> {
 	const nextData = { ...data, ...statusLifecycleFields(fundingTable, data.status) };
 	if (nextData.applicationStatus !== undefined) {
@@ -410,7 +412,12 @@ export async function updateFunding(
 	const [row] = await database
 		.update(fundingTable)
 		.set(nextData)
-		.where(eq(fundingTable.id, id))
+		.where(
+			and(
+				eq(fundingTable.id, id),
+				expectedStatus ? eq(fundingTable.status, expectedStatus) : undefined
+			)
+		)
 		.returning();
 	if (!row) return null;
 	if (row.status === 'published') {
@@ -419,6 +426,19 @@ export async function updateFunding(
 		await removeDocument('funding', row.id);
 	}
 	return row;
+}
+
+/** Re-add listings to search if they are published. Used after a bulk search removal. */
+export async function reindexPublishedFunding(
+	ids: string[],
+	database: DbExecutor = db
+): Promise<void> {
+	if (ids.length === 0) return;
+	const rows = await database
+		.select()
+		.from(fundingTable)
+		.where(and(inArray(fundingTable.id, ids), eq(fundingTable.status, 'published')));
+	for (const row of rows) await indexDocument('funding', itemToSearchDoc(rowToItem(row)));
 }
 
 export async function deleteFunding(id: string): Promise<boolean> {

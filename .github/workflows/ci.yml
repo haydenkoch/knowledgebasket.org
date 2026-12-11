@@ -106,8 +106,31 @@ jobs:
           }
           EOF
 
-      - name: Apply database schema
-        run: pnpm db:deploy
+      - name: Check migrations match schema
+        run: pnpm db:check-migrations
+
+      - name: Apply migrations
+        run: pnpm db:migrate
+
+      - name: Check schema parity and refuse an unknown ledger entry
+        env:
+          PGPASSWORD: kbdev
+          PUSH_DATABASE_URL: postgres://kb:kbdev@127.0.0.1:5432/kb_push
+        run: |
+          psql -h 127.0.0.1 -U kb -d kb -c 'CREATE DATABASE kb_push'
+          DATABASE_URL="$PUSH_DATABASE_URL" pnpm db:push --force
+          bash scripts/db-schema-diff.sh "$DATABASE_URL" "$PUSH_DATABASE_URL"
+          psql --set ON_ERROR_STOP=1 "$PUSH_DATABASE_URL" <<'SQL'
+          CREATE SCHEMA drizzle;
+          CREATE TABLE drizzle.__drizzle_migrations (id serial primary key, hash text not null, created_at bigint);
+          INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('unrelated', 9007199254740991);
+          SQL
+          if output=$(DATABASE_URL="$PUSH_DATABASE_URL" pnpm db:migrate 2>&1); then
+            echo 'Expected migration to refuse an unknown ledger entry.' >&2
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          grep -F 'Migration ledger differs from committed history' <<< "$output"
 
       - name: Seed database
         run: pnpm db:seed:ci

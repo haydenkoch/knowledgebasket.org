@@ -5,71 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1775098038820,
-      "tag": "0000_graceful_true_believers",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1775104800000,
-      "tag": "0001_source_snapshot",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1775108400000,
-      "tag": "0002_entity_aliases",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1775126400000,
-      "tag": "0003_ingestion_observability",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1775131200000,
-      "tag": "0004_ai_enrichment",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1775356800000,
-      "tag": "0005_compliance_foundations",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "7",
-      "when": 1775400000000,
-      "tag": "0006_org_workspaces",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "7",
-      "when": 1775431200000,
-      "tag": "0007_event_list_uniqueness",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "7",
-      "when": 1775543046054,
-      "tag": "0008_nervous_ezekiel",
-      "breakpoints": true
-    },
-    {
-      "idx": 9,
-      "version": "7",
-      "when": 1775590749137,
-      "tag": "0009_admin_user_management",
+      "when": 1796708514013,
+      "tag": "0000_baseline",
       "breakpoints": true
     }
   ]

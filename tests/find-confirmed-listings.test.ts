@@ -12,7 +12,16 @@ describe('findConfirmedListings', () => {
 			dedupe: { result: 'new', match: null, strategyUsed: null },
 			...overrides
 		}) as never;
-	const lookup = (byUrl: string | null, byExternalId: string | null = null) => ({
+	const lookup = (
+		byUrl: string | null,
+		byExternalId: string | null = null,
+		byFingerprint: string | null = null
+	) => ({
+		byFingerprint: vi.fn(async () =>
+			byFingerprint
+				? ({ strategy: 'content_hash', publishedRecordId: byFingerprint } as never)
+				: null
+		),
 		byUrl: vi.fn(async () =>
 			byUrl ? ({ strategy: 'url_match', publishedRecordId: byUrl } as never) : null
 		),
@@ -55,6 +64,25 @@ describe('findConfirmedListings', () => {
 			lookup('job-2')
 		);
 		expect(result.jobs).toEqual(['job-2']);
+	});
+
+	it('checks the fingerprint when an item has no id or URL', async () => {
+		const { findConfirmedListings } = await import('../src/lib/server/ingestion/pipeline');
+		const result = await findConfirmedListings(
+			'source-1',
+			[
+				jobCandidate({
+					normalizedData: { coil: 'funding', title: 'Same grant' },
+					dedupe: {
+						result: 'update',
+						match: { strategy: 'composite_key', publishedRecordId: 'other-grant' },
+						strategyUsed: 'composite_key'
+					}
+				})
+			],
+			lookup(null, null, 'grant-1')
+		);
+		expect(result).toEqual({ jobs: [], funding: ['grant-1'] });
 	});
 
 	it('does not confirm a listing from a composite or fuzzy match alone', async () => {

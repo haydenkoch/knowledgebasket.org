@@ -681,7 +681,12 @@ async function hasSettingsMismatch(scope: SearchIndexScope): Promise<boolean> {
 	return normalizeSettingsPayload(currentSubset) !== normalizeSettingsPayload(expected);
 }
 
-export async function indexDocument(scope: SearchIndexScope, doc: SearchDoc): Promise<void> {
+/** With strict, a task that Meilisearch accepted but did not apply throws. */
+export async function indexDocument(
+	scope: SearchIndexScope,
+	doc: SearchDoc,
+	options: { strict?: boolean } = {}
+): Promise<void> {
 	const client = getClient();
 	if (!client) return;
 	await ensureIndex(scope);
@@ -690,7 +695,10 @@ export async function indexDocument(scope: SearchIndexScope, doc: SearchDoc): Pr
 		index.addDocuments([normalizeDocument(scope, doc)]),
 		`${scope} add document`
 	);
-	await waitForTask(client, task, `${scope} add document`);
+	const done = await waitForTask(client, task, `${scope} add document`);
+	if (options.strict && done && done.status !== 'succeeded') {
+		throw new Error(`${scope} add document task ${done.status}`);
+	}
 }
 
 export async function removeDocument(scope: SearchIndexScope, docId: string): Promise<void> {

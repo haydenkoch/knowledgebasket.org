@@ -3,7 +3,7 @@
  *
  * A published listing closes when:
  * - it has a deadline and the deadline has passed. A deadline stored at midnight
- *   (UTC or Pacific) is a date-only deadline and stays open through the end of
+ *   (UTC or Pacific) or noon UTC is a date-only deadline and stays open through the end of
  *   that day in Pacific time;
  * - it has no deadline, is not marked ongoing, and nobody has posted, republished
  *   or re-confirmed it at its source for NO_DEADLINE_TTL_DAYS.
@@ -43,12 +43,13 @@ const pendingRemoval = { jobs: new Set<string>(), funding: new Set<string>() };
 /** When a deadline stops accepting applications. Mirrors deadlineCutoff in $lib/utils/deadline. */
 export function deadlineCutoffSql(deadline: Expr): SQL<Date> {
 	// A date-only deadline is stored at midnight of its calendar date, in UTC on
-	// the server or in Pacific time from a local machine. Read the calendar date in
+	// the server or in Pacific time from a local machine, or at noon UTC by older
+	// CSV imports. Read the calendar date in
 	// the zone it was stored in, then close at the end of that date in Pacific time.
 	const endOfPacificDay = (calendarDate: SQL) =>
 		sql`((${calendarDate} + 1)::timestamp at time zone ${SITE_TIME_ZONE})`;
 	return sql<Date>`case
-		when ${deadline} = date_trunc('day', ${deadline}, 'UTC')
+		when ${deadline} - date_trunc('day', ${deadline}, 'UTC') in (interval '0 hours', interval '12 hours')
 			then ${endOfPacificDay(sql`(${deadline} at time zone 'UTC')::date`)}
 		when ${deadline} = date_trunc('day', ${deadline}, ${SITE_TIME_ZONE})
 			then ${endOfPacificDay(sql`(${deadline} at time zone ${SITE_TIME_ZONE})::date`)}
@@ -172,19 +173,31 @@ async function runSweep(options: { now?: Date; database?: DbExecutor }): Promise
 		// and checked again on the next sweep.
 		const pending = pendingReindex[scope];
 		const toReindex = [...new Set([...pending, ...ids])];
+		let stale: string[] = [];
 		try {
-			const recheck =
+			const outcome =
 				scope === 'jobs'
 					? await (await import('$lib/server/jobs')).reindexPublishedJobs(toReindex, database)
 					: await (
 							await import('$lib/server/funding')
 						).reindexPublishedFunding(toReindex, database);
+			stale = outcome.stale;
+			if (outcome.error) throw outcome.error;
 			pending.clear();
-			for (const id of recheck) pending.add(id);
 		} catch (error) {
 			result.searchErrors += 1;
 			for (const id of toReindex) pending.add(id);
 			console.error(`[content-expiry] could not re-add republished ${scope} to search`, error);
+		}
+		if (stale.length === 0) return;
+		// Remove the ones unpublished during the re-add. This lands after their add.
+		for (const id of stale) pending.add(id);
+		try {
+			await removeDocuments(scope, stale);
+		} catch (error) {
+			result.searchErrors += 1;
+			for (const id of stale) pendingRemoval[scope].add(id);
+			console.error(`[content-expiry] could not remove unpublished ${scope} from search`, error);
 		}
 	};
 

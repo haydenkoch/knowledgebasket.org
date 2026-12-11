@@ -9,9 +9,16 @@
  * restarts send it once. If every send fails, the claim is released and the
  * next check tries again.
  */
-import { and, asc, count, eq, gte, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, gte, inArray, isNull, like, or, sql } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
-import { importedCandidates, siteSettings, sources, user } from '$lib/server/db/schema';
+import {
+	canonicalRecords,
+	importedCandidates,
+	mergeHistory,
+	siteSettings,
+	sources,
+	user
+} from '$lib/server/db/schema';
 import { PRIVILEGED_ROLES } from '$lib/server/access-control';
 import { resolveRuntimeOrigin } from '$lib/server/runtime-config';
 import { SITE_TIME_ZONE, zonedParts, zonedTime } from '$lib/utils/deadline';
@@ -133,17 +140,23 @@ export async function buildReviewDigest(
 		.orderBy(asc(importedCandidates.importedAt), asc(importedCandidates.id))
 		.limit(ITEM_LIMIT);
 
+	// Count from merge history, which reviews never rewrite: a reviewer can later
+	// approve or archive an auto-approved candidate, which changes its status.
+	// approveCandidate records automatic publications with no reviewer and an
+	// "Auto-approved by source-ops" note.
 	const autoCounts = await database
-		.select({ coil: importedCandidates.coil, total: count() })
-		.from(importedCandidates)
+		.select({ coil: canonicalRecords.coil, total: count() })
+		.from(mergeHistory)
+		.innerJoin(canonicalRecords, eq(canonicalRecords.id, mergeHistory.canonicalRecordId))
 		.where(
 			and(
-				eq(importedCandidates.status, 'auto_approved'),
-				gte(importedCandidates.reviewedAt, periodStart),
-				sql`${importedCandidates.reviewedAt} < ${periodEnd.toISOString()}::timestamptz`
+				isNull(mergeHistory.mergedBy),
+				like(mergeHistory.notes, 'Auto-approved by source-ops%'),
+				gte(mergeHistory.mergedAt, periodStart),
+				sql`${mergeHistory.mergedAt} < ${periodEnd.toISOString()}::timestamptz`
 			)
 		)
-		.groupBy(importedCandidates.coil);
+		.groupBy(canonicalRecords.coil);
 
 	const sourceRows = await database
 		.select({

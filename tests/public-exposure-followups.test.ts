@@ -130,11 +130,41 @@ describe('search index drops content that is no longer public', () => {
 		const keeper = { id: 'keeper', title: 'Keeper', status: 'published', unlisted: false };
 		mocks.selectResults = [[keeper], [{ id: 'dupe-1' }, { id: 'dupe-2' }], [keeper]];
 
-		await mergeEvents('keeper', ['dupe-1', 'dupe-2']);
+		const result = await mergeEvents('keeper', ['dupe-1', 'dupe-2']);
 
+		expect(result).toMatchObject({ event: { id: 'keeper' }, searchSynced: true });
 		expect(mocks.removeDocument).toHaveBeenCalledWith('events', 'dupe-1');
 		expect(mocks.removeDocument).toHaveBeenCalledWith('events', 'dupe-2');
 		expect(mocks.indexEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 'keeper' }));
+	});
+
+	it('reports a committed merge as successful when search sync fails', async () => {
+		const keeper = { id: 'keeper', title: 'Keeper', status: 'published', unlisted: false };
+		mocks.selectResults = [[keeper], [{ id: 'dupe-1' }, { id: 'dupe-2' }], [keeper]];
+		mocks.removeDocument.mockRejectedValueOnce(new Error('Meilisearch unavailable'));
+		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.doMock('$lib/server/events', async (importOriginal) => importOriginal());
+
+		const { actions } = await import('../src/routes/admin/events/duplicates/+page.server');
+		const body = new FormData();
+		body.set('keeperId', 'keeper');
+		body.append('mergeIds', 'dupe-1');
+		body.append('mergeIds', 'dupe-2');
+
+		const result = await actions.merge({
+			request: new Request('http://localhost/admin/events/duplicates', { method: 'POST', body })
+		} as never);
+
+		expect(result).toMatchObject({ success: true, warning: expect.stringContaining('Reindex') });
+		// A failed step does not stop the remaining sync steps.
+		expect(mocks.removeDocument).toHaveBeenCalledWith('events', 'dupe-2');
+		expect(mocks.indexEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 'keeper' }));
+		expect(consoleError).toHaveBeenCalledWith(
+			'[events] Search sync failed after merging duplicates',
+			expect.any(Error)
+		);
+		consoleError.mockRestore();
+		vi.doUnmock('$lib/server/events');
 	});
 
 	it('leaves unlisted items out of a full reindex', async () => {

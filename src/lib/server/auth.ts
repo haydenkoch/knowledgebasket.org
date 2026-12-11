@@ -77,7 +77,7 @@ export const auth = betterAuth({
 	user: {
 		changeEmail: {
 			enabled: true,
-			sendChangeEmailVerification: async ({ user, newEmail, url }) => {
+			sendChangeEmailConfirmation: async ({ user, newEmail, url }) => {
 				await sendMail({
 					to: user.email,
 					subject: 'Confirm your new Knowledge Basket email',

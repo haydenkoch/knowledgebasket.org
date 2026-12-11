@@ -100,6 +100,7 @@ pnpm auth:schema
 Notes:
 
 - `pnpm db:seed` now runs the launch-data seed: events, non-event coils, and source registry seeds when the shared source seed file is available.
+- `pnpm auth:schema` writes better-auth's generated tables to `.svelte-kit/auth.schema.generated.ts` for comparison. Copy any changes into `src/lib/server/db/auth.schema.ts` by hand: that file also holds app-owned profile columns the generator does not know about.
 - `pnpm db:seed:events` runs the legacy events CSV seed only.
 - `pnpm db:seed:coils` seeds Funding, Red Pages, Jobs, and Toolbox sample content.
 - `pnpm db:seed:sources` seeds the source registry from shared `seed-sources.json` data when that file is present in the linked data repo.

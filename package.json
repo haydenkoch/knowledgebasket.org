@@ -44,7 +44,7 @@
 		"@lucide/svelte": "^1.7.0",
 		"@playwright/test": "^1.59.1",
 		"@sveltejs/adapter-node": "^5.3.3",
-		"@sveltejs/kit": "^2.50.2",
+		"@sveltejs/kit": "^2.70.4",
 		"@sveltejs/vite-plugin-svelte": "^6.2.4",
 		"@tailwindcss/forms": "^0.5.11",
 		"@tailwindcss/typography": "^0.5.19",
@@ -73,7 +73,7 @@
 		"prettier-plugin-svelte": "^3.4.1",
 		"prettier-plugin-tailwindcss": "^0.7.2",
 		"sharp": "^0.33.5",
-		"svelte": "^5.51.0",
+		"svelte": "^5.60.2",
 		"svelte-check": "^4.4.2",
 		"svelte-sonner": "^1.1.0",
 		"sveltekit-superforms": "^2.30.0",
@@ -85,8 +85,8 @@
 		"typescript": "^5.9.3",
 		"typescript-eslint": "^8.54.0",
 		"vaul-svelte": "1.0.0-next.7",
-		"vite": "^7.3.1",
-		"vitest": "^3.2.4"
+		"vite": "^7.3.8",
+		"vitest": "^3.2.7"
 	},
 	"dependencies": {
 		"@aws-sdk/client-s3": "^3.1024.0",
@@ -97,18 +97,18 @@
 		"@sentry/sveltekit": "^10.47.0",
 		"cheerio": "^1.2.0",
 		"csv-parse": "^6.2.1",
-		"fast-xml-parser": "^5.5.9",
+		"fast-xml-parser": "^5.12.1",
 		"mapbox-gl": "^3.19.1",
 		"meilisearch": "^0.55.0",
 		"node-ical": "^0.25.5",
 		"nodemailer": "^8.0.4",
 		"pdfjs-dist": "^5.6.205",
 		"posthog-js": "^1.364.7",
-		"sanitize-html": "^2.17.2",
+		"sanitize-html": "^2.18.2",
 		"site": "link:",
 		"svelte-dnd-action": "^0.9.69",
 		"temporal-polyfill": "^0.3.2",
-		"tinymce": "^8.3.2",
+		"tinymce": "^8.11.1",
 		"xlsx": "^0.18.5"
 	}
 }

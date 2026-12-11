@@ -1,6 +1,6 @@
 {
-  "id": "77d75881-9e51-4344-9cc5-0df644b588c6",
-  "prevId": "8179e9e4-6fd8-48b7-b98f-d0373829423b",
+  "id": "2e3632ae-662c-48f6-98b1-8dfcde6ff1ee",
+  "prevId": "b9d32b6d-2af3-4505-ac70-145b9ce32c48",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2069,6 +2069,18 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_confirmed_at": {
+          "name": "last_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -3024,6 +3036,19 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "open_until_filled": {
+          "name": "open_until_filled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "last_confirmed_at": {
+          "name": "last_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -5395,11 +5420,17 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "source_content_hash": {
+          "name": "source_content_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
-        "imported_candidates_source_item_active_unique": {
-          "name": "imported_candidates_source_item_active_unique",
+        "imported_candidates_source_item_open_unique": {
+          "name": "imported_candidates_source_item_open_unique",
           "columns": [
             {
               "expression": "source_id",
@@ -5415,13 +5446,13 @@
             }
           ],
           "isUnique": true,
-          "where": "\"imported_candidates\".\"source_item_id\" is not null and \"imported_candidates\".\"status\" not in ('rejected', 'archived')",
+          "where": "\"imported_candidates\".\"source_item_id\" is not null and \"imported_candidates\".\"status\" in ('pending_review', 'needs_info')",
           "concurrently": false,
           "method": "btree",
           "with": {}
         },
-        "imported_candidates_fingerprint_active_unique": {
-          "name": "imported_candidates_fingerprint_active_unique",
+        "imported_candidates_fingerprint_open_unique": {
+          "name": "imported_candidates_fingerprint_open_unique",
           "columns": [
             {
               "expression": "coil",
@@ -5437,7 +5468,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"imported_candidates\".\"content_fingerprint\" is not null and \"imported_candidates\".\"status\" not in ('rejected', 'archived')",
+          "where": "\"imported_candidates\".\"content_fingerprint\" is not null and \"imported_candidates\".\"status\" in ('pending_review', 'needs_info')",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -6491,6 +6522,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "content_hash": {
+          "name": "content_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -7366,6 +7403,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'[]'::jsonb"
+        },
+        "auto_apply_updates": {
+          "name": "auto_apply_updates",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {

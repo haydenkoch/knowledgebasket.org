@@ -422,8 +422,8 @@ async function waitForTask(client: MeiliSearch, task: EnqueuedTaskLike, label: s
 			: typeof task.uid === 'number'
 				? task.uid
 				: null;
-	if (taskUid === null) return;
-	await withTimeout(client.tasks.waitForTask(taskUid), `${label} task`);
+	if (taskUid === null) return null;
+	return await withTimeout(client.tasks.waitForTask(taskUid), `${label} task`);
 }
 
 export type SearchDoc = {
@@ -707,7 +707,10 @@ export async function removeDocuments(scope: SearchIndexScope, docIds: string[])
 	if (!client) return;
 	const index = client.index(INDEXES[scope]);
 	const task = await withTimeout(index.deleteDocuments(docIds), `${scope} delete documents`);
-	await waitForTask(client, task, `${scope} delete documents`);
+	const done = await waitForTask(client, task, `${scope} delete documents`);
+	if (done && done.status !== 'succeeded') {
+		throw new Error(`${scope} delete documents task ${done.status}`);
+	}
 }
 
 export async function searchIndex(

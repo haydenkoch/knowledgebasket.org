@@ -29,6 +29,7 @@ export const actions = {
 		const item = await getJobBySlug(params.slug, locals.user.id);
 		if (!item || !canViewItemDetail(item, locals.user))
 			return fail(404, { error: 'Job not found.' });
+		if (item.status === 'closed') return fail(409, { error: 'This job is closed.' });
 		const interested = await toggleJobInterest(item.id, locals.user.id);
 		return { success: true, interested };
 	}

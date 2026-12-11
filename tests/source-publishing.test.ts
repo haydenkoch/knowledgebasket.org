@@ -47,6 +47,47 @@ describe('event dates', () => {
 			expect(result.errors[0]?.message).toBe('The source lists no date for this event');
 		}
 	});
+
+	it('lets a detail page supply the date, and drops events still undated after it', async () => {
+		vi.stubEnv('DATABASE_URL', process.env.DATABASE_URL ?? 'postgres://unused');
+		const { dropUndatedEvents } = await import('../src/lib/server/ingestion/pipeline');
+		const { enrichNormalizedRecords } =
+			await import('../src/lib/server/ingestion/detail-enrichment');
+		const config = { detailEnrichment: { enabled: true, fetchFrom: 'sourceItemUrl' } };
+		const items = ['dated', 'undated'].map((id) => ({
+			fields: { title: id, url: `https://example.com/${id}` },
+			sourceItemId: id,
+			sourceItemUrl: `https://example.com/${id}`
+		}));
+		const normalized = await htmlSelectorAdapter.normalize(items, 'events', config);
+		expect(normalized.errors).toEqual([]);
+		expect(
+			normalized.records.map((record) => record.coil === 'events' && record.start_date)
+		).toEqual(['', '']);
+
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => ({
+				ok: true,
+				status: 200,
+				text: async () =>
+					url.endsWith('/dated')
+						? '<html><body><div class="tribe-events-content">Date: 2026-05-10</div></body></html>'
+						: '<html><body><div class="tribe-events-content">No date here.</div></body></html>'
+			}))
+		);
+		const enrichment = await enrichNormalizedRecords(config, items, normalized.records);
+		const result = dropUndatedEvents(items, enrichment);
+		expect(result.sourceItems.map((item) => item.sourceItemId)).toEqual(['dated']);
+		expect(result.enrichment.records).toHaveLength(1);
+		expect(result.enrichment.records[0]).toMatchObject({ start_date: '2026-05-10T07:00:00.000Z' });
+		expect(result.enrichment.diagnostics).toHaveLength(1);
+		expect(result.errors).toEqual([
+			expect.objectContaining({ itemIndex: 1, message: 'The source lists no date for this event' })
+		]);
+		vi.unstubAllGlobals();
+		vi.unstubAllEnvs();
+	});
 });
 
 describe('normalizing items', () => {

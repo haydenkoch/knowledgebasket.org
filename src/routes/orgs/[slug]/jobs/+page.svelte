@@ -42,6 +42,19 @@
 						>
 					</Field.Field>
 				</div>
+				<label class="flex cursor-pointer items-center gap-2 text-sm">
+					<input
+						type="checkbox"
+						name="openUntilFilled"
+						value="true"
+						class="h-4 w-4 rounded border-input"
+					/>
+					Open until filled
+				</label>
+				<p class="text-xs text-muted-foreground">
+					Jobs with a deadline close after it passes. Without one they close 60 days after posting,
+					unless they are open until filled.
+				</p>
 				<Field.Field>
 					<Field.Label for="applyUrl">Apply URL</Field.Label>
 					<Field.Content><Input id="applyUrl" name="applyUrl" type="url" /></Field.Content>

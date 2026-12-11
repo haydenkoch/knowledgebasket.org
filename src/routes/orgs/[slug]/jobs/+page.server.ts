@@ -37,6 +37,7 @@ export const actions: Actions = {
 			organizationId: context.organization.id,
 			applyUrl: formData.get('applyUrl')?.toString().trim() || null,
 			applicationDeadline: parseDateValue(formData, 'applicationDeadline'),
+			openUntilFilled: formData.has('openUntilFilled'),
 			location: formData.get('location')?.toString().trim() || null,
 			status: 'pending',
 			source: 'organization_workspace',

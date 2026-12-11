@@ -123,7 +123,7 @@ Relevant external references:
 3. Discovers feed/list/API items
 4. Normalizes records into a shared multi-coil shape
 5. Runs shared detail enrichment, structured extraction, link classification, and image discovery
-6. Optionally runs AI enrichment with `gpt-5-mini` when `OPENAI_API_KEY` is configured and the record looks incomplete or conflicted
+6. Optionally runs AI enrichment through OpenAI or Claude when an AI provider is configured and the record looks incomplete or conflicted
 7. Runs entity matching, quality flagging, and dedupe checks
 8. Returns staged preview data without writing source-op rows
 
@@ -274,7 +274,21 @@ This path:
 
 ### Optional AI enrichment
 
-If `OPENAI_API_KEY` is set, the pipeline can run an `ai_enrich` stage using `gpt-5-mini` through the OpenAI Responses API with strict JSON schema output.
+When an AI provider is configured, the pipeline runs an `ai_enrich` stage with structured JSON output. Calls go through `src/lib/server/llm`, which supports two providers:
+
+- OpenAI, through the Responses API with a strict JSON schema. The default model is `gpt-5-mini`, or `OPENAI_INGESTION_MODEL` if set.
+- Claude, through `@anthropic-ai/sdk` with structured outputs. The default model is `claude-haiku-5-5`; `claude-sonnet-5-5` suits harder sources.
+
+How the provider is chosen, first match wins:
+
+1. `aiEnrichment.provider` in the source's adapter config (`openai` or `anthropic`)
+2. `LLM_PROVIDER` (`openai`, `anthropic`, or `none` to turn AI off everywhere)
+3. the prefix of the configured model (`claude-…` or `gpt-…`)
+4. whichever key is set, `OPENAI_API_KEY` first, then `ANTHROPIC_API_KEY`
+
+The model comes from `aiEnrichment.model`, then `LLM_MODEL`, then the provider default. A model that belongs to the other provider is ignored.
+
+Each call has a 60-second timeout, which covers reading the reply, and up to three attempts. Rate limits, timeouts, dropped connections and server errors are retried with backoff. A `retry-after` of up to a minute is waited out in full; a longer one fails the call. A reply that doesn't match the schema is retried once. Refusals, truncated replies and other client errors are not retried. A failed record keeps its deterministic data, and the error shows on the run's `ai_enrich` stage.
 
 Current behavior:
 
@@ -283,7 +297,9 @@ Current behavior:
 - it stores flexible facts in `imported_candidates.extracted_facts`
 - it can fill safe gaps such as `cost`, parsed city/state/ZIP, or organizer/provider names
 - it does not silently overwrite conflicting dates or other high-risk fields; those become conflicts and quality flags instead
-- per-source adapter config can tune `aiEnrichment.enabled`, `aiEnrichment.model`, `aiEnrichment.maxRecordsPerRun`, and `aiEnrichment.minDescriptionLength`
+- a link that only AI supplied, such as a registration URL, gets an `ai_suggested_link` flag. Like an AI-found conflict, the flag keeps the item out of automatic publishing, even from a trusted source
+- source content is passed to the model as data, and suggested links must be `http` or `https`
+- per-source adapter config can tune `aiEnrichment.enabled`, `aiEnrichment.provider`, `aiEnrichment.model`, `aiEnrichment.maxRecordsPerRun`, and `aiEnrichment.minDescriptionLength`
 
 ### Retry a source immediately
 

@@ -177,6 +177,7 @@ export interface AiExtractedFacts {
 	fieldSuggestions: ExtractedFieldSuggestion[];
 	conflicts: ExtractedFieldConflict[];
 	notes: string[];
+	provider?: string | null;
 	model?: string | null;
 }
 

@@ -339,7 +339,9 @@ export async function ingestSource(
 						candidatesCreated += 1;
 						if (candidate.dedupe.result === 'update') updatesQueued += 1;
 					}
-					if (written.id && shouldAutoApproveCandidate(source, candidate, options)) {
+					// A retry is judged on the saved item, which is what gets published.
+					const judged = queued ? candidate : persistedForApproval(candidate, written.persisted);
+					if (written.id && judged && shouldAutoApproveCandidate(source, judged, options)) {
 						const approved = await approveCandidate(written.id, null, {
 							reviewNotes: 'Auto-approved by source-ops scheduler',
 							allowAmbiguous: false,
@@ -773,7 +775,35 @@ type CandidateWrite = {
 	outcome: 'created' | 'refreshed' | 'unchanged' | 'skipped';
 	/** The open item's review state, when the outcome is unchanged. */
 	status?: (typeof importedCandidates.$inferSelect)['status'];
+	/** The open item as saved, when the outcome is unchanged. */
+	persisted?: PersistedCandidate;
 };
+
+type PersistedCandidate = Pick<
+	typeof importedCandidates.$inferSelect,
+	'dedupeResult' | 'matchedCanonicalId' | 'confidence' | 'qualityFlags'
+>;
+
+/**
+ * The saved item in the shape automatic approval checks. Enrichment is not part
+ * of the source hash, so this run's preview can differ from what was saved; a
+ * saved match decision that no longer agrees with this run is left to review.
+ */
+function persistedForApproval(
+	candidate: PreviewCandidate,
+	persisted: PersistedCandidate | undefined
+): PreviewCandidate | null {
+	if (!persisted) return null;
+	if (persisted.dedupeResult !== candidate.dedupe.result) return null;
+	if (persisted.matchedCanonicalId !== (candidate.dedupe.match?.canonicalRecordId ?? null)) {
+		return null;
+	}
+	return {
+		...candidate,
+		confidence: persisted.confidence as PreviewCandidate['confidence'],
+		qualityFlags: persisted.qualityFlags as PreviewCandidate['qualityFlags']
+	};
+}
 
 async function upsertImportedCandidate(
 	source: SourceRecord,
@@ -783,7 +813,7 @@ async function upsertImportedCandidate(
 	const existing = await findOpenCandidate(source.id, candidate);
 	if (existing && existing.sourceContentHash === candidate.sourceContentHash) {
 		// Same version is already waiting; leave its review state alone.
-		return { id: existing.id, outcome: 'unchanged', status: existing.status };
+		return { id: existing.id, outcome: 'unchanged', status: existing.status, persisted: existing };
 	}
 	if (
 		existing &&
@@ -804,7 +834,7 @@ async function upsertImportedCandidate(
 					inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
 				)
 			);
-		return { id: existing.id, outcome: 'unchanged', status: existing.status };
+		return { id: existing.id, outcome: 'unchanged', status: existing.status, persisted: existing };
 	}
 	// A version a reviewer rejected never replaces anything, even when the
 	// source reverts to it while a later version is waiting.
@@ -905,7 +935,11 @@ async function findOpenCandidate(sourceId: string, candidate: PreviewCandidate) 
 			id: importedCandidates.id,
 			status: importedCandidates.status,
 			sourceContentHash: importedCandidates.sourceContentHash,
-			contentFingerprint: importedCandidates.contentFingerprint
+			contentFingerprint: importedCandidates.contentFingerprint,
+			dedupeResult: importedCandidates.dedupeResult,
+			matchedCanonicalId: importedCandidates.matchedCanonicalId,
+			confidence: importedCandidates.confidence,
+			qualityFlags: importedCandidates.qualityFlags
 		})
 		.from(importedCandidates)
 		.where(

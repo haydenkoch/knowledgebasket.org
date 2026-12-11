@@ -285,6 +285,30 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (data
 		expect(rows.map((row) => row.status)).toEqual(['auto_approved', 'needs_info']);
 	});
 
+	it('judges a retried automatic approval on the saved item, not this run', async () => {
+		const source = await insertFundingSource('auto-retry-flagged');
+		await database
+			.update(schema.sources)
+			.set({ autoApprove: true, reviewRequired: false, confidenceScore: 5 })
+			.where(eq(schema.sources.id, source.id));
+		feeds.set(source.fetchUrl, [grant('l', 'Flagged when queued.')]);
+		await pipeline.ingestSource(source.id);
+		const [queued] = await candidatesOf(source.id);
+		// An earlier enrichment found a conflict this run's preview does not.
+		await database
+			.update(schema.importedCandidates)
+			.set({
+				qualityFlags: [
+					{ code: 'ai_detected_conflict', severity: 'warning', message: 'Dates disagree' }
+				]
+			})
+			.where(eq(schema.importedCandidates.id, queued!.id));
+
+		const retried = await pipeline.ingestSource(source.id, { enableAutoApprove: true });
+		expect(retried.autoApprovedCount).toBe(0);
+		expect((await candidatesOf(source.id))[0]!.status).toBe('pending_review');
+	});
+
 	it('keeps the review state of items queued before change detection', async () => {
 		const source = await insertFundingSource('legacy-open');
 		feeds.set(source.fetchUrl, [grant('d', 'Waiting for review.')]);

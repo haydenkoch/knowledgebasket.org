@@ -34,6 +34,11 @@ type Expr = SQLWrapper;
  * memory and retried by the next sweep; reindexPublished* skips any no longer published.
  */
 const pendingReindex = { jobs: new Set<string>(), funding: new Set<string>() };
+/**
+ * Closed listings whose search removal failed. Retried by every sweep until one
+ * succeeds, so an outage longer than the removal window does not strand them.
+ */
+const pendingRemoval = { jobs: new Set<string>(), funding: new Set<string>() };
 
 /** When a deadline stops accepting applications. Mirrors deadlineCutoff in $lib/utils/deadline. */
 export function deadlineCutoffSql(deadline: Expr): SQL<Date> {
@@ -52,7 +57,8 @@ export function deadlineCutoffSql(deadline: Expr): SQL<Date> {
 }
 
 function lastSeenPlusTtlSql(cols: { publishedAt: Expr; lastConfirmedAt: Expr; createdAt: Expr }) {
-	return sql`(greatest(${cols.publishedAt}, ${cols.lastConfirmedAt}, ${cols.createdAt}) + ${sql.raw(`interval '${NO_DEADLINE_TTL_DAYS} days'`)})`;
+	// Elapsed hours, not calendar days, so the result does not depend on the session time zone.
+	return sql`(greatest(${cols.publishedAt}, ${cols.lastConfirmedAt}, ${cols.createdAt}) + ${sql.raw(`interval '${NO_DEADLINE_TTL_DAYS * 24} hours'`)})`;
 }
 
 export type JobExpiryColumns = {
@@ -114,23 +120,108 @@ export type SweepResult = {
 	searchErrors: number;
 };
 
+let sweepQueue: Promise<unknown> = Promise.resolve();
+
 /**
  * Close every published job and funding listing whose time is up. Each table is
  * closed by one UPDATE guarded on status = 'published', so concurrent sweeps and
- * editor saves cannot double-close or reopen a row.
+ * editor saves cannot double-close or reopen a row. Sweeps in one process run
+ * one at a time so they do not race over the pending re-index list.
  */
-export async function sweepExpiredListings(
+export function sweepExpiredListings(
 	options: { now?: Date; database?: DbExecutor } = {}
 ): Promise<SweepResult> {
+	const run = sweepQueue.then(() => runSweep(options));
+	sweepQueue = run.catch(() => {});
+	return run;
+}
+
+async function runSweep(options: { now?: Date; database?: DbExecutor }): Promise<SweepResult> {
 	const database = options.database ?? db;
 	const now = sql`${(options.now ?? new Date()).toISOString()}::timestamptz`;
+	const result: SweepResult = { jobs: [], funding: [], searchErrors: 0 };
+	let failure: unknown = null;
+
+	// Remove closed listings from search. Read the ids back from the database
+	// rather than trusting the UPDATE's result, so a listing an editor reopened in
+	// the meantime is left alone, and keep re-sending removals for a day so a
+	// failed one is retried on the next sweep.
+	const since = new Date((options.now ?? new Date()).getTime() - SEARCH_REMOVAL_RETRY_MS);
+	const unindex = async (
+		scope: 'jobs' | 'funding',
+		table: typeof jobsTable | typeof fundingTable
+	) => {
+		const rows = await database
+			.select({ id: table.id })
+			.from(table)
+			.where(and(eq(table.status, 'closed'), gte(table.updatedAt, since)));
+		const ids = [...new Set([...pendingRemoval[scope], ...rows.map((row) => row.id)])];
+		try {
+			await removeDocuments(scope, ids);
+			pendingRemoval[scope].clear();
+		} catch (error) {
+			result.searchErrors += 1;
+			for (const id of ids) pendingRemoval[scope].add(id);
+			console.error(`[content-expiry] could not remove closed ${scope} from search`, error);
+		}
+		// An editor may have republished and indexed one of these after the read
+		// above, and the removal just deleted it again. Re-add any that are now
+		// published. Search applies an index's tasks in the order they arrive, so the
+		// re-add lands after the removal even when the removal timed out or failed
+		// here. Ids whose re-add fails, or that were unpublished during it, are kept
+		// and checked again on the next sweep.
+		const pending = pendingReindex[scope];
+		const toReindex = [...new Set([...pending, ...ids])];
+		try {
+			const recheck =
+				scope === 'jobs'
+					? await (await import('$lib/server/jobs')).reindexPublishedJobs(toReindex, database)
+					: await (
+							await import('$lib/server/funding')
+						).reindexPublishedFunding(toReindex, database);
+			pending.clear();
+			for (const id of recheck) pending.add(id);
+		} catch (error) {
+			result.searchErrors += 1;
+			for (const id of toReindex) pending.add(id);
+			console.error(`[content-expiry] could not re-add republished ${scope} to search`, error);
+		}
+	};
+
+	// A closed listing's detail page stays public only if it has a publish date;
+	// older published rows may lack one, so closing fills it from createdAt.
+	// Each table closes and cleans up search on its own, so a failure in one does
+	// not hold back the other. The first failure is rethrown at the end.
+	const closeScope = async (
+		scope: 'jobs' | 'funding',
+		table: typeof jobsTable | typeof fundingTable,
+		close: () => Promise<{ id: string }[]>
+	) => {
+		try {
+			result[scope] = (await close()).map((row) => row.id);
+		} catch (error) {
+			failure ??= error;
+		}
+		try {
+			await unindex(scope, table);
+		} catch (error) {
+			failure ??= error;
+		}
+	};
 
 	const jobClosesAt = jobClosesAtSql(jobColumns);
-	const closedJobs = await database
-		.update(jobsTable)
-		.set({ status: 'closed', closedAt: jobClosesAt, updatedAt: now })
-		.where(and(eq(jobsTable.status, 'published'), sql`${jobClosesAt} <= ${now}`))
-		.returning({ id: jobsTable.id });
+	await closeScope('jobs', jobsTable, () =>
+		database
+			.update(jobsTable)
+			.set({
+				status: 'closed',
+				closedAt: jobClosesAt,
+				publishedAt: sql`coalesce(${jobsTable.publishedAt}, ${jobsTable.createdAt})`,
+				updatedAt: now
+			})
+			.where(and(eq(jobsTable.status, 'published'), sql`${jobClosesAt} <= ${now}`))
+			.returning({ id: jobsTable.id })
+	);
 
 	const fundingClosesAt = fundingClosesAtSql({
 		deadline: fundingTable.deadline,
@@ -140,59 +231,21 @@ export async function sweepExpiredListings(
 		createdAt: fundingTable.createdAt,
 		now
 	});
-	const closedFunding = await database
-		.update(fundingTable)
-		.set({ status: 'closed', closedAt: fundingClosesAt, updatedAt: now })
-		.where(and(eq(fundingTable.status, 'published'), sql`${fundingClosesAt} <= ${now}`))
-		.returning({ id: fundingTable.id });
+	await closeScope('funding', fundingTable, () =>
+		database
+			.update(fundingTable)
+			.set({
+				status: 'closed',
+				closedAt: fundingClosesAt,
+				publishedAt: sql`coalesce(${fundingTable.publishedAt}, ${fundingTable.createdAt})`,
+				updatedAt: now
+			})
+			.where(and(eq(fundingTable.status, 'published'), sql`${fundingClosesAt} <= ${now}`))
+			.returning({ id: fundingTable.id })
+	);
 
-	// Remove closed listings from search. Read the ids back from the database
-	// rather than trusting the UPDATE's result, so a listing an editor reopened in
-	// the meantime is left alone, and keep re-sending removals for a day so a
-	// failed one is retried on the next sweep.
-	const since = new Date((options.now ?? new Date()).getTime() - SEARCH_REMOVAL_RETRY_MS);
-	let searchErrors = 0;
-	const unindex = async (
-		scope: 'jobs' | 'funding',
-		table: typeof jobsTable | typeof fundingTable
-	) => {
-		const rows = await database
-			.select({ id: table.id })
-			.from(table)
-			.where(and(eq(table.status, 'closed'), gte(table.updatedAt, since)));
-		const ids = rows.map((row) => row.id);
-		try {
-			await removeDocuments(scope, ids);
-		} catch (error) {
-			searchErrors += 1;
-			console.error(`[content-expiry] could not remove closed ${scope} from search`, error);
-			return;
-		}
-		// An editor may have republished and indexed one of these after the read
-		// above, and the removal just deleted it again. Re-add any that are now
-		// published. A republish committed after this read indexes after the removal.
-		// Ids whose re-add fails are kept and retried on the next sweep.
-		const pending = pendingReindex[scope];
-		const toReindex = [...new Set([...pending, ...ids])];
-		try {
-			if (scope === 'jobs')
-				await (await import('$lib/server/jobs')).reindexPublishedJobs(toReindex, database);
-			else await (await import('$lib/server/funding')).reindexPublishedFunding(toReindex, database);
-			pending.clear();
-		} catch (error) {
-			searchErrors += 1;
-			for (const id of toReindex) pending.add(id);
-			console.error(`[content-expiry] could not re-add republished ${scope} to search`, error);
-		}
-	};
-	await unindex('jobs', jobsTable);
-	await unindex('funding', fundingTable);
-
-	return {
-		jobs: closedJobs.map((row) => row.id),
-		funding: closedFunding.map((row) => row.id),
-		searchErrors
-	};
+	if (failure) throw failure;
+	return result;
 }
 
 /**

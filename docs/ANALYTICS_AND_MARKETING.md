@@ -29,7 +29,7 @@ The app does not send arbitrary form bodies, rich text, search bodies that look 
 
 ### Event inventory
 
-Current event helpers live in [src/lib/analytics/events.ts](/Users/hayden/Desktop/kb/site/src/lib/analytics/events.ts).
+Current event helpers live in [src/lib/insights/events.ts](../src/lib/insights/events.ts).
 
 - `content_viewed`
 - `save_clicked`
@@ -47,11 +47,11 @@ Current event helpers live in [src/lib/analytics/events.ts](/Users/hayden/Deskto
 - `job_interest_changed`
 - `notification_preferences_saved`
 
-For the full property list, see [src/lib/analytics/catalog.ts](/Users/hayden/Desktop/kb/site/src/lib/analytics/catalog.ts).
+For the full property list, see [src/lib/insights/catalog.ts](../src/lib/insights/catalog.ts).
 
 ## Marketing email readiness
 
-Reusable email builders now live in [src/lib/server/marketing-email.ts](/Users/hayden/Desktop/kb/site/src/lib/server/marketing-email.ts).
+Reusable email builders now live in [src/lib/server/marketing-email.ts](../src/lib/server/marketing-email.ts).
 
 Available helpers:
 
@@ -67,7 +67,7 @@ Each helper returns:
 - `html`
 - `text`
 
-`sendMail(...)` in [src/lib/server/email.ts](/Users/hayden/Desktop/kb/site/src/lib/server/email.ts) now accepts the optional `text` part as well.
+`sendMail(...)` in [src/lib/server/email.ts](../src/lib/server/email.ts) now accepts the optional `text` part as well.
 
 ## How to make a new template
 

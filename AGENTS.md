@@ -4,6 +4,9 @@
 - **Package Manager**: pnpm
 - **Add-ons**: prettier, eslint, tailwindcss, mcp
 
+Ship schema changes as [reviewed migrations](docs/DATABASE_MIGRATIONS.md).
+Railway runs `pnpm db:migrate` before starting the web service. Use `pnpm db:push` only on disposable local databases.
+
 ---
 
 You are able to use the Svelte MCP server, where you have access to comprehensive Svelte 5 and SvelteKit documentation. Here's how to use the available tools effectively:

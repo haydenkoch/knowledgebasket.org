@@ -181,6 +181,30 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('review digest (database)', ()
 				})
 			])
 			.returning({ id: schema.importedCandidates.id });
+		// Automatic publications are counted from merge history. The first was
+		// later approved by a reviewer, which must not drop it from the count.
+		const [canonical] = await tx
+			.insert(schema.canonicalRecords)
+			.values({ coil: 'jobs', publishedRecordId: crypto.randomUUID(), canonicalTitle: tag })
+			.returning({ id: schema.canonicalRecords.id });
+		await tx
+			.update(schema.importedCandidates)
+			.set({ status: 'approved' })
+			.where(eq(schema.importedCandidates.id, rows[1]!.id));
+		const merge = (candidateId: string, mergedAt: string, notes: string) => ({
+			canonicalRecordId: canonical!.id,
+			candidateId,
+			sourceId: source!.id,
+			mergeType: 'manual_merge' as const,
+			mergedAt: new Date(mergedAt),
+			notes
+		});
+		await tx.insert(schema.mergeHistory).values([
+			merge(rows[1]!.id, '1990-01-10T00:00:00Z', 'Auto-approved by source-ops scheduler'),
+			merge(rows[2]!.id, '1990-01-05T00:00:00Z', 'Auto-approved by source-ops scheduler'),
+			// A reviewer's publication whose account was later deleted.
+			merge(rows[1]!.id, '1990-01-11T00:00:00Z', 'Looks good')
+		]);
 		return { sourceId: source!.id, waitingId: rows[0]!.id };
 	};
 
@@ -207,7 +231,7 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('review digest (database)', ()
 			expect(html).toContain('Link suggested by AI');
 			expect(html).toContain(`${tag} &lt;source&gt;`);
 			expect(html).toContain(`/admin/sources/${sourceId}`);
-			// Only the item published inside the week counts.
+			// Only the automatic publication inside the week counts, even after a review.
 			expect(html).toContain('Trusted sources published 1 item without review: Jobs 1.');
 
 			await expect(digest.sendReviewDigestIfDue({ now: NOW, database: tx, send })).resolves.toEqual(

@@ -56,8 +56,6 @@ export const jobs = pgTable(
 		// Application
 		applyUrl: text('apply_url'),
 		applicationDeadline: timestamp('application_deadline', { withTimezone: true }),
-		// No deadline and no 60-day expiry: the listing stays open until an editor closes it.
-		openUntilFilled: boolean('open_until_filled').notNull().default(false),
 		applicationInstructions: text('application_instructions'),
 
 		// Indigenous priority
@@ -75,8 +73,6 @@ export const jobs = pgTable(
 		unlisted: boolean('unlisted').default(false),
 		publishedAt: timestamp('published_at', { withTimezone: true }),
 		closedAt: timestamp('closed_at', { withTimezone: true }),
-		// Last time ingestion saw this listing still live at its source.
-		lastConfirmedAt: timestamp('last_confirmed_at', { withTimezone: true }),
 		rejectedAt: timestamp('rejected_at', { withTimezone: true }),
 		rejectionReason: text('rejection_reason'),
 		adminNotes: text('admin_notes'),
@@ -87,7 +83,13 @@ export const jobs = pgTable(
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.defaultNow()
 			.$onUpdate(() => new Date())
-			.notNull()
+			.notNull(),
+
+		// Added after the baseline. Listed last to match the column order migrations produce.
+		// No deadline and no 60-day expiry: the listing stays open until an editor closes it.
+		openUntilFilled: boolean('open_until_filled').notNull().default(false),
+		// Last time ingestion saw this listing still live at its source.
+		lastConfirmedAt: timestamp('last_confirmed_at', { withTimezone: true })
 	},
 	(t) => [
 		index('jobs_status_idx').on(t.status),

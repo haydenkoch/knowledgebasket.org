@@ -109,45 +109,54 @@ export const actions: Actions = {
 			preservePublishedOnCancel: true
 		});
 
-		await updateFunding(params.id, {
-			title,
-			slug: nullableString(formData, 'slug') ?? current.slug ?? undefined,
-			description: nullableString(formData, 'description'),
-			funderName,
-			organizationId: nullableString(formData, 'organizationId'),
-			fundingType: nullableString(formData, 'fundingType'),
-			fundingTypes: parseList(formData, 'fundingTypes'),
-			eligibilityType: nullableString(formData, 'eligibilityType'),
-			eligibilityTypes: parseList(formData, 'eligibilityTypes'),
-			focusAreas: parseList(formData, 'focusAreas'),
-			tags: parseList(formData, 'tags'),
-			applicationStatus: parseString(formData, 'applicationStatus') || 'open',
-			openDate: parseDateValue(formData, 'openDate'),
-			deadline: parseDateValue(formData, 'deadline'),
-			awardDate: parseDateValue(formData, 'awardDate'),
-			fundingCycleNotes: nullableString(formData, 'fundingCycleNotes'),
-			isRecurring: formData.has('isRecurring'),
-			recurringSchedule: nullableString(formData, 'recurringSchedule'),
-			amountMin: parseNumberValue(formData, 'amountMin'),
-			amountMax: parseNumberValue(formData, 'amountMax'),
-			amountDescription: nullableString(formData, 'amountDescription'),
-			fundingTerm: nullableString(formData, 'fundingTerm'),
-			matchRequired: formData.has('matchRequired'),
-			matchRequirements: nullableString(formData, 'matchRequirements'),
-			eligibleCosts: nullableString(formData, 'eligibleCosts'),
-			region: nullableString(formData, 'region'),
-			geographicRestrictions: nullableString(formData, 'geographicRestrictions'),
-			applyUrl: nullableString(formData, 'applyUrl'),
-			contactEmail: nullableString(formData, 'contactEmail'),
-			contactName: nullableString(formData, 'contactName'),
-			contactPhone: nullableString(formData, 'contactPhone'),
-			imageUrl: nullableString(formData, 'imageUrl'),
-			imageUrls: imageUrls.length > 0 ? imageUrls : null,
-			adminNotes: nullableString(formData, 'adminNotes'),
-			featured: formData.has('featured'),
-			unlisted: formData.has('unlisted'),
-			...moderationFields
-		});
+		const saved = await updateFunding(
+			params.id,
+			{
+				title,
+				slug: nullableString(formData, 'slug') ?? current.slug ?? undefined,
+				description: nullableString(formData, 'description'),
+				funderName,
+				organizationId: nullableString(formData, 'organizationId'),
+				fundingType: nullableString(formData, 'fundingType'),
+				fundingTypes: parseList(formData, 'fundingTypes'),
+				eligibilityType: nullableString(formData, 'eligibilityType'),
+				eligibilityTypes: parseList(formData, 'eligibilityTypes'),
+				focusAreas: parseList(formData, 'focusAreas'),
+				tags: parseList(formData, 'tags'),
+				applicationStatus: parseString(formData, 'applicationStatus') || 'open',
+				openDate: parseDateValue(formData, 'openDate'),
+				deadline: parseDateValue(formData, 'deadline'),
+				awardDate: parseDateValue(formData, 'awardDate'),
+				fundingCycleNotes: nullableString(formData, 'fundingCycleNotes'),
+				isRecurring: formData.has('isRecurring'),
+				recurringSchedule: nullableString(formData, 'recurringSchedule'),
+				amountMin: parseNumberValue(formData, 'amountMin'),
+				amountMax: parseNumberValue(formData, 'amountMax'),
+				amountDescription: nullableString(formData, 'amountDescription'),
+				fundingTerm: nullableString(formData, 'fundingTerm'),
+				matchRequired: formData.has('matchRequired'),
+				matchRequirements: nullableString(formData, 'matchRequirements'),
+				eligibleCosts: nullableString(formData, 'eligibleCosts'),
+				region: nullableString(formData, 'region'),
+				geographicRestrictions: nullableString(formData, 'geographicRestrictions'),
+				applyUrl: nullableString(formData, 'applyUrl'),
+				contactEmail: nullableString(formData, 'contactEmail'),
+				contactName: nullableString(formData, 'contactName'),
+				contactPhone: nullableString(formData, 'contactPhone'),
+				imageUrl: nullableString(formData, 'imageUrl'),
+				imageUrls: imageUrls.length > 0 ? imageUrls : null,
+				adminNotes: nullableString(formData, 'adminNotes'),
+				featured: formData.has('featured'),
+				unlisted: formData.has('unlisted'),
+				...moderationFields
+			},
+			undefined,
+			current.status
+		);
+		if (!saved)
+			return fail(409, {
+				error: 'This funding listing changed while you were editing. Reload and try again.'
+			});
 
 		return { success: true };
 	},

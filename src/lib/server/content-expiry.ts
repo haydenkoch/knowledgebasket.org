@@ -29,6 +29,12 @@ const SEARCH_REMOVAL_RETRY_MS = 24 * 60 * 60 * 1000;
 
 type Expr = SQLWrapper;
 
+/**
+ * Listings removed from search by a sweep whose follow-up re-index failed. Held in
+ * memory and retried by the next sweep; reindexPublished* skips any no longer published.
+ */
+const pendingReindex = { jobs: new Set<string>(), funding: new Set<string>() };
+
 /** When a deadline stops accepting applications. Mirrors deadlineCutoff in $lib/utils/deadline. */
 export function deadlineCutoffSql(deadline: Expr): SQL<Date> {
 	// A date-only deadline is stored at midnight of its calendar date, in UTC on
@@ -154,14 +160,29 @@ export async function sweepExpiredListings(
 			.select({ id: table.id })
 			.from(table)
 			.where(and(eq(table.status, 'closed'), gte(table.updatedAt, since)));
+		const ids = rows.map((row) => row.id);
 		try {
-			await removeDocuments(
-				scope,
-				rows.map((row) => row.id)
-			);
+			await removeDocuments(scope, ids);
 		} catch (error) {
 			searchErrors += 1;
 			console.error(`[content-expiry] could not remove closed ${scope} from search`, error);
+			return;
+		}
+		// An editor may have republished and indexed one of these after the read
+		// above, and the removal just deleted it again. Re-add any that are now
+		// published. A republish committed after this read indexes after the removal.
+		// Ids whose re-add fails are kept and retried on the next sweep.
+		const pending = pendingReindex[scope];
+		const toReindex = [...new Set([...pending, ...ids])];
+		try {
+			if (scope === 'jobs')
+				await (await import('$lib/server/jobs')).reindexPublishedJobs(toReindex, database);
+			else await (await import('$lib/server/funding')).reindexPublishedFunding(toReindex, database);
+			pending.clear();
+		} catch (error) {
+			searchErrors += 1;
+			for (const id of toReindex) pending.add(id);
+			console.error(`[content-expiry] could not re-add republished ${scope} to search`, error);
 		}
 	};
 	await unindex('jobs', jobsTable);

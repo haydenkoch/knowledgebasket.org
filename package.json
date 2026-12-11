@@ -23,7 +23,7 @@
 		"db:generate": "drizzle-kit generate",
 		"db:migrate": "drizzle-kit migrate",
 		"db:studio": "drizzle-kit studio",
-		"auth:schema": "auth generate --config src/lib/server/auth.ts --output src/lib/server/db/auth.schema.ts --yes",
+		"auth:schema": "auth generate --config src/lib/server/auth.ts --output .svelte-kit/auth.schema.generated.ts --yes",
 		"db:seed": "node scripts/seed-launch.mjs",
 		"db:seed:ci": "node scripts/seed-ci.mjs",
 		"funding:sync": "node scripts/sync-curated-funding.mjs",

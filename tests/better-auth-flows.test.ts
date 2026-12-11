@@ -197,6 +197,26 @@ describe('better-auth flows', () => {
 		expect(cookieHeaderFrom(callback)).not.toContain('session_token');
 	});
 
+	it('resolves accountInfo by local account row id, not the Google subject id', async () => {
+		const user = await createCredentialUser('contributor');
+		const rowId = randomUUID();
+		const googleSubject = `google-sub-${randomUUID()}`;
+		await sql`insert into account (id, account_id, provider_id, user_id, access_token, access_token_expires_at, created_at, updated_at)
+			values (${rowId}, ${googleSubject}, 'google', ${user.id}, 'test-access-token', now() + interval '1 hour', now(), now())`;
+		const { cookie } = await signIn(user.email, user.password);
+
+		const accountInfo = (accountId: string) =>
+			fetch(`${server.baseUrl}/api/auth/account-info?accountId=${encodeURIComponent(accountId)}`, {
+				headers: { cookie }
+			}).then(async (response) => ({ status: response.status, body: await response.text() }));
+
+		const bySubject = await accountInfo(googleSubject);
+		expect(bySubject.body).toContain('ACCOUNT_NOT_FOUND');
+
+		const byRowId = await accountInfo(rowId);
+		expect(byRowId.body).not.toContain('ACCOUNT_NOT_FOUND');
+	});
+
 	it('creates a password reset token from the forgot-password form', async () => {
 		const user = await createCredentialUser('contributor');
 		const response = await postForm('/auth/forgot-password?/requestReset', { email: user.email });

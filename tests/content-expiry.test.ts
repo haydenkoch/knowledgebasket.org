@@ -372,6 +372,24 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 		});
 	});
 
+	it('runs overlapping sweeps one after the other', async () => {
+		await inRollback(async (tx) => {
+			let release!: () => void;
+			const gate = new Promise<void>((resolve) => (release = resolve));
+			removeDocuments.mockImplementationOnce(async () => {
+				await gate;
+			});
+			const first = expiry.sweepExpiredListings({ now: NOW, database: tx });
+			const second = expiry.sweepExpiredListings({ now: NOW, database: tx });
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			// The second sweep waits while the first is still removing from search.
+			expect(removeDocuments).toHaveBeenCalledTimes(1);
+			release();
+			await Promise.all([first, second]);
+			expect(removeDocuments.mock.calls.length).toBeGreaterThan(2);
+		});
+	});
+
 	it('keeps retrying a failed removal after the removal window', async () => {
 		await inRollback(async (tx) => {
 			const id = await insertJob(

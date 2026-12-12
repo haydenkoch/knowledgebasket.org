@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
-	import logoFallback from '$lib/assets/favicon.svg';
+	import logoFallback from '$lib/assets/logo.png';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import AdminCommandPalette from '$lib/components/organisms/admin/AdminCommandPalette.svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar/index.js';

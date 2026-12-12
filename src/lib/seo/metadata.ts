@@ -79,7 +79,7 @@ export function buildOgImagePath(input: OgImageInput): string {
 	const params = new URLSearchParams({
 		title: input.title,
 		theme: input.theme ?? 'site',
-		v: '2'
+		v: '3'
 	});
 
 	if (input.eyebrow?.trim()) params.set('eyebrow', input.eyebrow.trim());

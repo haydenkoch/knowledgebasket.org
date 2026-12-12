@@ -11,11 +11,25 @@ import redpages1280 from './tahoe-summer-2013-8533-1280.webp';
 import toolbox640 from './volcanic-tablelands-spring-2014-1-640.webp';
 import toolbox1280 from './volcanic-tablelands-spring-2014-1-1280.webp';
 
+// Both CSS and the server-rendered PNG use the IFS palette from theme.css.
+const lakebed = { shade: '#172647', tint: '#264fa7' };
 export const heroes = {
-	home: { small: home640, src: home1280, position: 61 },
-	events: { small: events640, src: events1280, position: 34 },
-	funding: { small: funding640, src: funding1280, position: 30 },
-	jobs: { small: jobs640, src: jobs1280, position: 49 },
-	redpages: { small: redpages640, src: redpages1280, position: 45 },
-	toolbox: { small: toolbox640, src: toolbox1280, position: 40 }
+	home: { small: home640, src: home1280, position: 61, ...lakebed },
+	events: { small: events640, src: events1280, position: 34, ...lakebed },
+	funding: { small: funding640, src: funding1280, position: 30, shade: '#762b0c', tint: '#ffefd3' },
+	jobs: { small: jobs640, src: jobs1280, position: 49, shade: '#2b4336', tint: '#b9d6c2' },
+	redpages: {
+		small: redpages640,
+		src: redpages1280,
+		position: 45,
+		shade: '#6f3133',
+		tint: '#f9e7e8'
+	},
+	toolbox: {
+		small: toolbox640,
+		src: toolbox1280,
+		position: 40,
+		shade: lakebed.shade,
+		tint: '#d8d8da'
+	}
 };

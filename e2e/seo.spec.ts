@@ -63,6 +63,7 @@ test('public SEO metadata covers public, filtered, org, venue, and private pages
 		await page.goto('/');
 		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${baseURL}/`);
 		const hero = page.locator('main section img[fetchpriority="high"]').first();
+		await expect(page.locator('.kb-header__logo')).toHaveJSProperty('naturalWidth', 600);
 		await expect
 			.poll(() => hero.evaluate((node) => (node as HTMLImageElement).naturalWidth))
 			.toBeGreaterThan(0);

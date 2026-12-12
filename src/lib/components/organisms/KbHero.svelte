@@ -17,6 +17,8 @@
 
 <section
 	class="hero relative flex flex-col justify-end overflow-hidden px-4 py-7 sm:px-6 sm:py-9 lg:px-10"
+	style:--shade={photo.shade}
+	style:--tint={photo.tint}
 >
 	<img
 		src={photo.src}
@@ -56,7 +58,7 @@
 
 <style>
 	.hero {
-		background: var(--color-lakebed-950);
+		background: var(--shade);
 	}
 
 	.hero::after {
@@ -65,9 +67,9 @@
 		inset: 0;
 		background: linear-gradient(
 			to right,
-			rgb(9 23 37 / 88%),
-			rgb(9 23 37 / 67%) 31rem,
-			transparent max(55rem, 80%)
+			color-mix(in srgb, var(--shade) 96%, transparent),
+			color-mix(in srgb, var(--shade) 82%, transparent) 31rem,
+			color-mix(in srgb, var(--tint) 24%, transparent) max(55rem, 90%)
 		);
 	}
 
@@ -76,7 +78,11 @@
 			padding-top: 4.5rem;
 		}
 		.hero::after {
-			background: linear-gradient(transparent, rgb(9 23 37 / 68%) 4.5rem, rgb(9 23 37 / 88%));
+			background: linear-gradient(
+				color-mix(in srgb, var(--tint) 12%, transparent),
+				color-mix(in srgb, var(--shade) 76%, transparent) 4.5rem,
+				color-mix(in srgb, var(--shade) 96%, transparent)
+			);
 		}
 	}
 </style>

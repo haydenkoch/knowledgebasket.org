@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
 import sharp from 'sharp';
-import mark from '$lib/assets/favicon.svg?raw';
+import mark from '$lib/assets/logo.png';
 import { read } from '$app/server';
 import { heroes } from '$lib/assets/heroes';
 import { SEO_SITE_NAME } from '$lib/seo/site';
@@ -67,16 +67,19 @@ export const GET: RequestHandler = async ({ url }) => {
 	);
 	const caption = await textLayer(meta, 'sans-serif 35', HEIGHT - MARGIN, 88);
 	const heading = await textLayer(title, 'Georgia Bold 92', caption.top - 42, 254);
-	const logo = await sharp(Buffer.from(mark)).resize(84).png().toBuffer();
+	const logo = await sharp(await read(mark).arrayBuffer())
+		.resize(108)
+		.png()
+		.toBuffer();
 	const fade = heading.top / HEIGHT;
 	const shade =
 		Buffer.from(`<svg width="${WIDTH}" height="${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
 		<linearGradient id="shade" x2="0" y2="1">
-			<stop stop-color="#081727" stop-opacity=".76"/>
-			<stop offset=".16" stop-color="#081727" stop-opacity=".52"/>
-			<stop offset="${fade * 0.6}" stop-color="#081727" stop-opacity=".08"/>
-			<stop offset="${fade}" stop-color="#081727" stop-opacity=".61"/>
-			<stop offset="1" stop-color="#081727" stop-opacity=".91"/>
+			<stop stop-color="${photo.shade}" stop-opacity=".92"/>
+			<stop offset=".16" stop-color="${photo.shade}" stop-opacity=".67"/>
+			<stop offset="${fade * 0.6}" stop-color="${photo.shade}" stop-opacity=".05"/>
+			<stop offset="${fade}" stop-color="${photo.shade}" stop-opacity=".74"/>
+			<stop offset="1" stop-color="${photo.shade}"/>
 		</linearGradient>
 		<rect width="100%" height="100%" fill="url(#shade)"/>
 	</svg>`);
@@ -84,8 +87,8 @@ export const GET: RequestHandler = async ({ url }) => {
 		.resize(WIDTH, HEIGHT)
 		.composite([
 			{ input: shade },
-			{ input: logo, left: MARGIN, top: 44 },
-			await textLayer(eyebrow, 'sans-serif Bold 33', 102, 56, 164),
+			{ input: logo, left: MARGIN - 9, top: 32 },
+			await textLayer(eyebrow, 'sans-serif Bold 33', 102, 56, 176),
 			heading,
 			caption
 		])

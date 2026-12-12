@@ -1,5 +1,5 @@
 <script lang="ts">
-	import logoFallback from '$lib/assets/favicon.svg';
+	import logoFallback from '$lib/assets/logo.png';
 
 	let { data, children } = $props();
 </script>

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { PageData } from './$types';
+	import type { PageProps } from './$types';
 	import { enhance } from '$app/forms';
 	import * as Table from '$lib/components/ui/table/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -17,7 +17,7 @@
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import { timeAgo } from '$lib/admin/labels.js';
 
-	let { data }: { data: PageData } = $props();
+	let { data, form }: PageProps = $props();
 
 	const statuses = $derived.by(() => [
 		{ value: 'all', label: 'All' },
@@ -72,14 +72,12 @@
 			currentOrder={data.currentOrder}
 			{sortOptions}
 			searchPlaceholder="Search events…"
-			addHref="/admin/events/new"
+			section="events"
 			addLabel="Add event"
 			emptyTitle="No events yet"
 			emptyDescription="Create your first event to get started."
-			sectionTitle="Events"
 			tableAriaLabel="Events review queue"
 			tableMinWidthClass="min-w-[760px]"
-			columnCount={7}
 			itemLabelSingular="event"
 			itemLabelPlural="events"
 			selectionLabel={(event) => `Select ${event.title}`}
@@ -160,7 +158,7 @@
 			{/snippet}
 		</AdminReviewQueue>
 	{:else}
-		<div class="grid gap-6 xl:grid-cols-[360px_minmax(0,1fr)]">
+		<div class="grid grid-cols-1 gap-6 xl:grid-cols-[360px_minmax(0,1fr)]">
 			<Card.Root>
 				<Card.Header>
 					<Card.Title>Create list</Card.Title>
@@ -171,6 +169,7 @@
 				</Card.Header>
 				<Card.Content>
 					<form method="POST" action="?/createList" use:enhance class="space-y-4">
+						{#if form?.error}<p role="alert" class="text-destructive">{form.error}</p>{/if}
 						<div class="space-y-1.5">
 							<Label for="title">Title</Label>
 							<Input id="title" name="title" placeholder="Featured" required />
@@ -213,7 +212,7 @@
 								</Table.Row>
 							</Table.Header>
 							<Table.Body>
-								{#each data.lists as list}
+								{#each data.lists as list (list.id)}
 									<Table.Row>
 										<Table.Cell class="font-medium">{list.title}</Table.Cell>
 										<Table.Cell class="text-sm text-[var(--mid)]">{list.slug}</Table.Cell>

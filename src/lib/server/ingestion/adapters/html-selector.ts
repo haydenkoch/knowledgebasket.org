@@ -1,3 +1,4 @@
+import { isDeadlinePast } from '../../../utils/deadline';
 import { load, type CheerioAPI } from 'cheerio';
 import { normalizeUrl } from '../dedupe';
 import {
@@ -5,6 +6,7 @@ import {
 	cleanText,
 	fetchText,
 	parseDateLike,
+	requireEventDate,
 	selectSourceUrl,
 	splitTags
 } from '../shared';
@@ -97,7 +99,7 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 		}
 	},
 
-	async normalize(items, coil): Promise<NormalizeResult> {
+	async normalize(items, coil, config): Promise<NormalizeResult> {
 		const records: Array<
 			NormalizedEvent | NormalizedFunding | NormalizedJob | NormalizedRedPagesEntry
 		> = [];
@@ -105,7 +107,7 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 
 		items.forEach((item, index) => {
 			try {
-				if (coil === 'events') records.push(normalizeEvent(item));
+				if (coil === 'events') records.push(normalizeEvent(item, config));
 				else if (coil === 'funding') records.push(normalizeFunding(item));
 				else if (coil === 'jobs') records.push(normalizeJob(item));
 				else if (coil === 'red_pages') records.push(normalizeRedPages(item));
@@ -154,9 +156,12 @@ function extractItem($: CheerioAPI, element: HtmlNode, config: HtmlSelectorConfi
 			const raw = extractRuleValue(target, rule);
 			fields[key] = applyTransform(raw, rule.transform);
 		}
-		const sourceItemUrl = normalizeUrl(
-			absoluteUrl(readString(fields.url) ?? readString(fields.link), config.baseUrl ?? '')
-		);
+		// Pages often link items with relative hrefs; resolve them so stored links work.
+		for (const key of ['url', 'link']) {
+			const value = readString(fields[key]);
+			if (value) fields[key] = absoluteUrl(value, config.baseUrl ?? '');
+		}
+		const sourceItemUrl = normalizeUrl(readString(fields.url) ?? readString(fields.link));
 		return {
 			fields,
 			sourceItemId: readString(fields.id) ?? sourceItemUrl,
@@ -225,9 +230,9 @@ function applyTransform(value: unknown, transform: FieldRule['transform']) {
 	}
 }
 
-function normalizeEvent(item: ParsedItem): NormalizedEvent {
+function normalizeEvent(item: ParsedItem, config?: AdapterConfig): NormalizedEvent {
 	const title = readString(item.fields.title) ?? 'Untitled event';
-	const startDate = parseDateLike(item.fields.date) ?? new Date().toISOString();
+	const startDate = requireEventDate(parseDateLike(item.fields.date), config);
 	const location = readString(item.fields.location);
 	return {
 		coil: 'events',
@@ -241,7 +246,7 @@ function normalizeEvent(item: ParsedItem): NormalizedEvent {
 		image_url: null,
 		start_date: startDate,
 		end_date: null,
-		start_time: startDate,
+		start_time: startDate || null,
 		end_time: null,
 		timezone: null,
 		location_name: location,
@@ -283,7 +288,7 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 		application_url: normalizeUrl(readString(item.fields.url)),
 		opportunity_number: item.sourceItemId,
 		cfda_number: null,
-		status: deadline && new Date(deadline).getTime() < Date.now() ? 'closed' : 'open'
+		status: isDeadlinePast(deadline) ? 'closed' : 'open'
 	};
 }
 

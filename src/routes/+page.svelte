@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import SeoHead from '$lib/components/SeoHead.svelte';
 	import KbSearch from '$lib/components/organisms/KbSearch.svelte';
 	import KbHero from '$lib/components/organisms/KbHero.svelte';
@@ -16,7 +17,7 @@
 		buildHomepageItemHref,
 		buildHomepageSectionMoreHref,
 		resolveSectionLayoutPreset,
-		type SectionSource
+		type HomepageItem
 	} from '$lib/data/homepage';
 	import { buildOgImagePath, buildWebSiteJsonLd } from '$lib/seo/metadata';
 
@@ -76,48 +77,10 @@
 		);
 	}
 
-	function coilHref(coil: CoilKey) {
-		return `/${coilPaths[coil] ?? coil}`;
-	}
-
-	function itemHref(coil: CoilKey, item: { slug?: string; id: string }) {
-		return buildHomepageItemHref(coil, item);
-	}
-
-	function sectionItemHref(
-		source: SectionSource,
-		item: { slug?: string; id: string; coil?: CoilKey }
-	) {
-		return buildHomepageItemHref(source, item) ?? '#';
-	}
-
-	function sectionMoreHref(section: {
-		source: SectionSource;
-		searchQuery?: string;
-		futureOnly?: boolean;
-	}) {
-		return buildHomepageSectionMoreHref(section);
-	}
-
-	type ResolvedFeatured = {
-		coil: CoilKey;
-		item: EventItem | FundingItem | JobItem | ToolboxItem | RedPagesItem;
-	};
-
-	type EventDateCandidate = Pick<EventItem, 'startDate' | 'endDate'>;
-
-	function eventDateLabel(item?: EventDateCandidate | null) {
-		if (!item?.startDate) return '';
-		return formatEventDateShort(item.startDate, item.endDate);
-	}
-
-	function featuredEventDateLabel(item: ResolvedFeatured) {
-		return item.coil === 'events' ? eventDateLabel(item.item as EventDateCandidate) : '';
-	}
-
-	function sectionEventDateLabel(source: SectionSource, item: unknown) {
-		if (source !== 'events' || !item || typeof item !== 'object') return '';
-		return eventDateLabel(item as EventDateCandidate);
+	function eventDateLabel(item: HomepageItem) {
+		return item.coil === 'events' && 'startDate' in item && item.startDate
+			? formatEventDateShort(item.startDate, item.endDate)
+			: '';
 	}
 </script>
 
@@ -137,40 +100,12 @@
 	jsonLd={[buildWebSiteJsonLd(origin)]}
 />
 
-{#snippet weaveHome()}
-	<defs>
-		<pattern id="wv-home" x="0" y="0" width="20" height="20" patternUnits="userSpaceOnUse">
-			<rect x="0" y="0" width="10" height="4" fill="white" />
-			<rect x="10" y="10" width="10" height="4" fill="white" />
-			<rect x="0" y="6" width="4" height="8" fill="white" opacity=".5" />
-		</pattern>
-	</defs>
-	<rect width="200" height="400" fill="url(#wv-home)" />
-{/snippet}
-
-{#snippet statsSnippet()}
-	<div class="flex flex-wrap gap-x-7 gap-y-2 font-sans text-sm text-white/80">
-		<span><strong class="text-lg font-bold text-white">{data.counts.events}</strong> Events</span>
-		<span><strong class="text-lg font-bold text-white">{data.counts.funding}</strong> Funding</span>
-		<span><strong class="text-lg font-bold text-white">{data.counts.jobs}</strong> Jobs</span>
-		<span
-			><strong class="text-lg font-bold text-white">{data.counts.redpages}</strong> Red Page Businesses</span
-		>
-		<span
-			><strong class="text-lg font-bold text-white">{data.counts.toolbox}</strong> Toolbox Resources</span
-		>
-	</div>
-{/snippet}
-
 <div>
 	<!-- Hero -->
 	<KbHero
 		coil="home"
-		eyebrow="Knowledge Basket"
 		title="Search the Knowledge Basket"
 		description="Find events, funding, Native-owned vendors, jobs, and tools that support Indigenous-led economies in the Sierra Nevada and beyond."
-		weave={weaveHome}
-		stats={statsSnippet}
 	/>
 
 	<!-- Search -->
@@ -181,29 +116,25 @@
 		<div class="mx-auto max-w-[720px]">
 			<h2 id="kb-home-search" class="sr-only">Search Knowledge Basket</h2>
 			<KbSearch variant="light" />
-			<p class="mt-2 font-sans text-[13px] text-[var(--muted-foreground)]">
-				Search events, funding, Red Pages vendors, jobs, and toolbox resources from one place.
-			</p>
 		</div>
 	</section>
 
 	<!-- Dynamic Sections -->
 	{#each data.sections as section, sectionIdx (section.id)}
-		{@const items = (data.sectionData as Record<string, unknown[]>)[section.id] ?? []}
+		{@const items = data.sectionData[section.id] ?? []}
 		{@const Icon = coilIcons[section.source]}
 		{@const color = coilColors[section.source]}
 		{@const resolvedLayout = resolveSectionLayoutPreset(section)}
-		{@const moreHref = sectionMoreHref(section)}
+		{@const moreHref = buildHomepageSectionMoreHref(section)}
 		{@const bgClass =
 			sectionIdx % 2 === 0 ? 'bg-[var(--color-alpine-100,var(--bone))]' : 'bg-white'}
 
 		<!-- Featured section -->
-		{#if section.source === 'featured' && (items as ResolvedFeatured[]).length > 0}
-			{@const featItems = items as ResolvedFeatured[]}
-			{@const lead = featItems[0]}
+		{#if section.source === 'featured' && items.length > 0}
+			{@const lead = items[0]}
 			{@const LeadIcon = coilIcons[lead.coil]}
-			{@const leadEventDate = featuredEventDateLabel(lead)}
-			{@const secondary = featItems.slice(1)}
+			{@const leadEventDate = eventDateLabel(lead)}
+			{@const secondary = items.slice(1)}
 			<section
 				class="border-b border-[var(--rule)] px-4 py-8 sm:px-6 lg:px-10 {bgClass}"
 				aria-label={`${section.heading || "Editor's Picks"} featured section ${sectionIdx + 1}`}
@@ -221,7 +152,7 @@
 						<!-- Lead + sidebar layout -->
 						<div class="grid gap-5 lg:grid-cols-[1fr_340px]">
 							<a
-								href={itemHref(lead.coil, lead.item)}
+								href={resolve(buildHomepageItemHref(lead))}
 								class="group relative flex flex-col overflow-hidden rounded-xl border border-[var(--rule)] bg-white no-underline shadow-[var(--sh)] transition-shadow duration-200 hover:no-underline hover:shadow-[var(--shh)]"
 							>
 								<div
@@ -230,9 +161,9 @@
 										lead.coil
 									]} 85%, black), color-mix(in srgb, {coilColors[lead.coil]} 50%, white))"
 								>
-									{#if 'imageUrl' in lead.item && lead.item.imageUrl}
+									{#if 'imageUrl' in lead && lead.imageUrl}
 										<img
-											src={lead.item.imageUrl}
+											src={lead.imageUrl}
 											alt=""
 											class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
 											loading="eager"
@@ -251,7 +182,7 @@
 									<h3
 										class="font-display mb-2 text-2xl leading-tight font-bold text-[var(--dark)] sm:text-[28px]"
 									>
-										{lead.item.title}
+										{lead.title}
 									</h3>
 									{#if leadEventDate}
 										<p
@@ -262,9 +193,9 @@
 											{leadEventDate}
 										</p>
 									{/if}
-									{#if lead.item.description}
+									{#if lead.description}
 										<p class="mb-3 line-clamp-3 text-[15px] leading-[1.55] text-[var(--mid)]">
-											{stripHtml(String(lead.item.description))}
+											{stripHtml(String(lead.description))}
 										</p>
 									{/if}
 									<span
@@ -278,11 +209,11 @@
 
 							{#if secondary.length}
 								<div class="flex flex-col gap-3">
-									{#each secondary as feat}
+									{#each secondary as feat (feat.coil + feat.id)}
 										{@const FeatIcon = coilIcons[feat.coil]}
-										{@const featEventDate = featuredEventDateLabel(feat)}
+										{@const featEventDate = eventDateLabel(feat)}
 										<a
-											href={itemHref(feat.coil, feat.item)}
+											href={resolve(buildHomepageItemHref(feat))}
 											class="group flex gap-4 rounded-lg border border-[var(--rule)] bg-white p-4 no-underline transition-shadow duration-150 hover:no-underline hover:shadow-[var(--shh)]"
 										>
 											<div
@@ -306,7 +237,7 @@
 												<h3
 													class="mb-1 font-serif text-[15px] leading-tight font-semibold text-[var(--dark)] group-hover:underline"
 												>
-													{feat.item.title}
+													{feat.title}
 												</h3>
 												{#if featEventDate}
 													<p
@@ -317,9 +248,9 @@
 														{featEventDate}
 													</p>
 												{/if}
-												{#if feat.item.description}
+												{#if feat.description}
 													<p class="line-clamp-2 text-[13px] leading-[1.45] text-[var(--mid)]">
-														{stripHtml(String(feat.item.description))}
+														{stripHtml(String(feat.description))}
 													</p>
 												{/if}
 											</div>
@@ -331,11 +262,11 @@
 					{:else if resolvedLayout === 'list'}
 						<!-- List layout -->
 						<div class="space-y-3">
-							{#each featItems as feat}
+							{#each items as feat (feat.coil + feat.id)}
 								{@const FeatIcon = coilIcons[feat.coil]}
-								{@const featEventDate = featuredEventDateLabel(feat)}
+								{@const featEventDate = eventDateLabel(feat)}
 								<a
-									href={itemHref(feat.coil, feat.item)}
+									href={resolve(buildHomepageItemHref(feat))}
 									class="group flex gap-4 rounded-lg border border-[var(--rule)] bg-white p-4 no-underline transition-shadow duration-150 hover:no-underline hover:shadow-[var(--shh)]"
 								>
 									<div
@@ -357,7 +288,7 @@
 										<h3
 											class="mb-1 font-serif text-[15px] leading-tight font-semibold text-[var(--dark)] group-hover:underline"
 										>
-											{feat.item.title}
+											{feat.title}
 										</h3>
 										{#if featEventDate}
 											<p
@@ -368,9 +299,9 @@
 												{featEventDate}
 											</p>
 										{/if}
-										{#if feat.item.description}
+										{#if feat.description}
 											<p class="line-clamp-2 text-[13px] leading-[1.45] text-[var(--mid)]">
-												{stripHtml(String(feat.item.description))}
+												{stripHtml(String(feat.description))}
 											</p>
 										{/if}
 									</div>
@@ -382,11 +313,11 @@
 						<div
 							class="divide-y divide-[var(--rule)] rounded-xl border border-[var(--rule)] bg-white"
 						>
-							{#each featItems as feat}
+							{#each items as feat (feat.coil + feat.id)}
 								{@const FeatIcon = coilIcons[feat.coil]}
-								{@const featEventDate = featuredEventDateLabel(feat)}
+								{@const featEventDate = eventDateLabel(feat)}
 								<a
-									href={itemHref(feat.coil, feat.item)}
+									href={resolve(buildHomepageItemHref(feat))}
 									class="group flex items-center gap-3 px-4 py-3 no-underline transition-colors hover:bg-[var(--color-alpine-snow-100)]/40 hover:no-underline"
 								>
 									<div
@@ -402,7 +333,7 @@
 										<h3
 											class="truncate text-sm font-medium text-[var(--dark)] group-hover:underline"
 										>
-											{feat.item.title}
+											{feat.title}
 										</h3>
 										{#if featEventDate}
 											<p class="mt-0.5 truncate text-[11px] text-[var(--mid)]">
@@ -466,7 +397,7 @@
 						style="--kb-container-cols: repeat({section.columns ?? 2}, minmax(0, 1fr))"
 					>
 						{#each section.children.filter((c) => c.visible) as child (child.id)}
-							{@const childItems = (data.sectionData as Record<string, unknown[]>)[child.id] ?? []}
+							{@const childItems = data.sectionData[child.id] ?? []}
 							{@const childLayout = resolveSectionLayoutPreset(child)}
 							{@const ChildIcon = coilIcons[child.source]}
 							{@const childColor = coilColors[child.source]}
@@ -492,7 +423,7 @@
 													? 'h-80 sm:h-[28rem]'
 													: 'h-48 sm:h-56'}
 									{#if child.imageHref}
-										<a href={child.imageHref} class="block">
+										<a href={child.imageHref} rel="external" class="block">
 											<img
 												src={child.imageUrl}
 												alt={child.imageAlt ?? ''}
@@ -517,16 +448,10 @@
 										<div
 											class="divide-y divide-[var(--rule)] rounded-xl border border-[var(--rule)] bg-white"
 										>
-											{#each childItems as childItem}
-												{@const ci = childItem as {
-													id: string;
-													title: string;
-													slug?: string;
-													coil?: CoilKey;
-												}}
-												{@const childEventDate = sectionEventDateLabel(child.source, childItem)}
+											{#each childItems as ci (ci.coil + ci.id)}
+												{@const childEventDate = eventDateLabel(ci)}
 												<a
-													href={sectionItemHref(child.source, ci)}
+													href={resolve(buildHomepageItemHref(ci))}
 													class="group flex items-center gap-2 px-3 py-2 no-underline hover:bg-[var(--color-alpine-snow-100)]/40 hover:no-underline"
 												>
 													<div class="min-w-0 flex-1">
@@ -545,17 +470,10 @@
 										</div>
 									{:else if childLayout === 'list'}
 										<div class="space-y-2">
-											{#each childItems as childItem}
-												{@const ci = childItem as {
-													id: string;
-													title: string;
-													slug?: string;
-													description?: string;
-													coil?: CoilKey;
-												}}
-												{@const childEventDate = sectionEventDateLabel(child.source, childItem)}
+											{#each childItems as ci (ci.coil + ci.id)}
+												{@const childEventDate = eventDateLabel(ci)}
 												<a
-													href={sectionItemHref(child.source, ci)}
+													href={resolve(buildHomepageItemHref(ci))}
 													class="group block rounded-lg border border-[var(--rule)] bg-white p-3 no-underline hover:no-underline hover:shadow-[var(--shh)]"
 												>
 													<h4 class="text-sm font-medium text-[var(--dark)] group-hover:underline">
@@ -579,16 +497,10 @@
 											class="grid gap-3"
 											style="grid-template-columns: repeat(auto-fill, minmax(160px, 1fr))"
 										>
-											{#each childItems as childItem}
-												{@const ci = childItem as {
-													id: string;
-													title: string;
-													slug?: string;
-													coil?: CoilKey;
-												}}
-												{@const childEventDate = sectionEventDateLabel(child.source, childItem)}
+											{#each childItems as ci (ci.coil + ci.id)}
+												{@const childEventDate = eventDateLabel(ci)}
 												<a
-													href={sectionItemHref(child.source, ci)}
+													href={resolve(buildHomepageItemHref(ci))}
 													class="group rounded-lg border border-[var(--rule)] bg-white p-3 no-underline shadow-[var(--sh)] hover:no-underline hover:shadow-[var(--shh)]"
 												>
 													<h4 class="text-sm font-medium text-[var(--dark)] group-hover:underline">
@@ -626,7 +538,7 @@
 						</h2>
 					{/if}
 					{#if section.imageHref}
-						<a href={section.imageHref} class="block">
+						<a href={section.imageHref} rel="external" class="block">
 							<img
 								src={section.imageUrl}
 								alt={section.imageAlt ?? ''}
@@ -644,7 +556,7 @@
 					{/if}
 				</div>
 			</section>
-		{:else if section.source !== 'featured' && section.source !== 'richtext' && section.source !== 'container' && section.source !== 'image' && (items as unknown[]).length > 0}
+		{:else if section.source !== 'featured' && section.source !== 'richtext' && section.source !== 'container' && section.source !== 'image' && items.length > 0}
 			<section class="border-b border-[var(--rule)] px-4 py-10 sm:px-6 lg:px-10 {bgClass}">
 				<div class="mx-auto max-w-[1080px]">
 					<div class="mb-6 flex items-center justify-between">
@@ -656,7 +568,7 @@
 						</h2>
 						{#if moreHref}
 							<a
-								href={moreHref}
+								href={resolve(moreHref)}
 								class="flex items-center gap-0.5 font-sans text-sm font-semibold no-underline hover:underline"
 								style="color: {color}"
 							>
@@ -671,10 +583,10 @@
 							<div
 								class="divide-y divide-[var(--rule)] rounded-xl border border-[var(--rule)] bg-white"
 							>
-								{#each items as event}
+								{#each items as event (event.id)}
 									{@const ev = event as EventItem}
 									<a
-										href={itemHref('events', ev)}
+										href={resolve(buildHomepageItemHref(ev))}
 										class="group flex items-center gap-3 px-4 py-3 no-underline transition-colors hover:bg-[var(--color-alpine-snow-100)]/40 hover:no-underline"
 									>
 										{#if Icon}<div
@@ -700,13 +612,13 @@
 							</div>
 						{:else if resolvedLayout === 'list'}
 							<div class="flex flex-col gap-3">
-								{#each items as event, i}
+								{#each items as event, i (event.id)}
 									<EventListItem event={event as EventItem} index={i} />
 								{/each}
 							</div>
 						{:else}
 							<div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-								{#each items as event, i}
+								{#each items as event, i (event.id)}
 									<EventCard event={event as EventItem} index={i} />
 								{/each}
 							</div>
@@ -718,10 +630,10 @@
 							<div
 								class="divide-y divide-[var(--rule)] rounded-xl border border-[var(--rule)] bg-white"
 							>
-								{#each items as item}
+								{#each items as item (item.id)}
 									{@const fundingItem = item as FundingItem}
 									<a
-										href={itemHref('funding', fundingItem)}
+										href={resolve(buildHomepageItemHref(fundingItem))}
 										class="group flex items-center gap-3 px-4 py-3 no-underline transition-colors hover:bg-[var(--color-alpine-snow-100)]/40 hover:no-underline"
 									>
 										{#if Icon}<div
@@ -747,10 +659,10 @@
 							</div>
 						{:else if resolvedLayout === 'list'}
 							<div class="flex flex-col gap-3">
-								{#each items as item (/** @type {FundingItem} */ (item as FundingItem).id)}
+								{#each items as item (item.id)}
 									{@const fundingItem = item as FundingItem}
 									<a
-										href={itemHref('funding', fundingItem)}
+										href={resolve(buildHomepageItemHref(fundingItem))}
 										class="rounded-xl border border-[var(--rule)] bg-white p-4 text-inherit no-underline transition-shadow hover:shadow-[var(--shh)]"
 									>
 										<div class="flex flex-wrap items-start justify-between gap-3">
@@ -782,7 +694,7 @@
 							</div>
 						{:else}
 							<div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-								{#each items as item, i}
+								{#each items as item, i (item.id)}
 									<FundingCard item={item as FundingItem} index={i} />
 								{/each}
 							</div>
@@ -792,10 +704,10 @@
 					{:else if section.source === 'jobs'}
 						{#if resolvedLayout === 'cards'}
 							<div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-								{#each items as job}
+								{#each items as job (job.id)}
 									{@const jobItem = job as JobItem}
 									<a
-										href={itemHref('jobs', jobItem)}
+										href={resolve(buildHomepageItemHref(jobItem))}
 										class="group flex flex-col rounded-xl border border-[var(--rule)] bg-white p-5 text-inherit no-underline shadow-[var(--sh)] transition-shadow hover:shadow-[var(--shh)]"
 									>
 										<h3
@@ -819,10 +731,10 @@
 							</div>
 						{:else if resolvedLayout === 'compact'}
 							<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-								{#each items as job (/** @type {JobItem} */ (job as JobItem).id)}
+								{#each items as job (job.id)}
 									{@const jobItem = job as JobItem}
 									<a
-										href={itemHref('jobs', jobItem)}
+										href={resolve(buildHomepageItemHref(jobItem))}
 										class="rounded-lg border border-[var(--rule)] bg-white p-4 text-inherit no-underline transition-shadow hover:shadow-[var(--shh)]"
 									>
 										<h3 class="font-serif text-base font-semibold text-[var(--dark)]">
@@ -841,7 +753,7 @@
 							</div>
 						{:else}
 							<div class="flex flex-col gap-3">
-								{#each items as job, i}
+								{#each items as job, i (job.id)}
 									<JobListItem job={job as JobItem} index={i} />
 								{/each}
 							</div>
@@ -851,10 +763,10 @@
 					{:else if section.source === 'redpages'}
 						{#if resolvedLayout === 'cards'}
 							<div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-								{#each items as vendor}
+								{#each items as vendor (vendor.id)}
 									{@const vendorItem = vendor as RedPagesItem}
 									<a
-										href={itemHref('redpages', vendorItem)}
+										href={resolve(buildHomepageItemHref(vendorItem))}
 										class="group flex flex-col rounded-xl border border-[var(--rule)] bg-white p-5 text-inherit no-underline shadow-[var(--sh)] transition-shadow hover:shadow-[var(--shh)]"
 									>
 										<h3
@@ -877,10 +789,10 @@
 							</div>
 						{:else if resolvedLayout === 'compact'}
 							<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-								{#each items as vendor (/** @type {RedPagesItem} */ (vendor as RedPagesItem).id)}
+								{#each items as vendor (vendor.id)}
 									{@const vendorItem = vendor as RedPagesItem}
 									<a
-										href={itemHref('redpages', vendorItem)}
+										href={resolve(buildHomepageItemHref(vendorItem))}
 										class="rounded-lg border border-[var(--rule)] bg-white p-4 text-inherit no-underline transition-shadow hover:shadow-[var(--shh)]"
 									>
 										<h3 class="font-serif text-base font-semibold text-[var(--dark)]">
@@ -901,7 +813,7 @@
 							</div>
 						{:else}
 							<div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
-								{#each items as vendor, i}
+								{#each items as vendor, i (vendor.id)}
 									<RedPagesListItem vendor={vendor as RedPagesItem} index={i} />
 								{/each}
 							</div>
@@ -911,11 +823,11 @@
 					{:else if section.source === 'toolbox'}
 						{#if resolvedLayout === 'cards'}
 							<div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-								{#each items as resource}
+								{#each items as resource (resource.id)}
 									{@const res = resource as ToolboxItem}
 									{@const TbIcon = toolboxIcon(res)}
 									<a
-										href="/toolbox/{res.slug ?? res.id}"
+										href={resolve(buildHomepageItemHref(res))}
 										class="group flex flex-col rounded-xl border border-[var(--rule)] bg-white p-5 text-inherit no-underline shadow-[var(--sh)] transition-shadow hover:shadow-[var(--shh)]"
 									>
 										<div
@@ -941,11 +853,11 @@
 							</div>
 						{:else if resolvedLayout === 'compact'}
 							<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-								{#each items as resource (/** @type {ToolboxItem} */ (resource as ToolboxItem).id)}
+								{#each items as resource (resource.id)}
 									{@const res = resource as ToolboxItem}
 									{@const TbIcon = toolboxIcon(res)}
 									<a
-										href="/toolbox/{res.slug ?? res.id}"
+										href={resolve(buildHomepageItemHref(res))}
 										class="flex items-start gap-3 rounded-lg border border-[var(--rule)] bg-white p-4 text-inherit no-underline transition-shadow duration-150 hover:shadow-[var(--shh)]"
 									>
 										<div
@@ -967,11 +879,11 @@
 							</div>
 						{:else}
 							<div class="flex flex-col gap-3">
-								{#each items as resource (/** @type {ToolboxItem} */ (resource as ToolboxItem).id)}
+								{#each items as resource (resource.id)}
 									{@const res = resource as ToolboxItem}
 									{@const TbIcon = toolboxIcon(res)}
 									<a
-										href="/toolbox/{res.slug ?? res.id}"
+										href={resolve(buildHomepageItemHref(res))}
 										class="flex items-start gap-4 rounded-lg border border-[var(--rule)] bg-white p-4 text-inherit no-underline transition-shadow duration-150 hover:shadow-[var(--shh)]"
 									>
 										<div
@@ -1030,10 +942,10 @@
 				Explore all five coils
 			</h2>
 			<div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-				{#each Object.entries(coilLabels) as [key, label]}
+				{#each Object.entries(coilLabels) as [key, label] (key)}
 					{@const Icon = coilIcons[key]}
 					<a
-						href={coilHref(key as CoilKey)}
+						href={resolve(`/${coilPaths[key as CoilKey]}`)}
 						class="group flex items-center gap-3 rounded-lg border border-white/10 bg-white/5 px-4 py-3 no-underline transition-[background,border-color] duration-150 hover:border-white/20 hover:bg-white/10 hover:no-underline"
 					>
 						{#if Icon}

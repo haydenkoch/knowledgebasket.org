@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as Card from '$lib/components/ui/card/index.js';
 	import * as Table from '$lib/components/ui/table/index.js';
@@ -13,7 +14,7 @@
 	import StatusBadge from '$lib/components/organisms/admin/StatusBadge.svelte';
 	import { Check, ChevronDown, GripVertical, MoveDown, MoveUp } from '@lucide/svelte';
 
-	let { data } = $props();
+	let { data, form } = $props();
 
 	const initialOrderedEvents = () => data.listEvents;
 	let orderedEvents = $state(initialOrderedEvents());
@@ -66,10 +67,14 @@
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h1 class="text-2xl font-bold">List: {data.list.title}</h1>
 		<div class="flex items-center gap-2">
-			<a href="/events/feed.ics?list={data.list.slug}" target="_blank" rel="noopener noreferrer">
+			<a
+				href={resolve(`/events/feed.ics?list=${encodeURIComponent(data.list.slug)}`)}
+				target="_blank"
+				rel="noopener noreferrer"
+			>
 				<Button type="button" variant="outline">View iCal feed</Button>
 			</a>
-			<a href="/admin/events?tab=lists"><Button variant="outline">Back to lists</Button></a>
+			<Button href={resolve('/admin/events?tab=lists')} variant="outline">Back to lists</Button>
 		</div>
 	</div>
 
@@ -78,6 +83,7 @@
 			<Card.Title>List details</Card.Title>
 		</Card.Header>
 		<Card.Content>
+			{#if form?.error}<p role="alert" class="text-destructive">{form.error}</p>{/if}
 			<form method="POST" action="?/updateList" use:enhance class="flex flex-wrap items-end gap-4">
 				<div class="space-y-2">
 					<Label for="title">Title</Label>
@@ -111,7 +117,7 @@
 								<Command.Input placeholder="Search published events…" />
 								<Command.List>
 									<Command.Empty>No published events found.</Command.Empty>
-									{#each data.publishedEvents as event}
+									{#each data.publishedEvents as event (event.id)}
 										{@const alreadyAdded = orderedEvents.some((item) => item.id === event.id)}
 										<Command.Item
 											value={`${event.title} ${event.location ?? ''} ${event.startDate ?? ''}`}
@@ -173,7 +179,7 @@
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
-						{#each orderedEvents as ev, index}
+						{#each orderedEvents as ev, index (ev.id)}
 							<Table.Row
 								draggable="true"
 								ondragstart={() => handleDragStart(ev.id)}
@@ -213,8 +219,9 @@
 								<Table.Cell class="text-muted-foreground">{ev.slug}</Table.Cell>
 								<Table.Cell class="text-right">
 									<span class="flex items-center justify-end gap-2">
-										<a href="/admin/events/{ev.id}" class="text-sm text-primary hover:underline"
-											>Edit</a
+										<a
+											href={resolve('/admin/events/[id]', { id: ev.id })}
+											class="text-sm text-primary hover:underline">Edit</a
 										>
 										<AlertDialog.Root>
 											<AlertDialog.Trigger class="text-sm text-red-600 hover:underline"

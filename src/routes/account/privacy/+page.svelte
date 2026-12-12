@@ -84,7 +84,7 @@
 						Content linked to your account
 					</p>
 					<div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-						{#each submissionCounts as stat}
+						{#each submissionCounts as stat (stat.label)}
 							<div class="rounded-lg border border-border/70 bg-background p-4">
 								<div
 									class="text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase"
@@ -257,7 +257,7 @@
 					</p>
 				{:else}
 					<ul class="divide-y divide-border/60">
-						{#each data.requests as request}
+						{#each data.requests as request (request.id)}
 							<li class="space-y-1 py-3 first:pt-0 last:pb-0">
 								<div class="flex items-center justify-between gap-3">
 									<p class="text-sm font-medium">{requestLabel(request.requestType)}</p>
@@ -270,6 +270,11 @@
 								</div>
 								{#if request.subject}
 									<p class="text-sm text-muted-foreground">{request.subject}</p>
+								{/if}
+								{#if request.resolutionNotes}
+									<p class="text-sm [overflow-wrap:anywhere] whitespace-pre-wrap">
+										{request.resolutionNotes}
+									</p>
 								{/if}
 								<p class="text-xs text-muted-foreground">
 									Requested {new Date(request.requestedAt).toLocaleString()}
@@ -297,7 +302,7 @@
 					</p>
 				{:else}
 					<ul class="divide-y divide-border/60">
-						{#each data.submissions.slice(0, 8) as submission}
+						{#each data.submissions as submission (submission.coil + submission.id)}
 							<li class="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
 								<div class="min-w-0">
 									<p class="truncate text-sm font-medium">{submission.title}</p>

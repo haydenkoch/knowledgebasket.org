@@ -177,6 +177,7 @@ export interface AiExtractedFacts {
 	fieldSuggestions: ExtractedFieldSuggestion[];
 	conflicts: ExtractedFieldConflict[];
 	notes: string[];
+	provider?: string | null;
 	model?: string | null;
 }
 
@@ -225,6 +226,8 @@ export interface ParsedItem {
 	fields: Record<string, unknown>;
 	sourceItemId: string | null;
 	sourceItemUrl: string | null;
+	/** sourceItemId is the item's position (a CSV row number), not a stable id. */
+	positionalId?: boolean;
 }
 
 export interface ParseError {
@@ -409,6 +412,19 @@ export interface DedupeCheckResult {
 	result: DedupeResult;
 	match: DedupeMatch | null;
 	strategyUsed: DedupeStrategy | null;
+	/**
+	 * Set when this source already published the item. `contentHash` is the
+	 * version it published; null for links made before change detection.
+	 */
+	sourceLink?: { id: string; contentHash: string | null } | null;
+}
+
+export interface SourceLinkMatch {
+	linkId: string;
+	contentHash: string | null;
+	canonicalRecordId: string;
+	canonicalTitle: string | null;
+	publishedRecordId: string | null;
 }
 
 export interface DedupeLookup {
@@ -417,6 +433,11 @@ export interface DedupeLookup {
 	byUrl(coil: Coil, url: string): Promise<DedupeMatch | null>;
 	byExternalId(sourceId: string, externalId: string): Promise<DedupeMatch | null>;
 	byTitleSimilarity(coil: Coil, title: string, threshold?: number): Promise<DedupeMatch | null>;
+	/** The item this source already published under the same source item id. */
+	bySourceLink?(
+		sourceId: string,
+		identity: { sourceItemId: string | null; sourceItemUrl: string | null }
+	): Promise<SourceLinkMatch | null>;
 }
 
 export interface PreviewCandidate {
@@ -425,7 +446,10 @@ export interface PreviewCandidate {
 	normalizedData: NormalizedRecord;
 	sourceItemId: string | null;
 	sourceItemUrl: string | null;
+	positionalId?: boolean;
 	contentFingerprint: string;
+	/** Fingerprint before AI enrichment; see importedCandidates.sourceContentHash. */
+	sourceContentHash: string;
 	compositeKeyRaw: string;
 	compositeKeyHash: string;
 	dedupe: DedupeCheckResult;
@@ -476,6 +500,12 @@ export interface IngestionExecutionOptions {
 	triggerRunId?: string | null;
 	triggeredBy?: string | null;
 	enableAutoApprove?: boolean;
+	/**
+	 * Throws when the caller's source lock has been lost. Checked before the
+	 * pipeline starts writing, so a run that lost exclusivity during a slow
+	 * fetch stops instead of racing another runner.
+	 */
+	assertLockHeld?: () => Promise<void>;
 }
 
 export interface SchedulerSourceRunResult {
@@ -500,6 +530,12 @@ export interface SchedulerRunResult {
 	totalFailed: number;
 	totalCandidatesCreated: number;
 	totalAutoApproved: number;
+	/** True when another runner held the run-due lock, so nothing ran. */
+	lockRefused?: boolean;
+	/** Due sources left for the next run because the time budget ran out. */
+	deferredForBudget?: number;
+	/** Runs left in `running` by a crashed process that this run marked failed. */
+	staleRunsClosed?: number;
 	results: SchedulerSourceRunResult[];
 }
 

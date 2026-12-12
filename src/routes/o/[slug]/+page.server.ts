@@ -1,4 +1,5 @@
 import { getOrganizationBySlug } from '$lib/server/organizations';
+import { toPublicOrganization } from '$lib/server/public-item';
 import { getUpcomingEventsByOrganizationId } from '$lib/server/events';
 import { getFundingByOrganizationId } from '$lib/server/funding';
 import { getJobsByOrganizationId } from '$lib/server/jobs';
@@ -48,7 +49,7 @@ export async function load({ params, locals }) {
 	]);
 
 	return {
-		organization,
+		organization: toPublicOrganization(organization),
 		viewerMembershipRole: membership?.role ?? null,
 		viewerClaimStatus,
 		isFollowing,

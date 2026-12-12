@@ -12,8 +12,8 @@
 		description="Create a new Native business directory listing to publish on the public site."
 	/>
 	<RedPagesForm
+		choices={data.choices}
 		mode="create"
-		action="?/default"
 		submitLabel="Create listing"
 		organizations={data.organizations}
 	/>

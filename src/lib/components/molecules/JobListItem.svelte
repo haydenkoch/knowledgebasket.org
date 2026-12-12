@@ -1,12 +1,12 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import LogoBadge from '$lib/components/molecules/LogoBadge.svelte';
 	import type { JobItem } from '$lib/data/kb';
 	import { formatDisplayValue } from '$lib/utils/display.js';
+	import { deadlineDaysLeft } from '$lib/utils/deadline';
 	import Star from '@lucide/svelte/icons/star';
 
 	let { job, index = 0 }: { job: JobItem; index?: number } = $props();
-
-	const href = $derived(`/jobs/${job.slug ?? job.id}`);
 
 	function initials(s: string): string {
 		if (!s?.trim()) return '?';
@@ -20,15 +20,18 @@
 	}
 
 	function deadlinePill(deadline?: string): { label: string; kind: 'urgent' | 'ok' | 'rolling' } {
-		if (!deadline?.trim()) return { label: 'Open until filled', kind: 'rolling' };
+		if (!deadline?.trim())
+			return job.openUntilFilled
+				? { label: 'Open until filled', kind: 'rolling' }
+				: { label: 'No deadline listed', kind: 'ok' };
 		const lower = deadline.toLowerCase();
 		if (lower.includes('rolling') || lower.includes('open until'))
 			return { label: 'Open until filled', kind: 'rolling' };
-		const inDays = (d: Date) => Math.ceil((d.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
 		const parsed = new Date(deadline);
 		if (isNaN(parsed.getTime()))
 			return { label: formatDisplayValue(deadline, { key: 'applicationDeadline' }), kind: 'ok' };
-		const days = inDays(parsed);
+		const days = deadlineDaysLeft(parsed);
+		if (days == null) return { label: 'Closed', kind: 'urgent' };
 		const shortDate = formatDisplayValue(deadline, {
 			key: 'applicationDeadline',
 			dateOptions: { month: 'short', day: 'numeric' }
@@ -98,7 +101,7 @@
 </script>
 
 <a
-	{href}
+	href={resolve('/jobs/[slug]', { slug: job.slug ?? job.id })}
 	class="flex items-start gap-4 rounded-lg border border-[var(--rule)] bg-white p-4 text-inherit no-underline transition-[box-shadow,transform] duration-150 hover:translate-x-[3px] hover:no-underline hover:shadow-[var(--shh)]"
 	style="animation-delay: {index * 30}ms"
 >

@@ -12,8 +12,8 @@
 		description="Create a new job listing to publish on the public site."
 	/>
 	<JobForm
+		choices={data.choices}
 		mode="create"
-		action="?/default"
 		submitLabel="Create job"
 		organizations={data.organizations}
 	/>

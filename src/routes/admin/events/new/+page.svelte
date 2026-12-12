@@ -15,7 +15,7 @@
 		mode="create"
 		organizations={data.organizations}
 		venues={data.venues}
-		taxonomyTags={data.taxonomyTags ?? []}
+		eventTypes={data.eventTypes}
 		regionOptions={data.regionOptions ?? []}
 		audienceOptions={data.audienceOptions ?? []}
 		costOptions={data.costOptions ?? []}

@@ -46,12 +46,12 @@ const FIELD_GROUPS: DescriptorMap = {
 		{
 			field: 'start_date',
 			keys: ['start_date'],
-			apply: (normalized) => ({ startDate: readString(normalized, 'start_date') ?? undefined })
+			apply: (normalized) => ({ startDate: toDate(readString(normalized, 'start_date')) })
 		},
 		{
 			field: 'end_date',
 			keys: ['end_date'],
-			apply: (normalized) => ({ endDate: readString(normalized, 'end_date') ?? undefined })
+			apply: (normalized) => ({ endDate: toDate(readString(normalized, 'end_date')) })
 		},
 		{
 			field: 'location',

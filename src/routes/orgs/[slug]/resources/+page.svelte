@@ -38,22 +38,11 @@
 				</Field.Field>
 				<Field.Field>
 					<Field.Label for="externalUrl">External URL</Field.Label>
-					<Field.Content><Input id="externalUrl" name="externalUrl" type="url" /></Field.Content>
+					<Field.Content
+						><Input id="externalUrl" name="externalUrl" required type="url" /></Field.Content
+					>
 				</Field.Field>
-				<Field.Field>
-					<Field.Label for="contentMode">Content mode</Field.Label>
-					<Field.Content>
-						<select
-							id="contentMode"
-							name="contentMode"
-							class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-						>
-							<option value="link">External link</option>
-							<option value="hosted">Hosted article</option>
-							<option value="file">File</option>
-						</select>
-					</Field.Content>
-				</Field.Field>
+
 				{#if form?.error}
 					<p class="text-sm text-destructive">{form.error}</p>
 				{/if}
@@ -70,7 +59,7 @@
 			{#if data.resources.length === 0}
 				<p class="text-sm text-muted-foreground">No organization-linked resources yet.</p>
 			{:else}
-				{#each data.resources as resource}
+				{#each data.resources as resource (resource.id)}
 					<div class="rounded-xl border border-border/70 p-4">
 						<p class="font-medium">{resource.title}</p>
 						<p class="text-sm text-muted-foreground">Status: {resource.status ?? 'draft'}</p>

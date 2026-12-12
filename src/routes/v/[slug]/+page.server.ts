@@ -1,6 +1,7 @@
 import { getVenueBySlug } from '$lib/server/venues';
 import { getUpcomingEventsByVenueId } from '$lib/server/events';
 import { getOrganizationById } from '$lib/server/organizations';
+import { toPublicOrganization } from '$lib/server/public-item';
 import { getFundingByOrganizationId } from '$lib/server/funding';
 import { getJobsByOrganizationId } from '$lib/server/jobs';
 import { getBusinessesByOrganizationId } from '$lib/server/red-pages';
@@ -27,7 +28,7 @@ export async function load({ params }) {
 
 	return {
 		venue,
-		organization,
+		organization: organization ? toPublicOrganization(organization) : null,
 		mapboxToken: env.MAPBOX_ACCESS_TOKEN ?? env.MAPBOX_TOKEN ?? null,
 		collections: {
 			events,

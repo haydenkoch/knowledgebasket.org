@@ -14,7 +14,6 @@
 	interface Props {
 		searchQuery: string;
 		activeFilterCount: number;
-		resultsLabel: string;
 		mobileMode?: boolean;
 		serviceTypeBuckets: FacetBucket[];
 		regionBuckets: FacetBucket[];
@@ -27,7 +26,6 @@
 	let {
 		searchQuery = $bindable(''),
 		activeFilterCount,
-		resultsLabel,
 		mobileMode = false,
 		serviceTypeBuckets,
 		regionBuckets,
@@ -61,7 +59,6 @@
 	bind:searchQuery
 	hasActiveFilters={activeFilterCount > 0}
 	{activeFilterCount}
-	{resultsLabel}
 	{onClear}
 	showEyebrow={!mobileMode}
 	showSummary={!mobileMode}
@@ -98,7 +95,7 @@
 					<Command.Input placeholder="Search services…" />
 					<Command.List>
 						<Command.Empty>No services found.</Command.Empty>
-						{#each serviceTypeBuckets as bucket}
+						{#each serviceTypeBuckets as bucket (bucket.value)}
 							{@const sel = activeServiceType.includes(bucket.value)}
 							<Command.Item
 								value={bucket.value}
@@ -150,7 +147,7 @@
 					<Command.Input placeholder="Search regions…" />
 					<Command.List>
 						<Command.Empty>No regions found.</Command.Empty>
-						{#each regionBuckets as bucket}
+						{#each regionBuckets as bucket (bucket.value)}
 							{@const sel = activeRegion.includes(bucket.value)}
 							<Command.Item
 								value={bucket.value}

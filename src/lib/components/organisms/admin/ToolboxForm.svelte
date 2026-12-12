@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { ListingChoices } from '$lib/server/taxonomy';
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { onMount, tick } from 'svelte';
@@ -13,7 +14,7 @@
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
 	import RichTextEditor from '$lib/components/molecules/RichTextEditor.svelte';
-	import { toolboxMediaTypeOptions, toolboxCategoryOptions } from '$lib/data/formSchema';
+	import { toolboxMediaTypeOptions } from '$lib/data/formSchema';
 	import {
 		buildChangeLine,
 		getFormValue,
@@ -32,9 +33,9 @@
 	};
 
 	interface Props {
+		choices: ListingChoices;
 		resource?: ToolboxItem;
 		organizations?: { id: string; name: string }[];
-		action?: string;
 		mode?: 'create' | 'edit';
 		submitLabel?: string;
 		previewHref?: string | null;
@@ -43,9 +44,9 @@
 	}
 
 	let {
+		choices,
 		resource,
 		organizations = [],
-		action = '?/update',
 		mode = 'edit',
 		submitLabel = mode === 'create' ? 'Create resource' : 'Save resource',
 		previewHref = null,
@@ -241,7 +242,7 @@
 <form
 	bind:this={formEl}
 	method="POST"
-	{action}
+	action={mode === 'create' ? undefined : '?/update'}
 	use:enhance={formEnhance()}
 	oninput={recomputeEditorState}
 	onchange={recomputeEditorState}
@@ -311,7 +312,7 @@
 							value={resource?.resourceType ?? ''}
 							required
 						>
-							{#each toolboxMediaTypeOptions as option}
+							{#each toolboxMediaTypeOptions as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -325,7 +326,7 @@
 							value={resource?.contentMode ?? 'link'}
 							required
 						>
-							{#each contentModeOptions as option}
+							{#each contentModeOptions as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -347,7 +348,7 @@
 							class={selectCls}
 							value={resource?.category ?? ''}
 						>
-							{#each toolboxCategoryOptions as option}
+							{#each choices.classifications as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -435,7 +436,7 @@
 							value={resource?.organizationId ?? ''}
 						>
 							<option value="">— None —</option>
-							{#each organizations as org}
+							{#each organizations as org (org.id)}
 								<option value={org.id}>{org.name}</option>
 							{/each}
 						</select>
@@ -477,7 +478,7 @@
 					<AdminOptionChipsField
 						name="categories"
 						label="Additional categories"
-						options={toolboxCategoryOptions.filter((option) => option.value)}
+						options={choices.classifications.filter((option) => option.value)}
 						selected={resource?.categories ?? []}
 						placeholder="Add extra category tags"
 						description="Use these only when one primary category is not enough."

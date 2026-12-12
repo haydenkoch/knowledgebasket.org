@@ -1,7 +1,9 @@
+import { requirePublishable } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 /**
  * Jobs data layer: CRUD, moderation, interest tracking, search indexing.
  */
-import { eq, desc, asc, ilike, or, and, sql, notInArray } from 'drizzle-orm';
+import { eq, desc, asc, ilike, or, and, sql, notInArray, inArray } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
 import {
 	jobs as jobsTable,
@@ -10,6 +12,7 @@ import {
 	user as userTable
 } from '$lib/server/db/schema';
 import { indexDocument, removeDocument } from '$lib/server/meilisearch';
+import { isPublicSearchItem } from '$lib/server/search-visibility';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -17,6 +20,8 @@ import type { JobItem } from '$lib/data/kb';
 import type { JobSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
+import { toPublicItem } from '$lib/server/public-item';
+import { jobStillOpen, statusLifecycleFields } from '$lib/server/content-expiry';
 
 export type JobRow = typeof jobsTable.$inferSelect;
 export type JobInsert = typeof jobsTable.$inferInsert;
@@ -97,6 +102,7 @@ function rowToItem(
 		benefits: sanitizeRichTextHtml(row.benefits ?? undefined),
 		applyUrl: row.applyUrl ?? undefined,
 		applicationDeadline: row.applicationDeadline?.toISOString() ?? undefined,
+		openUntilFilled: row.openUntilFilled,
 		applicationInstructions: sanitizeRichTextHtml(row.applicationInstructions ?? undefined),
 		indigenousPriority: row.indigenousPriority ?? undefined,
 		tribalPreference: row.tribalPreference ?? undefined,
@@ -120,6 +126,11 @@ function rowToItem(
 		interestCount: extra?.interestCount,
 		userInterested: extra?.userInterested
 	};
+}
+
+/** Item shape safe to send to public pages: moderation and submitter fields removed. */
+function publicRowToItem(...args: Parameters<typeof rowToItem>): ReturnType<typeof rowToItem> {
+	return toPublicItem(rowToItem(...args));
 }
 
 function itemToSearchDoc(item: JobItem): JobSearchDoc {
@@ -170,23 +181,29 @@ async function uniqueSlug(base: string): Promise<string> {
 
 // ── Public queries ────────────────────────────────────────
 
-export async function getPublishedJobs(): Promise<JobItem[]> {
+const publicJob = and(
+	eq(jobsTable.status, 'published'),
+	sql`${jobsTable.unlisted} is not true`,
+	jobStillOpen
+)!;
+
+export async function getPublishedJobs(ids?: string[]): Promise<JobItem[]> {
 	const rows = await db
 		.select()
 		.from(jobsTable)
-		.where(eq(jobsTable.status, 'published'))
+		.where(and(publicJob, ids && inArray(jobsTable.id, ids)))
 		.orderBy(desc(jobsTable.publishedAt));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getRecentJobs(limit: number): Promise<JobItem[]> {
 	const rows = await db
 		.select()
 		.from(jobsTable)
-		.where(eq(jobsTable.status, 'published'))
+		.where(publicJob)
 		.orderBy(desc(jobsTable.publishedAt))
 		.limit(limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function queryJobsForHomepage(opts: {
@@ -196,7 +213,7 @@ export async function queryJobsForHomepage(opts: {
 	excludedIds?: string[];
 	searchQuery?: string;
 }): Promise<JobItem[]> {
-	const conditions = [eq(jobsTable.status, 'published')];
+	const conditions = [publicJob];
 	if (opts.excludedIds?.length) conditions.push(notInArray(jobsTable.id, opts.excludedIds));
 	if (opts.searchQuery?.trim()) {
 		const query = `%${opts.searchQuery.trim()}%`;
@@ -220,7 +237,7 @@ export async function queryJobsForHomepage(opts: {
 		.where(and(...conditions))
 		.orderBy(orderFn(sortCol))
 		.limit(opts.limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function searchJobsFromDb(q: string, limit = 10) {
@@ -231,7 +248,7 @@ export async function searchJobsFromDb(q: string, limit = 10) {
 		.from(jobsTable)
 		.where(
 			and(
-				eq(jobsTable.status, 'published'),
+				publicJob,
 				or(ilike(jobsTable.title, `%${term}%`), ilike(jobsTable.employerName, `%${term}%`))
 			)
 		)
@@ -243,6 +260,7 @@ export async function getJobBySlug(slug: string, userId?: string): Promise<JobIt
 	const rows = await db
 		.select({
 			job: jobsTable,
+			stillOpen: jobStillOpen,
 			orgName: organizations.name,
 			orgSlug: organizations.slug
 		})
@@ -252,6 +270,11 @@ export async function getJobBySlug(slug: string, userId?: string): Promise<JobIt
 		.limit(1);
 	const r = rows[0];
 	if (!r) return null;
+	// Old links stay readable with the same status the next sweep will persist.
+	if (r.job.status === 'published' && !r.stillOpen) {
+		r.job.status = 'closed';
+		r.job.publishedAt ??= r.job.createdAt;
+	}
 
 	// Get interest count
 	const [countResult] = await db
@@ -271,7 +294,7 @@ export async function getJobBySlug(slug: string, userId?: string): Promise<JobIt
 		userInterested = !!interest;
 	}
 
-	const item = rowToItem(r.job, {
+	const item = publicRowToItem(r.job, {
 		organizationName: r.orgName ?? undefined,
 		organizationSlug: r.orgSlug ?? undefined,
 		interestCount,
@@ -308,9 +331,9 @@ export async function getJobsByOrganizationId(orgId: string): Promise<JobItem[]>
 	const rows = await db
 		.select()
 		.from(jobsTable)
-		.where(and(eq(jobsTable.organizationId, orgId), eq(jobsTable.status, 'published')))
+		.where(and(eq(jobsTable.organizationId, orgId), publicJob))
 		.orderBy(desc(jobsTable.publishedAt));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getJobsByOrganizationIdForWorkspace(orgId: string): Promise<JobItem[]> {
@@ -319,7 +342,8 @@ export async function getJobsByOrganizationIdForWorkspace(orgId: string): Promis
 		.from(jobsTable)
 		.where(eq(jobsTable.organizationId, orgId))
 		.orderBy(desc(jobsTable.updatedAt));
-	return rows.map((row) => rowToItem(row));
+	// Organization editors are not site moderators, so moderation fields stay out.
+	return rows.map((row) => publicRowToItem(row));
 }
 
 // ── Interest tracking ─────────────────────────────────────
@@ -431,7 +455,7 @@ export async function createJob(
 		.values({ ...nextData, slug })
 		.returning();
 	if (!row) throw new Error('Insert did not return row');
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('jobs', itemToSearchDoc(rowToItem(row)));
 	}
 	return row;
@@ -440,21 +464,66 @@ export async function createJob(
 export async function updateJob(
 	id: string,
 	data: Partial<Omit<JobInsert, 'id' | 'createdAt'>>,
-	database: DbExecutor = db
+	database: DbExecutor = db,
+	/** Save only if the row still has this status, so a stale form cannot overwrite a newer close. */
+	expectedStatus?: string
 ): Promise<JobRow | null> {
-	const nextData = sanitizeJobRichTextFields(data);
+	const nextData = {
+		...sanitizeJobRichTextFields(data),
+		...statusLifecycleFields(jobsTable, data.status, data.publishedAt)
+	};
 	const [row] = await database
 		.update(jobsTable)
 		.set(nextData)
-		.where(eq(jobsTable.id, id))
+		.where(
+			and(eq(jobsTable.id, id), expectedStatus ? eq(jobsTable.status, expectedStatus) : undefined)
+		)
 		.returning();
 	if (!row) return null;
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('jobs', itemToSearchDoc(rowToItem(row)));
 	} else {
 		await removeDocument('jobs', row.id);
 	}
 	return row;
+}
+
+/**
+ * Re-add listings to search if they are published and listed. Used after a bulk search removal.
+ * Returns the ids of listings unpublished, unlisted or deleted while this ran, which the
+ * caller must remove from search again, and the first add that failed, if any.
+ */
+export async function reindexPublishedJobs(
+	ids: string[],
+	database: DbExecutor = db
+): Promise<{ stale: string[]; error: unknown }> {
+	if (ids.length === 0) return { stale: [], error: null };
+	// Unlisted listings stay out of search, like drafts.
+	const rows = (
+		await database
+			.select()
+			.from(jobsTable)
+			.where(and(inArray(jobsTable.id, ids), eq(jobsTable.status, 'published')))
+	).filter(isPublicSearchItem);
+	if (rows.length === 0) return { stale: [], error: null };
+	// Keep going past a failed add so every listing still gets its add and recheck.
+	let error: unknown = null;
+	for (const row of rows) {
+		try {
+			await indexDocument('jobs', itemToSearchDoc(rowToItem(row)), { strict: true });
+		} catch (caught) {
+			error ??= caught;
+		}
+	}
+	const indexed = rows.map((row) => row.id);
+	const stillPublic = (
+		await database
+			.select({ id: jobsTable.id, status: jobsTable.status, unlisted: jobsTable.unlisted })
+			.from(jobsTable)
+			.where(and(inArray(jobsTable.id, indexed), eq(jobsTable.status, 'published')))
+	).filter(isPublicSearchItem);
+	const live = new Set(stillPublic.map((row) => row.id));
+	return { stale: indexed.filter((id) => !live.has(id)), error };
 }
 
 export async function deleteJob(id: string): Promise<boolean> {
@@ -468,13 +537,18 @@ export async function deleteJob(id: string): Promise<boolean> {
 export async function approveJob(id: string, reviewerId: string): Promise<JobRow | null> {
 	const current = await getJobById(id);
 	if (!current) return null;
-	return updateJob(
+	requirePublishable({ ...current, kind: 'jobs' });
+	const saved = await updateJob(
 		id,
 		buildModerationFields(current, {
 			status: 'published',
 			reviewerId
-		})
+		}),
+		undefined,
+		current.status
 	);
+	if (saved) await notifyDecision(current, 'published');
+	return saved;
 }
 
 export async function rejectJob(
@@ -484,23 +558,18 @@ export async function rejectJob(
 ): Promise<JobRow | null> {
 	const current = await getJobById(id);
 	if (!current) return null;
-	return updateJob(
+	const saved = await updateJob(
 		id,
 		buildModerationFields(current, {
 			status: 'rejected',
 			reviewerId,
 			rejectionReason: reason
-		})
+		}),
+		undefined,
+		current.status
 	);
-}
-
-export async function bulkApproveJobs(ids: string[], reviewerId: string): Promise<number> {
-	let count = 0;
-	for (const id of ids) {
-		const result = await approveJob(id, reviewerId);
-		if (result) count++;
-	}
-	return count;
+	if (saved) await notifyDecision(current, 'rejected');
+	return saved;
 }
 
 export async function bulkRejectJobs(

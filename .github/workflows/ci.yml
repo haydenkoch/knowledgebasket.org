@@ -6,90 +6,30 @@ on:
       - main
       - master
       - staging
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - '.claude/**'
-      - '.cursor/**'
-      - '.vscode/**'
-      - 'AGENTS.md'
-      - 'CLAUDE.md'
+      - 'codex/**'
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - '.claude/**'
-      - '.cursor/**'
-      - '.vscode/**'
-      - 'AGENTS.md'
-      - 'CLAUDE.md'
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
+# The staging ruleset requires these twelve check names.
 jobs:
-  static:
-    name: Static (${{ matrix.task }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      DATABASE_URL: postgres://kb:kbdev@127.0.0.1:5432/kb
-      BETTER_AUTH_SECRET: 12345678901234567890123456789012
-      ORIGIN: http://127.0.0.1:4273
-      SMTP_HOST: 127.0.0.1
-      SMTP_PORT: 1025
-      SMTP_FROM: '"Knowledge Basket" <noreply@example.com>'
-      MEILISEARCH_HOST: http://127.0.0.1:7700
-      MEILISEARCH_API_KEY: kbdev
-      REINDEX_SECRET: ci-reindex-secret-1234567890123456
-      SOURCE_OPS_SECRET: ci-source-ops-secret-1234567890
-      CI_GIT_BASE_REF: ${{ github.base_ref }}
-      CI_GIT_BASE_SHA: ${{ github.event.before }}
+  checks:
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - task: typecheck
-            run: pnpm check
-          - task: lint
-            run: pnpm lint:ci
-          - task: build
-            run: pnpm build
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Run ${{ matrix.task }}
-        run: ${{ matrix.run }}
-
-      - name: Upload build artifact
-        if: matrix.task == 'build'
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-build
-          path: build
-          if-no-files-found: error
-          retention-days: 7
-
-  vitest-unit:
-    name: Vitest Unit (Shard ${{ matrix.shard }} of 3)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+          - { name: 'Static (typecheck)', suite: static, task: check }
+          - { name: 'Static (lint)', suite: static, task: lint }
+          - { name: 'Static (build)', suite: static, task: build }
+          - { name: 'Vitest Unit (Shard 1 of 3)', suite: unit, shard: '1/3' }
+          - { name: 'Vitest Unit (Shard 2 of 3)', suite: unit, shard: '2/3' }
+          - { name: 'Vitest Unit (Shard 3 of 3)', suite: unit, shard: '3/3' }
+          - { name: 'Vitest HTTP (Shard 1 of 2)', suite: http, shard: '1/2' }
+          - { name: 'Vitest HTTP (Shard 2 of 2)', suite: http, shard: '2/2' }
+          - { name: 'Search Indexed', suite: indexed }
+          - { name: 'Search Degraded', suite: degraded }
+          - { name: 'E2E (desktop-chromium)', suite: e2e, project: desktop-chromium }
+          - { name: 'E2E (mobile-chromium)', suite: e2e, project: mobile-chromium }
+    runs-on: ubuntu-24.04 # Playwright 1.59 cannot install Chromium on 26.04
     env:
       DATABASE_URL: postgres://kb:kbdev@127.0.0.1:5432/kb
       BETTER_AUTH_SECRET: 12345678901234567890123456789012
@@ -99,147 +39,12 @@ jobs:
       SMTP_FROM: '"Knowledge Basket" <noreply@example.com>'
       MEILISEARCH_HOST: http://127.0.0.1:7700
       MEILISEARCH_API_KEY: kbdev
+      PUBLIC_ASSET_BASE_URL: https://assets.example.com/kb-uploads
       REINDEX_SECRET: ci-reindex-secret-1234567890123456
       SOURCE_OPS_SECRET: ci-source-ops-secret-1234567890
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Unit tests
-        env:
-          CI_SHARD_INDEX: ${{ matrix.shard }}
-          CI_SHARD_TOTAL: 3
-        run: pnpm test:unit:ci
-
-  vitest-http:
-    name: Vitest HTTP (Shard ${{ matrix.shard }} of 2)
-    needs: static
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    env:
-      DATABASE_URL: postgres://kb:kbdev@127.0.0.1:5432/kb
-      BETTER_AUTH_SECRET: 12345678901234567890123456789012
-      ORIGIN: http://127.0.0.1:4273
-      SMTP_HOST: 127.0.0.1
-      SMTP_PORT: 1025
-      SMTP_FROM: '"Knowledge Basket" <noreply@example.com>'
-      MEILISEARCH_HOST: ''
-      MEILISEARCH_API_KEY: ''
-      REINDEX_SECRET: ci-reindex-secret-1234567890123456
-      SOURCE_OPS_SECRET: ci-source-ops-secret-1234567890
-      CI_USE_BUILD_OUTPUT: '1'
     services:
       postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: kb
-          POSTGRES_PASSWORD: kbdev
-          POSTGRES_DB: kb
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U kb -d kb"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Download build artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: app-build
-          path: build
-
-      - name: Wait for Postgres
-        run: |
-          node <<'EOF'
-          import net from 'node:net';
-
-          const started = Date.now();
-          while (Date.now() - started < 60000) {
-            try {
-              await new Promise((resolve, reject) => {
-                const socket = net.createConnection({ host: '127.0.0.1', port: 5432 }, () => {
-                  socket.end();
-                  resolve();
-                });
-                socket.on('error', reject);
-              });
-              process.exit(0);
-            } catch {}
-
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-          }
-
-          throw new Error('Timed out waiting for Postgres');
-          EOF
-
-      - name: Apply database schema
-        run: pnpm db:deploy
-
-      - name: Seed database
-        run: pnpm db:seed:ci
-
-      - name: HTTP contract tests
-        env:
-          CI_SHARD_INDEX: ${{ matrix.shard }}
-          CI_SHARD_TOTAL: 2
-        run: pnpm test:http:ci
-
-  search-indexed:
-    name: Search Indexed
-    needs: static
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      DATABASE_URL: postgres://kb:kbdev@127.0.0.1:5432/kb
-      BETTER_AUTH_SECRET: 12345678901234567890123456789012
-      ORIGIN: http://127.0.0.1:4273
-      SMTP_HOST: 127.0.0.1
-      SMTP_PORT: 1025
-      SMTP_FROM: '"Knowledge Basket" <noreply@example.com>'
-      MEILISEARCH_HOST: http://127.0.0.1:7700
-      MEILISEARCH_API_KEY: kbdev
-      REINDEX_SECRET: ci-reindex-secret-1234567890123456
-      SOURCE_OPS_SECRET: ci-source-ops-secret-1234567890
-      CI_USE_BUILD_OUTPUT: '1'
-    services:
-      postgres:
-        image: postgres:16
+        image: ${{ matrix.suite != 'static' && 'postgres:16' || '' }}
         env:
           POSTGRES_USER: kb
           POSTGRES_PASSWORD: kbdev
@@ -252,7 +57,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       meilisearch:
-        image: getmeili/meilisearch:v1.15
+        image: ${{ matrix.suite != 'static' && 'getmeili/meilisearch:v1.15' || '' }}
         env:
           MEILI_MASTER_KEY: kbdev
         ports:
@@ -264,13 +69,13 @@ jobs:
           --health-retries 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: pnpm
@@ -278,252 +83,76 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Download build artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: app-build
-          path: build
+      - name: Static check
+        if: matrix.suite == 'static'
+        env:
+          TASK: ${{ matrix.task }}
+        run: pnpm run "$TASK"
 
-      - name: Wait for services
+      - name: Check migrations match schema
+        if: matrix.task == 'check'
+        run: pnpm db:check-migrations
+
+      - name: Apply migrations
+        if: matrix.suite != 'static'
+        run: pnpm db:migrate
+
+      - name: Check schema parity and refuse an unknown ledger entry
+        if: matrix.shard == '1/3'
+        env:
+          PGPASSWORD: kbdev
+          PUSH_DATABASE_URL: postgres://kb:kbdev@127.0.0.1:5432/kb_push
         run: |
-          node <<'EOF'
-          import net from 'node:net';
-
-          const waitForPort = (port) =>
-            new Promise((resolve, reject) => {
-              const started = Date.now();
-              const attempt = () => {
-                const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
-                  socket.end();
-                  resolve();
-                });
-                socket.on('error', () => {
-                  socket.destroy();
-                  if (Date.now() - started > 60000) reject(new Error(`Timed out waiting for port ${port}`));
-                  else setTimeout(attempt, 1000);
-                });
-              };
-              attempt();
-            });
-
-          await waitForPort(5432);
-          const started = Date.now();
-          while (true) {
-            try {
-              const response = await fetch('http://127.0.0.1:7700/health');
-              if (response.ok) break;
-            } catch {}
-            if (Date.now() - started > 60000) {
-              throw new Error('Timed out waiting for Meilisearch');
-            }
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-          }
-          EOF
-
-      - name: Apply database schema
-        run: pnpm db:deploy
+          psql -h 127.0.0.1 -U kb -d kb -c 'CREATE DATABASE kb_push'
+          DATABASE_URL="$PUSH_DATABASE_URL" pnpm db:push --force
+          bash scripts/db-schema-diff.sh "$DATABASE_URL" "$PUSH_DATABASE_URL"
+          psql --set ON_ERROR_STOP=1 "$PUSH_DATABASE_URL" <<'SQL'
+          CREATE SCHEMA drizzle;
+          CREATE TABLE drizzle.__drizzle_migrations (id serial primary key, hash text not null, created_at bigint);
+          INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('unrelated', 9007199254740991);
+          SQL
+          if output=$(DATABASE_URL="$PUSH_DATABASE_URL" pnpm db:migrate 2>&1); then
+            echo 'Expected migration to refuse an unknown ledger entry.' >&2
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          grep -F 'Migration ledger differs from committed history' <<< "$output"
 
       - name: Seed database
+        if: matrix.suite != 'static'
         run: pnpm db:seed:ci
+
+      - name: Vitest
+        if: matrix.suite == 'unit' || matrix.suite == 'http'
+        env:
+          SHARD: ${{ matrix.shard }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          # HTTP suites launch the app. The two search contracts have dedicated jobs.
+          flag=-L
+          if [[ "$SUITE" == http ]]; then flag=-l; fi
+          mapfile -t files < <(git grep "$flag" 'helpers/dev-server' -- 'tests/*.test.ts' \
+            ':!tests/search-indexed-mode.test.ts' ':!tests/search-degraded-mode.test.ts')
+          test "${#files[@]}" -gt 0
+          pnpm exec vitest run --maxWorkers=1 --shard="$SHARD" "${files[@]}"
 
       - name: Search contract (indexed)
+        if: matrix.suite == 'indexed'
         run: pnpm test:search:indexed
 
-  search-degraded:
-    name: Search Degraded
-    needs: static
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      DATABASE_URL: postgres://kb:kbdev@127.0.0.1:5432/kb
-      BETTER_AUTH_SECRET: 12345678901234567890123456789012
-      ORIGIN: http://127.0.0.1:4273
-      SMTP_HOST: 127.0.0.1
-      SMTP_PORT: 1025
-      SMTP_FROM: '"Knowledge Basket" <noreply@example.com>'
-      MEILISEARCH_HOST: ''
-      MEILISEARCH_API_KEY: ''
-      REINDEX_SECRET: ci-reindex-secret-1234567890123456
-      SOURCE_OPS_SECRET: ci-source-ops-secret-1234567890
-      CI_USE_BUILD_OUTPUT: '1'
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: kb
-          POSTGRES_PASSWORD: kbdev
-          POSTGRES_DB: kb
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U kb -d kb"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Download build artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: app-build
-          path: build
-
-      - name: Wait for Postgres
-        run: |
-          node <<'EOF'
-          import net from 'node:net';
-
-          const started = Date.now();
-          while (Date.now() - started < 60000) {
-            try {
-              await new Promise((resolve, reject) => {
-                const socket = net.createConnection({ host: '127.0.0.1', port: 5432 }, () => {
-                  socket.end();
-                  resolve();
-                });
-                socket.on('error', reject);
-              });
-              process.exit(0);
-            } catch {}
-
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-          }
-
-          throw new Error('Timed out waiting for Postgres');
-          EOF
-
-      - name: Apply database schema
-        run: pnpm db:deploy
-
-      - name: Seed database
-        run: pnpm db:seed:ci
-
       - name: Search contract (degraded)
+        if: matrix.suite == 'degraded'
+        env:
+          MEILISEARCH_HOST: ''
+          MEILISEARCH_API_KEY: ''
         run: pnpm test:search:degraded
 
-  e2e:
-    name: E2E (${{ matrix.project }})
-    needs: static
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        project:
-          - desktop-chromium
-          - mobile-chromium
-    env:
-      DATABASE_URL: postgres://kb:kbdev@127.0.0.1:5432/kb
-      BETTER_AUTH_SECRET: 12345678901234567890123456789012
-      ORIGIN: http://127.0.0.1:4273
-      SMTP_HOST: 127.0.0.1
-      SMTP_PORT: 1025
-      SMTP_FROM: '"Knowledge Basket" <noreply@example.com>'
-      MEILISEARCH_HOST: ''
-      MEILISEARCH_API_KEY: ''
-      REINDEX_SECRET: ci-reindex-secret-1234567890123456
-      SOURCE_OPS_SECRET: ci-source-ops-secret-1234567890
-      CI_USE_BUILD_OUTPUT: '1'
-      PLAYWRIGHT_PROJECT: ${{ matrix.project }}
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: kb
-          POSTGRES_PASSWORD: kbdev
-          POSTGRES_DB: kb
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U kb -d kb"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Download build artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: app-build
-          path: build
-
-      - name: Restore Playwright browser cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
-
       - name: Install Playwright browsers
+        if: matrix.suite == 'e2e'
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Wait for Postgres
-        run: |
-          node <<'EOF'
-          import net from 'node:net';
-
-          const started = Date.now();
-          while (Date.now() - started < 60000) {
-            try {
-              await new Promise((resolve, reject) => {
-                const socket = net.createConnection({ host: '127.0.0.1', port: 5432 }, () => {
-                  socket.end();
-                  resolve();
-                });
-                socket.on('error', reject);
-              });
-              process.exit(0);
-            } catch {}
-
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-          }
-
-          throw new Error('Timed out waiting for Postgres');
-          EOF
-
-      - name: Apply database schema
-        run: pnpm db:deploy
-
-      - name: Seed database
-        run: pnpm db:seed:ci
-
       - name: E2E
-        run: pnpm test:e2e:ci
-
-      - name: Upload Playwright artifacts
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-artifacts-${{ matrix.project }}
-          path: |
-            playwright-report
-            test-results
-          if-no-files-found: ignore
-          retention-days: 7
+        if: matrix.suite == 'e2e'
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: pnpm exec playwright test --project="$PROJECT"

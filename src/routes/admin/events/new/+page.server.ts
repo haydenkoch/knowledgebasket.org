@@ -3,7 +3,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { createEvent } from '$lib/server/events';
 import { getAllOrganizations } from '$lib/server/organizations';
 import { getAllVenues } from '$lib/server/venues';
-import { getTags, getOptions } from '$lib/server/taxonomy';
+import { getEventChoices } from '$lib/server/taxonomy';
 import { uploadImage } from '$lib/server/upload';
 import type { PricingTier } from '$lib/data/kb';
 import {
@@ -16,21 +16,15 @@ import {
 } from '$lib/server/admin-content';
 
 export const load: PageServerLoad = async () => {
-	const [orgs, vens, tags, regionOpts, audienceOpts, costOpts] = await Promise.all([
+	const [orgs, vens, choices] = await Promise.all([
 		getAllOrganizations(),
 		getAllVenues(),
-		getTags(),
-		getOptions('region'),
-		getOptions('audience'),
-		getOptions('cost')
+		getEventChoices()
 	]);
 	return {
 		organizations: orgs.map((o) => ({ id: o.id, name: o.name })),
 		venues: vens.map((v) => ({ id: v.id, name: v.name })),
-		taxonomyTags: tags,
-		regionOptions: regionOpts,
-		audienceOptions: audienceOpts,
-		costOptions: costOpts
+		...choices
 	};
 };
 

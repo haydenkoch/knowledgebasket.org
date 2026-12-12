@@ -103,6 +103,8 @@ export const actions: Actions = {
 			const retryResult = await runSourceNow(sourceId, 'admin_retry', {
 				triggeredBy: locals.user?.id ?? null
 			});
+			if (!retryResult.success)
+				return fail(400, { error: retryResult.error ?? 'Source run failed', retryResult });
 			return { success: true, retryResult };
 		} catch (error) {
 			return fail(400, {

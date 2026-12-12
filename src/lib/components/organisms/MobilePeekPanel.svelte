@@ -17,45 +17,26 @@
 		children
 	}: Props = $props();
 
-	let panelEl = $state<HTMLDivElement | null>(null);
+	let handle: HTMLButtonElement;
+	let content: HTMLElement;
 	let panelHeight = $state(0);
-	let ready = $state(false);
+
 	let dragging = $state(false);
 	let dragStartY = 0;
 	let dragStartTranslate = 0;
 	let dragTranslate = $state(0);
 
-	function measurePanel() {
-		panelHeight = panelEl?.offsetHeight ?? 0;
-	}
-
 	$effect(() => {
-		if (!panelEl) return;
-		measurePanel();
-		const observer = new ResizeObserver(() => {
-			measurePanel();
-		});
-		observer.observe(panelEl);
-		return () => observer.disconnect();
-	});
-
-	// Once measured, slide the panel in from below on the next frame
-	$effect(() => {
-		if (panelHeight > 0 && !ready) {
-			requestAnimationFrame(() => {
-				requestAnimationFrame(() => {
-					ready = true;
-				});
-			});
-		}
+		if (!expanded) content.scrollTop = 0;
 	});
 
 	// Lock body scroll when expanded or dragging
 	$effect(() => {
-		if (expanded || dragging) {
+		if (panelHeight && (expanded || dragging)) {
+			const previous = document.body.style.overflow;
 			document.body.style.overflow = 'hidden';
 			return () => {
-				document.body.style.overflow = '';
+				document.body.style.overflow = previous;
 			};
 		}
 	});
@@ -66,12 +47,9 @@
 		dragging ? Math.max(0, Math.min(collapsedTranslate, dragTranslate)) : restingTranslate
 	);
 
-	function shouldIgnoreDrag(target: EventTarget | null): boolean {
-		return target instanceof HTMLElement && !!target.closest('[data-peek-ignore-drag]');
-	}
-
 	function handlePointerDown(event: PointerEvent) {
-		if (shouldIgnoreDrag(event.target)) return;
+		if (!event.isPrimary || event.button !== 0) return;
+		dragMoved = false;
 		if (!(event.currentTarget instanceof HTMLElement)) return;
 		dragging = true;
 		dragStartY = event.clientY;
@@ -96,33 +74,32 @@
 		) {
 			event.currentTarget.releasePointerCapture(event.pointerId);
 		}
-		const wasDrag = dragMoved;
 		dragging = false;
-		dragMoved = false;
-
-		if (!wasDrag && expanded) {
-			// Tap on handle while expanded → collapse
-			expanded = false;
-			dragTranslate = collapsedTranslate;
-			return;
-		}
-
-		expanded = dragTranslate < collapsedTranslate / 2;
-		dragTranslate = expanded ? 0 : collapsedTranslate;
+		if (dragMoved && event.type !== 'pointercancel')
+			expanded = dragTranslate < collapsedTranslate / 2;
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
-		if (event.key !== 'Enter' && event.key !== ' ') return;
-		event.preventDefault();
-		expanded = !expanded;
-		dragTranslate = expanded ? 0 : collapsedTranslate;
+		if (expanded && panelHeight && !event.defaultPrevented && event.key === 'Escape') {
+			expanded = false;
+			handle.focus({ preventScroll: true });
+		}
 	}
 </script>
 
+<svelte:window onkeydown={handleKeydown} />
+
 <div
 	class={`mobile-peek-panel ${className}`.trim()}
-	bind:this={panelEl}
-	style={`--mobile-peek-height:${peekHeight}px; --mobile-peek-max-height:${maxHeight};${ready ? ` transform: translate3d(0, ${translateY}px, 0);` : ' transform: translate3d(0, 100%, 0); transition: none;'}`}
+	bind:offsetHeight={panelHeight}
+	style:--mobile-peek-height={`${peekHeight}px`}
+	style:--mobile-peek-max-height={maxHeight}
+	style:transform={dragging
+		? `translateY(${translateY}px)`
+		: expanded
+			? 'translateY(0)'
+			: 'translateY(calc(100% - var(--mobile-peek-height)))'}
+	style:transition={dragging ? 'none' : undefined}
 >
 	<button
 		type="button"
@@ -131,12 +108,32 @@
 		onpointermove={handlePointerMove}
 		onpointerup={finishDrag}
 		onpointercancel={finishDrag}
-		onkeydown={handleKeydown}
+		bind:this={handle}
+		onclick={(event) => {
+			if (!dragMoved || event.detail === 0) expanded = !expanded;
+		}}
+		aria-expanded={expanded}
 		aria-label={expanded ? 'Collapse filter panel' : 'Expand filter panel'}
 	>
 		<div class="mobile-peek-panel__handle" aria-hidden="true"></div>
 	</button>
-	<div class="mobile-peek-panel__content">
+	<!-- The expanded scroll region needs a tab stop for Page Up and Page Down. -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div
+		class="mobile-peek-panel__content"
+		bind:this={content}
+		role="region"
+		aria-label="Listing filters"
+		tabindex={expanded ? 0 : undefined}
+		style:overflow-y={expanded ? 'auto' : 'hidden'}
+		onfocusin={({ target }) => {
+			if (
+				target instanceof HTMLElement &&
+				target.getBoundingClientRect().bottom > window.innerHeight
+			)
+				expanded = true;
+		}}
+	>
 		{@render children?.()}
 	</div>
 </div>
@@ -175,9 +172,8 @@
 	}
 
 	.mobile-peek-panel__content {
-		display: flex;
-		flex-direction: column;
 		min-height: 0;
+		padding: 0.25rem 1.25rem 0.5rem;
 		overscroll-behavior: contain;
 	}
 

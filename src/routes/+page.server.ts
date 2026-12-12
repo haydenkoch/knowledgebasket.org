@@ -1,12 +1,3 @@
-import { sql, eq } from 'drizzle-orm';
-import { db } from '$lib/server/db';
-import {
-	events as eventsTable,
-	funding as fundingTable,
-	jobs as jobsTable,
-	toolboxResources as tbTable,
-	redPagesBusinesses as rpTable
-} from '$lib/server/db/schema';
 import { queryEventsForHomepage } from '$lib/server/events';
 import { queryFundingForHomepage } from '$lib/server/funding';
 import { queryJobsForHomepage } from '$lib/server/jobs';
@@ -17,39 +8,14 @@ import {
 	getHomepageDraftConfig,
 	resolveFeaturedItems,
 	DEFAULT_CONFIG,
+	type HomepageItem,
 	type HomepageSectionConfig
 } from '$lib/server/homepage';
 import { hasPrivilegedUser } from '$lib/server/access-control';
 import { isIndexableBrowseRequest } from '$lib/server/seo';
 import type { PageServerLoad } from './$types';
 
-async function getCoilCounts() {
-	const [[e], [f], [j], [t], [r]] = await Promise.all([
-		db
-			.select({ count: sql<number>`count(*)::int` })
-			.from(eventsTable)
-			.where(eq(eventsTable.status, 'published')),
-		db
-			.select({ count: sql<number>`count(*)::int` })
-			.from(fundingTable)
-			.where(eq(fundingTable.status, 'published')),
-		db
-			.select({ count: sql<number>`count(*)::int` })
-			.from(jobsTable)
-			.where(eq(jobsTable.status, 'published')),
-		db
-			.select({ count: sql<number>`count(*)::int` })
-			.from(tbTable)
-			.where(eq(tbTable.status, 'published')),
-		db
-			.select({ count: sql<number>`count(*)::int` })
-			.from(rpTable)
-			.where(eq(rpTable.status, 'published'))
-	]);
-	return { events: e.count, funding: f.count, jobs: j.count, toolbox: t.count, redpages: r.count };
-}
-
-async function fetchSectionItems(s: HomepageSectionConfig): Promise<unknown[]> {
+async function fetchSectionItems(s: HomepageSectionConfig): Promise<HomepageItem[]> {
 	const opts = {
 		limit: s.limit,
 		sortBy: s.sortBy,
@@ -59,6 +25,8 @@ async function fetchSectionItems(s: HomepageSectionConfig): Promise<unknown[]> {
 		searchQuery: s.searchQuery
 	};
 	switch (s.source) {
+		case 'featured':
+			return s.items?.length ? resolveFeaturedItems(s.items) : [];
 		case 'events':
 			return queryEventsForHomepage(opts);
 		case 'funding':
@@ -69,7 +37,9 @@ async function fetchSectionItems(s: HomepageSectionConfig): Promise<unknown[]> {
 			return queryResourcesForHomepage(opts);
 		case 'redpages':
 			return queryBusinessesForHomepage(opts);
-		default:
+		case 'container':
+		case 'richtext':
+		case 'image':
 			return [];
 	}
 }
@@ -77,44 +47,26 @@ async function fetchSectionItems(s: HomepageSectionConfig): Promise<unknown[]> {
 export const load: PageServerLoad = async ({ url, locals }) => {
 	const draftPreview =
 		url.searchParams.get('preview') === 'draft' && hasPrivilegedUser(locals.user);
-	const [config, counts] = await Promise.all([
-		(draftPreview ? getHomepageDraftConfig() : getHomepageConfig()).catch(() => DEFAULT_CONFIG),
-		getCoilCounts().catch(() => ({ events: 0, funding: 0, jobs: 0, toolbox: 0, redpages: 0 }))
-	]);
-
+	const config = await (draftPreview ? getHomepageDraftConfig() : getHomepageConfig()).catch(
+		() => DEFAULT_CONFIG
+	);
 	const visibleSections = config.sections.filter((s) => s.visible);
 
-	// Collect all sections including container children
-	const allFetchable: HomepageSectionConfig[] = [];
-	for (const s of visibleSections) {
-		allFetchable.push(s);
-		if (s.source === 'container' && s.children) {
-			allFetchable.push(...s.children.filter((c) => c.visible));
-		}
-	}
-
-	// Fetch data for each section in parallel (featured sections resolve their own items)
-	const sectionDataEntries = await Promise.all(
-		allFetchable.map(async (s) => {
-			if (s.source === 'featured') {
-				const resolved = s.items?.length ? await resolveFeaturedItems(s.items).catch(() => []) : [];
-				return [s.id, resolved] as const;
-			}
-			if (s.source === 'container' || s.source === 'image' || s.source === 'richtext') {
-				return [s.id, []] as const;
-			}
-			const items = await fetchSectionItems(s).catch(() => []);
-			return [s.id, items] as const;
-		})
+	const sections = visibleSections.flatMap((section) =>
+		section.source === 'container' ? (section.children ?? []).filter((c) => c.visible) : [section]
 	);
-	const sectionData = Object.fromEntries(sectionDataEntries) as Record<string, unknown[]>;
+	const entries = await Promise.all(
+		sections.map(
+			async (section) => [section.id, await fetchSectionItems(section).catch(() => [])] as const
+		)
+	);
+	const sectionData = Object.fromEntries(entries);
 
 	return {
 		origin: url.origin,
 		draftPreview,
 		seoIndexable: !draftPreview && isIndexableBrowseRequest(url),
 		sections: visibleSections,
-		sectionData,
-		counts
+		sectionData
 	};
 };

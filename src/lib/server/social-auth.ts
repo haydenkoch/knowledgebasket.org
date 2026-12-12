@@ -2,10 +2,26 @@ export const GOOGLE_PROVIDER_ID = 'google';
 
 const GOOGLE_COMPLETE_PATH = '/auth/google/complete';
 
+const REDIRECT_BASE = 'http://redirect.invalid';
+
+/**
+ * Returns a same-origin path to send the user to, or `fallback`. Browsers read
+ * `\` as `/` and drop tabs and newlines, so `/\evil.com` or `/\t/evil.com` act
+ * like `//evil.com`; resolving against a placeholder origin catches those and
+ * any other form that would leave the site.
+ */
 export function safeRedirectPath(redirectTo: string | null | undefined, fallback = '/'): string {
-	if (!redirectTo) return fallback;
-	if (redirectTo.startsWith('/') && !redirectTo.startsWith('//')) return redirectTo;
-	return fallback;
+	if (!redirectTo || !redirectTo.startsWith('/')) return fallback;
+	// eslint-disable-next-line no-control-regex
+	if (/[\\\u0000-\u001f\u007f]/.test(redirectTo)) return fallback;
+	let url: URL;
+	try {
+		url = new URL(redirectTo, REDIRECT_BASE);
+	} catch {
+		return fallback;
+	}
+	if (url.origin !== REDIRECT_BASE || url.pathname.startsWith('//')) return fallback;
+	return `${url.pathname}${url.search}${url.hash}`;
 }
 
 export function buildGoogleCompletionURL(next: string): string {
@@ -45,7 +61,7 @@ export function buildGoogleLinkTargets(options: { next: string; errorPath: strin
 export function getGoogleAuthErrorMessage(errorCode: string | null | undefined): string {
 	switch (errorCode) {
 		case 'account_not_linked':
-			return 'We could not match that Google account to an existing sign-in method.';
+			return 'An account with this email already exists. Sign in with your email and password, then connect Google from account settings.';
 		case "email_doesn't_match":
 			return 'That Google account uses a different email address than this Knowledge Basket account.';
 		case 'account_already_linked_to_different_user':

@@ -81,10 +81,14 @@ steady-state environments should restore the bucket from snapshots or replicatio
 
 Useful scripts:
 
+Schema changes ship as committed migrations; see [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md).
+
 ```sh
-pnpm db:push
-pnpm db:generate
-pnpm db:migrate
+pnpm db:generate --name <change>   # write a migration from schema changes, then review and commit it
+pnpm db:migrate                    # apply committed migrations (what Railway runs before deploy)
+pnpm db:check-migrations           # fail if the schema has changes with no migration (CI runs this)
+pnpm db:push                       # local disposable databases only; refused for non-local hosts
+pnpm db:baseline                   # dry run for the one-time cutover in the migrations guide
 pnpm db:studio
 pnpm db:seed
 pnpm db:seed:events
@@ -95,10 +99,11 @@ pnpm auth:schema
 
 Notes:
 
-- `pnpm db:seed` now runs the launch-data seed: events, non-event coils, and source registry seeds when the shared source seed file is available.
+- `pnpm db:seed` now runs the launch-data seed: events, non-event coils, and the source registry.
+- `pnpm auth:schema` writes better-auth's generated tables to `.svelte-kit/auth.schema.generated.ts` for comparison. Copy any changes into `src/lib/server/db/auth.schema.ts` by hand: that file also holds app-owned profile columns the generator does not know about.
 - `pnpm db:seed:events` runs the legacy events CSV seed only.
 - `pnpm db:seed:coils` seeds Funding, Red Pages, Jobs, and Toolbox sample content.
-- `pnpm db:seed:sources` seeds the source registry from shared `seed-sources.json` data when that file is present in the linked data repo.
+- `pnpm db:seed:sources` seeds the source registry from `source-ops/data/coil-sources.json`, plus the shared `seed-sources.json` when the linked data repo is present. New sources start switched off; re-seeding keeps what operators set.
 - Search indexing uses Meilisearch when configured.
 - Health status for DB, search, object storage, and source ops is exposed at `GET /api/health`.
 - After applying DB migrations, restart the dev server so cached schema-health warnings clear.
@@ -161,6 +166,7 @@ As of the current takeover baseline:
 - `pnpm test:search:indexed` validates the Meilisearch-backed contract.
 - `pnpm test:search:degraded` validates compatibility-mode search when Meilisearch is unavailable.
 - `pnpm test:e2e` runs browser coverage plus axe checks for representative public, auth, account, and admin flows.
+  Local runs launch the system Google Chrome (`channel: 'chrome'` in `playwright.config.ts`), so install Chrome first; CI (`CI` set) uses Playwright's bundled Chromium instead.
 - `pnpm build` should pass and now targets the Node adapter.
 
 ## Key Docs
@@ -169,6 +175,7 @@ As of the current takeover baseline:
 - `docs/TAKEOVER_AUDIT.md`
 - `docs/ADR-001-source-of-truth.md`
 - `docs/ADR-002-curated-beta-coils.md`
+- `docs/ADR-003-abandon-wordpress-migration.md`
 - `docs/DESIGN_SYSTEM.md`
 - `docs/PERFORMANCE.md`
 - `docs/ANALYTICS_AND_MARKETING.md`

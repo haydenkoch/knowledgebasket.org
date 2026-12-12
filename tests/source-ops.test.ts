@@ -7,7 +7,10 @@ import {
 	contentFingerprint,
 	runDedupeStrategies
 } from '../src/lib/server/ingestion/dedupe';
-import { applyAiEnrichment } from '../src/lib/server/ingestion/ai-enrichment';
+import {
+	applyAiEnrichment,
+	shouldRunAiEnrichment
+} from '../src/lib/server/ingestion/ai-enrichment';
 import { icalGenericAdapter } from '../src/lib/server/ingestion/adapters/ical-generic';
 import { enrichNormalizedRecords } from '../src/lib/server/ingestion/detail-enrichment';
 import { validateSourceConfig } from '../src/lib/server/ingestion/validation';
@@ -29,12 +32,32 @@ const fixturePath = path.resolve(
 	'fixtures',
 	'smithsonian-sample.ics'
 );
-const seedSourcesPath = [
+// The committed fixture always runs, so standalone CI still checks a seed.
+// The shared seed-sources.json (same lookup as scripts/seed-sources.ts) is
+// what the seed commands load; validate it too whenever it is present.
+const fixtureSeedSourcesPath = path.resolve(
+	path.dirname(fileURLToPath(import.meta.url)),
+	'fixtures',
+	'automated-seed-sources.json'
+);
+const sharedSeedSourcesPath = [
 	path.resolve(process.cwd(), 'source-ops', 'data', 'seed-sources.json'),
 	path.resolve(process.cwd(), '..', 'source-ops', 'data', 'seed-sources.json'),
 	path.resolve(process.cwd(), '..', 'kb-data', 'source-ops', 'data', 'seed-sources.json'),
 	path.resolve(process.cwd(), '..', '..', 'kb-data', 'source-ops', 'data', 'seed-sources.json')
 ].find((candidatePath) => existsSync(candidatePath));
+const seedSourceFiles = [
+	{ label: 'committed fixture', filePath: fixtureSeedSourcesPath, expectedAutomated: 10 },
+	...(sharedSeedSourcesPath
+		? [
+				{
+					label: 'shared seed-sources.json',
+					filePath: sharedSeedSourcesPath,
+					expectedAutomated: null
+				}
+			]
+		: [])
+];
 const icsFixture = readFileSync(fixturePath, 'utf8');
 
 describe('ingestion dedupe helpers', () => {
@@ -721,6 +744,13 @@ describe('ai enrichment', () => {
 		process.env.OPENAI_API_KEY = 'test-key';
 	});
 
+	it('only spends model calls when this source has explicitly opted in', () => {
+		const enabled = (adapterConfig: object) => shouldRunAiEnrichment({ adapterConfig } as never);
+		expect(enabled({})).toBe(false);
+		expect(enabled({ aiEnrichment: { enabled: false } })).toBe(false);
+		expect(enabled({ aiEnrichment: { enabled: true } })).toBe(true);
+	});
+
 	it('extracts flexible facts, fills safe gaps, and preserves conflicts for review', async () => {
 		vi.stubGlobal(
 			'fetch',
@@ -736,7 +766,7 @@ describe('ai enrichment', () => {
 								amount: 55,
 								currency: 'USD',
 								priceText: '$55.00',
-								notes: null,
+								notes: '',
 								confidence: 0.91
 							}
 						],
@@ -794,66 +824,77 @@ describe('ai enrichment', () => {
 			}
 		} as never;
 
-		const result = await applyAiEnrichment(
-			source,
-			[
-				{
-					fields: {
+		const previous = new Map<
+			string,
+			import('../src/lib/server/ingestion/types').AiExtractedFacts
+		>();
+		const run = () =>
+			applyAiEnrichment(
+				source,
+				[
+					{
+						fields: {
+							description:
+								'Make your own elderberry clapper stick... Date: 2026-05-16 Location: Maidu Activity Center - 1960 Johnson Ranch Drive, Roseville, CA 95661 Cost: $55.00'
+						},
+						sourceItemId: 'evt-1',
+						sourceItemUrl:
+							'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop'
+					}
+				],
+				[
+					{
+						coil: 'events',
+						title: 'Elderberry Clapper Stick Workshop',
 						description:
-							'Make your own elderberry clapper stick... Date: 2026-05-16 Location: Maidu Activity Center - 1960 Johnson Ranch Drive, Roseville, CA 95661 Cost: $55.00'
-					},
-					sourceItemId: 'evt-1',
-					sourceItemUrl:
-						'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop'
-				}
-			],
-			[
-				{
-					coil: 'events',
-					title: 'Elderberry Clapper Stick Workshop',
-					description:
-						'Make your own elderberry clapper stick, a musical instrument used throughout history by California Indigenous peoples. Learn about its cultural significance while shaping, decorating, and assembling your instrument.',
-					url: 'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
-					organization_name: null,
-					organization_id: null,
-					tags: [],
-					region: null,
-					image_url: null,
-					start_date: '2001-05-16T07:00:00.000Z',
-					end_date: null,
-					start_time: '2001-05-16T07:00:00.000Z',
-					end_time: null,
-					timezone: null,
-					location_name: '1960 Johnson Ranch Drive, Roseville, CA, United States',
-					location_address: '1960 Johnson Ranch Drive, Roseville, CA, United States',
-					location_city: null,
-					location_state: null,
-					location_zip: null,
-					is_virtual: false,
-					virtual_url: null,
-					is_recurring: false,
-					recurrence_rule: null,
-					event_type: null,
-					registration_url:
-						'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
-					cost: null
-				}
-			],
-			[{}],
-			[
-				{
-					detail_page: [
-						{
-							url: 'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
-							role: 'detail_page',
-							source: 'detail_page',
-							confidence: 1
-						}
-					]
-				}
-			],
-			[{}]
-		);
+							'Make your own elderberry clapper stick, a musical instrument used throughout history by California Indigenous peoples. Learn about its cultural significance while shaping, decorating, and assembling your instrument.',
+						url: 'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
+						organization_name: null,
+						organization_id: null,
+						tags: [],
+						region: null,
+						image_url: null,
+						start_date: '2001-05-16T07:00:00.000Z',
+						end_date: null,
+						start_time: '2001-05-16T07:00:00.000Z',
+						end_time: null,
+						timezone: null,
+						location_name: '1960 Johnson Ranch Drive, Roseville, CA, United States',
+						location_address: '1960 Johnson Ranch Drive, Roseville, CA, United States',
+						location_city: null,
+						location_state: null,
+						location_zip: null,
+						is_virtual: false,
+						virtual_url: null,
+						is_recurring: false,
+						recurrence_rule: null,
+						event_type: null,
+						registration_url:
+							'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
+						cost: null
+					}
+				],
+				[{}],
+				[
+					{
+						detail_page: [
+							{
+								url: 'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
+								role: 'detail_page',
+								source: 'detail_page',
+								confidence: 1
+							}
+						]
+					}
+				],
+				[{}],
+				previous
+			);
+		const result = await run();
+		const again = await run();
+		expect(again.stats.attempted).toBe(0);
+		expect(again.records).toEqual(result.records);
+		expect(again.extractedFacts).toEqual(result.extractedFacts);
 
 		expect(result.records[0]).toEqual(
 			expect.objectContaining({
@@ -974,6 +1015,30 @@ describe('source detail actions', () => {
 				success: true,
 				previewMode: 'import',
 				importResult
+			})
+		);
+	});
+
+	it('answers 409 when another runner is already ingesting the source', async () => {
+		const { SourceBusyError } = await import('../src/lib/server/ingestion/scheduler');
+		const actions = _createSourceDetailActions({
+			updateSource: vi.fn() as never,
+			previewSource: vi.fn() as never,
+			ingestSource: vi.fn(async () => {
+				throw new SourceBusyError();
+			}) as never,
+			runSourceNow: vi.fn() as never
+		});
+
+		const result = await actions.runImport!({
+			params: { id: 'source-1' },
+			locals: { user: { id: 'admin-1' } }
+		} as never);
+
+		expect(result).toEqual(
+			expect.objectContaining({
+				status: 409,
+				data: { error: 'Source is already being ingested by another runner.' }
 			})
 		);
 	});
@@ -1172,6 +1237,31 @@ describe('merge-safe source publishing', () => {
 		);
 		expect(merge.preservedFields).toHaveLength(0);
 		expect(merge.nextSnapshot.title).toBe('Knowledge Gathering 2026');
+	});
+
+	it('patches rescheduled event dates as Date values the timestamp columns accept', () => {
+		const snapshot = {
+			title: 'Knowledge Gathering',
+			start_date: '2026-05-10T18:00:00.000Z',
+			end_date: '2026-05-10T20:00:00.000Z'
+		};
+		const merge = planCandidateMerge(
+			'events',
+			{
+				coil: 'events',
+				title: 'Knowledge Gathering',
+				start_date: '2026-06-14T18:00:00.000Z',
+				end_date: '2026-06-14T20:00:00.000Z'
+			},
+			snapshot,
+			snapshot
+		);
+
+		expect(merge.appliedFields.map((field) => field.field)).toEqual(
+			expect.arrayContaining(['start_date', 'end_date'])
+		);
+		expect(merge.patch.startDate).toEqual(new Date('2026-06-14T18:00:00.000Z'));
+		expect(merge.patch.endDate).toEqual(new Date('2026-06-14T20:00:00.000Z'));
 	});
 
 	it('preserves curator-edited live values on update candidates', () => {
@@ -1476,6 +1566,7 @@ describe('approveCandidate publishing', () => {
 			events: [
 				{
 					id: 'evt-1',
+					startDate: new Date('2026-05-10T18:00:00.000Z'),
 					slug: 'knowledge-gathering',
 					title: 'Knowledge Gathering'
 				}
@@ -1616,52 +1707,56 @@ describe('approveCandidate publishing', () => {
 	});
 });
 
-(seedSourcesPath ? describe : describe.skip)('seeded automated source configs', () => {
-	it('ship explicit config for all curated html and rss starter sources', () => {
-		const seedSources = JSON.parse(readFileSync(seedSourcesPath!, 'utf8')) as Array<
-			Record<string, unknown>
-		>;
-		const automated = seedSources.filter((source) =>
-			['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
-		);
+describe.each(seedSourceFiles)(
+	'seeded automated source configs ($label)',
+	({ filePath, expectedAutomated }) => {
+		it('ship explicit config for all curated html and rss starter sources', () => {
+			const seedSources = JSON.parse(readFileSync(filePath, 'utf8')) as Array<
+				Record<string, unknown>
+			>;
+			const automated = seedSources.filter((source) =>
+				['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
+			);
 
-		expect(automated).toHaveLength(10);
+			if (expectedAutomated !== null) expect(automated).toHaveLength(expectedAutomated);
+			else expect(automated.length).toBeGreaterThan(0);
 
-		for (const source of automated) {
-			expect(source.adapter_config ?? source.adapterConfig).toBeTruthy();
-			expect(
-				Object.keys((source.adapter_config ?? source.adapterConfig) as Record<string, unknown>)
-			).not.toHaveLength(0);
-		}
-	});
+			for (const source of automated) {
+				expect(source.adapter_config ?? source.adapterConfig).toBeTruthy();
+				expect(
+					Object.keys((source.adapter_config ?? source.adapterConfig) as Record<string, unknown>)
+				).not.toHaveLength(0);
+			}
+		});
 
-	it('validate cleanly through the app adapter registry', () => {
-		const seedSources = JSON.parse(readFileSync(seedSourcesPath!, 'utf8')) as Array<
-			Record<string, unknown>
-		>;
-		const automated = seedSources.filter((source) =>
-			['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
-		);
+		it('validate cleanly through the app adapter registry', () => {
+			const seedSources = JSON.parse(readFileSync(filePath, 'utf8')) as Array<
+				Record<string, unknown>
+			>;
+			const automated = seedSources.filter((source) =>
+				['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
+			);
 
-		for (const source of automated) {
-			const validation = validateSourceConfig({
-				id: String(source.slug ?? source.name),
-				name: String(source.name),
-				slug: String(source.slug),
-				sourceUrl: String(source.source_url ?? source.sourceUrl ?? ''),
-				fetchUrl: (source.fetch_url ?? source.fetchUrl ?? null) as string | null,
-				adapterType: String(source.adapter_type ?? source.adapterType),
-				adapterConfig: (source.adapter_config ?? source.adapterConfig ?? {}) as Record<
-					string,
-					unknown
-				>
-			} as never);
+			for (const source of automated) {
+				const validation = validateSourceConfig({
+					id: String(source.slug ?? source.name),
+					name: String(source.name),
+					slug: String(source.slug),
+					sourceUrl: String(source.source_url ?? source.sourceUrl ?? ''),
+					fetchUrl: (source.fetch_url ?? source.fetchUrl ?? null) as string | null,
+					adapterType: String(source.adapter_type ?? source.adapterType),
+					adapterConfig: (source.adapter_config ?? source.adapterConfig ?? {}) as Record<
+						string,
+						unknown
+					>
+				} as never);
 
-			expect(validation.valid, `${source.slug} should validate`).toBe(true);
-			expect(validation.errors).toHaveLength(0);
-		}
-	});
-});
+				expect(validation.valid, `${source.slug} should validate`).toBe(true);
+				expect(validation.errors).toHaveLength(0);
+			}
+		});
+	}
+);
 
 describe('source provenance helper', () => {
 	it('returns primary-source public provenance for a published record', async () => {
@@ -1803,10 +1898,16 @@ function createFakeDb(initial: {
 								: tableName(table) === tableName(events)
 									? state.events
 									: [];
+				const project = (list: Array<Record<string, unknown>>) =>
+					list.map((row) => projectRow(row, selection));
 				return {
 					where: () => ({
-						limit: async (count: number) =>
-							rows.slice(0, count).map((row) => projectRow(row, selection))
+						limit: (count: number) => {
+							const result = Promise.resolve(project(rows.slice(0, count)));
+							// Row locks (`.for('update')`) are no-ops in this in-memory stand-in.
+							return Object.assign(result, { for: () => result });
+						},
+						for: async () => project(rows)
 					})
 				};
 			}

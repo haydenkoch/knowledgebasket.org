@@ -17,27 +17,27 @@ vi.mock('../src/lib/server/settings', () => ({
 }));
 
 vi.mock('../src/lib/server/events', () => ({
-	getEventById: vi.fn(),
+	getEvents: vi.fn(),
 	queryEventsForHomepage: vi.fn()
 }));
 
 vi.mock('../src/lib/server/funding', () => ({
-	getFundingById: vi.fn(),
+	getPublishedFunding: vi.fn(),
 	queryFundingForHomepage: vi.fn()
 }));
 
 vi.mock('../src/lib/server/jobs', () => ({
-	getJobById: vi.fn(),
+	getPublishedJobs: vi.fn(),
 	queryJobsForHomepage: vi.fn()
 }));
 
 vi.mock('../src/lib/server/toolbox', () => ({
-	getResourceById: vi.fn(),
+	getPublishedResources: vi.fn(),
 	queryResourcesForHomepage: vi.fn()
 }));
 
 vi.mock('../src/lib/server/red-pages', () => ({
-	getBusinessById: vi.fn(),
+	getPublishedBusinesses: vi.fn(),
 	queryBusinessesForHomepage: vi.fn()
 }));
 
@@ -286,18 +286,9 @@ describe('homepage config', () => {
 	});
 
 	it('builds homepage item URLs with coil route aliases', () => {
+		expect(buildHomepageItemHref({ id: 'event-1', coil: 'events' })).toBe('/events/event-1');
 		expect(
-			buildHomepageItemHref('redpages', {
-				id: 'business-1',
-				slug: 'capital-city-beads'
-			})
-		).toBe('/red-pages/capital-city-beads');
-		expect(
-			buildHomepageItemHref('featured', {
-				id: 'business-1',
-				slug: 'capital-city-beads',
-				coil: 'redpages'
-			})
+			buildHomepageItemHref({ id: 'business-1', slug: 'capital-city-beads', coil: 'redpages' })
 		).toBe('/red-pages/capital-city-beads');
 	});
 });

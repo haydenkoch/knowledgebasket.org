@@ -154,6 +154,11 @@ describe('public submission actions', () => {
 		};
 
 		const actions = _createEventSubmitActions({ createEvent, uploadImage });
+		const backwards = buildForm();
+		backwards.set('end_date', '2026-04-09');
+		expect(
+			await actions.default({ request: makeRequest(backwards), locals: { user: null } } as never)
+		).toMatchObject({ status: 400 });
 		await actions.default({
 			request: makeRequest(buildForm()),
 			locals: { user: null }
@@ -172,5 +177,15 @@ describe('public submission actions', () => {
 			2,
 			expect.objectContaining({ imageUrl: '/uploads/events/b.webp' })
 		);
+	});
+});
+
+it('converts source calendar edits into the dates expected by the event writer', async () => {
+	const { planCandidateMerge } = await import('../src/lib/server/import-candidate-merge');
+	const next = { start_date: '2027-04-05T18:00:00Z', end_date: '2027-04-05T21:00:00Z' };
+	const { patch } = planCandidateMerge('events', next, {}, {});
+	expect(patch).toMatchObject({
+		startDate: new Date(next.start_date),
+		endDate: new Date(next.end_date)
 	});
 });

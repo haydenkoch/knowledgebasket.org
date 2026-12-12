@@ -1,383 +1,204 @@
-import { coilLabels, type CoilKey } from '$lib/data/kb';
-import {
-	getEventStatusCounts,
-	getEventsForAdmin,
-	type AdminEventListItem
-} from '$lib/server/events';
-import { getFundingForAdmin, getFundingStatusCounts } from '$lib/server/funding';
+import { asc, eq, sql } from 'drizzle-orm';
+import { coilLabels, coilPaths, type BaseItem, type CoilKey } from '$lib/data/kb';
+import { db } from '$lib/server/db';
+import { organizationClaimRequests as claims, organizations } from '$lib/server/db/schema';
+import { getEventsForAdmin } from '$lib/server/events';
+import { getFundingForAdmin } from '$lib/server/funding';
 import {
 	getImportCandidatesForReview,
 	type ImportCandidateListItem
 } from '$lib/server/import-candidates';
-import { getJobStatusCounts, getJobsForAdmin } from '$lib/server/jobs';
-import { getBusinessStatusCounts, getBusinessesForAdmin } from '$lib/server/red-pages';
+import { getJobsForAdmin } from '$lib/server/jobs';
+import { getBusinessesForAdmin } from '$lib/server/red-pages';
 import { getSourceHealthSummary } from '$lib/server/sources';
-import { getResourceStatusCounts, getResourcesForAdmin } from '$lib/server/toolbox';
+import { getResourcesForAdmin } from '$lib/server/toolbox';
+import { formatDisplayDate } from '$lib/utils/display';
 import { stripHtml } from '$lib/utils/format';
 
-export type AdminQueueKey =
-	| 'events'
-	| 'source_candidates'
-	| 'funding'
-	| 'jobs'
-	| 'redpages'
-	| 'toolbox';
+type ContentPath = `/admin/${(typeof coilPaths)[CoilKey]}`;
 
-export type AdminReviewItem = {
+type AdminReviewItem = {
 	id: string;
-	kind: AdminQueueKey;
-	coil: CoilKey;
 	title: string;
-	status: string;
-	href?: string;
+	href:
+		| `${ContentPath}/${string}`
+		| `/admin/sources/review/${string}`
+		| `/admin/organizations/${string}#claim-${string}`;
+	detail: string;
 	excerpt?: string;
-	meta: string[];
-	priority?: string;
-	dedupeResult?: string;
+	highPriority?: boolean;
 };
 
-export type AdminQueueSection = {
-	key: AdminQueueKey;
+type AdminQueueSection = {
+	key: CoilKey | 'source_candidates' | 'claims';
 	title: string;
-	description: string;
-	href: string;
+	href: `${ContentPath}?status=pending` | '/admin/sources/review?status=open' | '/admin?tab=claims';
 	count: number;
 	items: AdminReviewItem[];
 };
 
-export type AdminQueueSnapshot = {
-	metrics: {
-		totalAttention: number;
-		pendingSubmissions: number;
-		pendingEvents: number;
-		sourceQueue: number;
-		highPrioritySources: number;
-		needsInfoSources: number;
-		staleSources: number;
-		brokenSources: number;
-		reviewRequiredSources: number;
-	};
-	queueTotals: Array<{
-		key: AdminQueueKey;
-		label: string;
-		description: string;
-		count: number;
-		href: string;
-		tone: 'lake' | 'forest' | 'gold' | 'ember' | 'stone';
-	}>;
-	sections: AdminQueueSection[];
-	sourceHealth: Awaited<ReturnType<typeof getSourceHealthSummary>>;
-};
-
-function normalizeCandidateCoil(coil: ImportCandidateListItem['coil']): CoilKey {
-	return coil === 'red_pages' ? 'redpages' : (coil as CoilKey);
-}
-
-function excerpt(value?: string | null, max = 150): string | undefined {
-	if (!value) return undefined;
-	const text = stripHtml(value).replace(/\s+/g, ' ').trim();
-	return text ? text.slice(0, max) : undefined;
-}
-
-function formatShortDate(value?: string | null): string | null {
-	if (!value) return null;
-	const date = new Date(value);
-	if (Number.isNaN(date.getTime())) return null;
-	return date.toLocaleDateString(undefined, {
-		month: 'short',
-		day: 'numeric'
-	});
-}
-
-function toEventItem(item: AdminEventListItem): AdminReviewItem {
-	const meta = [item.organizationName ?? item.hostOrg ?? 'No organization'];
-	if (item.startDate) {
-		meta.push(
-			new Date(item.startDate).toLocaleDateString(undefined, {
-				month: 'short',
-				day: 'numeric'
-			})
-		);
-	}
-	if (item.location) meta.push(item.location);
+function submission(item: BaseItem, ...details: (string | undefined)[]): AdminReviewItem {
 	return {
 		id: item.id,
-		kind: 'events',
-		coil: 'events',
 		title: item.title,
-		status: item.status ?? 'pending',
-		href: `/admin/events/${item.id}`,
-		excerpt: excerpt(item.description),
-		meta
+		href: `/admin/${coilPaths[item.coil]}/${item.id}`,
+		detail: details.filter(Boolean).join(' — '),
+		excerpt: item.description
+			? stripHtml(item.description).replace(/\s+/g, ' ').trim().slice(0, 150)
+			: undefined
 	};
 }
 
-function toFundingItem(
-	item: Awaited<ReturnType<typeof getFundingForAdmin>>['items'][number]
-): AdminReviewItem {
-	const meta = [item.funderName ?? item.organizationName ?? 'No funder'];
-	const deadline = formatShortDate(item.deadline);
-	if (deadline) meta.push(`Deadline ${deadline}`);
-	if (item.region) meta.push(item.region);
-	return {
-		id: item.id,
-		kind: 'funding',
-		coil: 'funding',
-		title: item.title,
-		status: item.status ?? 'pending',
-		href: `/admin/funding/${item.id}`,
-		excerpt: excerpt(item.description),
-		meta
-	};
-}
-
-function toJobItem(
-	item: Awaited<ReturnType<typeof getJobsForAdmin>>['items'][number]
-): AdminReviewItem {
-	const meta = [item.employerName ?? item.organizationName ?? 'No employer'];
-	const deadline = formatShortDate(item.applicationDeadline);
-	if (deadline) meta.push(`Deadline ${deadline}`);
-	if (item.location) meta.push(item.location);
-	return {
-		id: item.id,
-		kind: 'jobs',
-		coil: 'jobs',
-		title: item.title,
-		status: item.status ?? 'pending',
-		href: `/admin/jobs/${item.id}`,
-		excerpt: excerpt(item.description),
-		meta
-	};
-}
-
-function toBusinessItem(
-	item: Awaited<ReturnType<typeof getBusinessesForAdmin>>['items'][number]
-): AdminReviewItem {
-	const meta = [item.serviceType ?? 'Business'];
-	if (item.city || item.state) {
-		meta.push([item.city, item.state].filter(Boolean).join(', '));
-	}
-	if (item.tribalAffiliation) meta.push(item.tribalAffiliation);
-	return {
-		id: item.id,
-		kind: 'redpages',
-		coil: 'redpages',
-		title: item.name ?? item.title,
-		status: item.status ?? 'pending',
-		href: `/admin/red-pages/${item.id}`,
-		excerpt: excerpt(item.description),
-		meta
-	};
-}
-
-function toToolboxItem(
-	item: Awaited<ReturnType<typeof getResourcesForAdmin>>['items'][number]
-): AdminReviewItem {
-	const meta = [item.resourceType, item.sourceName, item.category].filter(
-		(value): value is string => Boolean(value)
-	);
-	return {
-		id: item.id,
-		kind: 'toolbox',
-		coil: 'toolbox',
-		title: item.title,
-		status: item.status ?? 'pending',
-		href: `/admin/toolbox/${item.id}`,
-		excerpt: excerpt(item.description ?? item.body),
-		meta
-	};
+function deadline(value?: string) {
+	return value ? `Deadline ${formatDisplayDate(value)}` : undefined;
 }
 
 function toCandidateItem(item: ImportCandidateListItem): AdminReviewItem {
+	const data = item.normalizedData;
 	const title =
-		(typeof item.normalizedData === 'object' &&
-			item.normalizedData &&
-			((item.normalizedData as Record<string, unknown>).title ||
-				(item.normalizedData as Record<string, unknown>).name)) ||
-		item.sourceItemId ||
-		item.id;
-
-	const meta = [
-		item.sourceName,
-		item.dedupeResult.replace(/_/g, ' '),
-		item.status.replace(/_/g, ' ')
-	];
-	if (item.matchedCanonicalTitle) meta.push(`Match: ${item.matchedCanonicalTitle}`);
-
+		data &&
+		typeof data === 'object' &&
+		('title' in data ? data.title : 'name' in data ? data.name : null);
+	const coil = item.coil === 'red_pages' ? 'redpages' : item.coil;
 	return {
 		id: item.id,
-		kind: 'source_candidates',
-		coil: normalizeCandidateCoil(item.coil),
-		title: String(title),
-		status: item.status,
+		title:
+			typeof title === 'string' && title.trim() ? title : item.sourceItemId || 'Untitled import',
 		href: `/admin/sources/review/${item.id}`,
-		meta,
-		priority: item.priority,
-		dedupeResult: item.dedupeResult,
-		excerpt:
-			typeof item.sourceAttribution === 'string' && item.sourceAttribution.trim()
-				? item.sourceAttribution
-				: (item.sourceItemUrl ?? undefined)
+		detail: [
+			coilLabels[coil],
+			item.sourceName,
+			item.status === 'needs_info' && 'Needs info',
+			item.dedupeResult !== 'new' && item.dedupeResult.replaceAll('_', ' '),
+			item.matchedCanonicalTitle && `Match: ${item.matchedCanonicalTitle}`
+		]
+			.filter(Boolean)
+			.join(' — '),
+		highPriority: item.priority === 'high',
+		excerpt: item.sourceAttribution || item.sourceItemUrl || undefined
 	};
 }
 
-export async function getAdminQueueSnapshot(limitPerSection = 6): Promise<AdminQueueSnapshot> {
-	const [
-		eventCounts,
-		fundingCounts,
-		jobCounts,
-		businessCounts,
-		resourceCounts,
-		eventQueue,
-		fundingQueue,
-		jobQueue,
-		businessQueue,
-		resourceQueue,
-		sourceQueue,
-		sourceHighPriority,
-		sourceNeedsInfo,
-		sourceHealth
-	] = await Promise.all([
-		getEventStatusCounts(),
-		getFundingStatusCounts(),
-		getJobStatusCounts(),
-		getBusinessStatusCounts(),
-		getResourceStatusCounts(),
-		getEventsForAdmin({ status: 'pending', page: 1, limit: limitPerSection }),
-		getFundingForAdmin({ status: 'pending', page: 1, limit: limitPerSection }),
-		getJobsForAdmin({ status: 'pending', page: 1, limit: limitPerSection }),
-		getBusinessesForAdmin({ status: 'pending', page: 1, limit: limitPerSection }),
-		getResourcesForAdmin({ status: 'pending', page: 1, limit: limitPerSection }),
-		getImportCandidatesForReview({ status: 'open', page: 1, limit: limitPerSection }),
-		getImportCandidatesForReview({ status: 'open', priority: 'high', page: 1, limit: 1 }),
-		getImportCandidatesForReview({ status: 'needs_info', page: 1, limit: 1 }),
-		getSourceHealthSummary()
-	]);
+export async function getAdminQueueSnapshot(claimPage = 1) {
+	const limit = 10;
+	const pending = { status: 'pending', limit };
+	const [events, funding, jobs, businesses, resources, imports, requests, health] =
+		await Promise.all([
+			getEventsForAdmin(pending),
+			getFundingForAdmin(pending),
+			getJobsForAdmin(pending),
+			getBusinessesForAdmin(pending),
+			getResourcesForAdmin(pending),
+			getImportCandidatesForReview({ status: 'open', limit }),
+			db
+				.select({
+					id: claims.id,
+					organizationId: organizations.id,
+					title: organizations.name,
+					createdAt: claims.createdAt,
+					total: sql<number>`count(*) over()::int`
+				})
+				.from(claims)
+				.innerJoin(organizations, eq(claims.organizationId, organizations.id))
+				.where(eq(claims.status, 'pending'))
+				.orderBy(asc(claims.createdAt), asc(claims.id))
+				.limit(limit)
+				.offset((claimPage - 1) * limit),
+			getSourceHealthSummary()
+		]);
 
-	const pendingEvents = eventCounts.pending ?? 0;
-	const pendingFunding = fundingCounts.pending ?? 0;
-	const pendingJobs = jobCounts.pending ?? 0;
-	const pendingBusinesses = businessCounts.pending ?? 0;
-	const pendingResources = resourceCounts.pending ?? 0;
-	const pendingSubmissions = pendingFunding + pendingJobs + pendingBusinesses + pendingResources;
+	function section(key: CoilKey, count: number, items: AdminReviewItem[]): AdminQueueSection {
+		return {
+			key,
+			title: coilLabels[key],
+			href: `/admin/${coilPaths[key]}?status=pending`,
+			count,
+			items
+		};
+	}
 
 	const sections: AdminQueueSection[] = [
 		{
 			key: 'source_candidates',
-			title: 'Source candidate queue',
-			description: 'Imported records needing review, follow-up, or merge decisions.',
+			title: 'Imports',
 			href: '/admin/sources/review?status=open',
-			count: sourceQueue.total,
-			items: sourceQueue.items.map(toCandidateItem)
+			count: imports.total,
+			items: imports.items.map(toCandidateItem)
 		},
+		section(
+			'events',
+			events.total,
+			events.events.map((item) =>
+				submission(
+					item,
+					item.organizationName || item.hostOrg,
+					formatDisplayDate(item.startDate, undefined, ''),
+					item.location
+				)
+			)
+		),
+		section(
+			'funding',
+			funding.total,
+			funding.items.map((item) =>
+				submission(
+					item,
+					item.funderName || item.organizationName,
+					deadline(item.deadline),
+					item.region
+				)
+			)
+		),
+		section(
+			'jobs',
+			jobs.total,
+			jobs.items.map((item) =>
+				submission(
+					item,
+					item.employerName || item.organizationName,
+					deadline(item.applicationDeadline),
+					item.location
+				)
+			)
+		),
+		section(
+			'redpages',
+			businesses.total,
+			businesses.items.map((item) =>
+				submission(
+					item,
+					item.serviceType,
+					[item.city, item.state].filter(Boolean).join(', '),
+					item.tribalAffiliation
+				)
+			)
+		),
+		section(
+			'toolbox',
+			resources.total,
+			resources.items.map((item) =>
+				submission(
+					{ ...item, description: item.description ?? item.body },
+					item.resourceType,
+					item.sourceName,
+					item.category
+				)
+			)
+		),
 		{
-			key: 'events',
-			title: 'Pending events',
-			description: 'Event submissions and drafts waiting on moderation or final edits.',
-			href: '/admin/events?status=pending',
-			count: pendingEvents,
-			items: eventQueue.events.map(toEventItem)
-		},
-		{
-			key: 'funding',
-			title: `${coilLabels.funding} submissions`,
-			description: 'Pending funding opportunities submitted by the public or staff.',
-			href: '/admin/funding?status=pending',
-			count: pendingFunding,
-			items: fundingQueue.items.map(toFundingItem)
-		},
-		{
-			key: 'jobs',
-			title: `${coilLabels.jobs} submissions`,
-			description: 'Jobs waiting for review, cleanup, and approval.',
-			href: '/admin/jobs?status=pending',
-			count: pendingJobs,
-			items: jobQueue.items.map(toJobItem)
-		},
-		{
-			key: 'redpages',
-			title: `${coilLabels.redpages} submissions`,
-			description: 'Business listings that need moderation and data-quality review.',
-			href: '/admin/red-pages?status=pending',
-			count: pendingBusinesses,
-			items: businessQueue.items.map(toBusinessItem)
-		},
-		{
-			key: 'toolbox',
-			title: `${coilLabels.toolbox} submissions`,
-			description: 'Resources waiting for editorial review or publication.',
-			href: '/admin/toolbox?status=pending',
-			count: pendingResources,
-			items: resourceQueue.items.map(toToolboxItem)
+			key: 'claims',
+			title: 'Organization claims',
+			href: '/admin?tab=claims',
+			count: requests[0]?.total ?? 0,
+			items: requests.map((request) => ({
+				id: request.id,
+				title: request.title,
+				detail: `Requested ${formatDisplayDate(request.createdAt)}`,
+				href: `/admin/organizations/${request.organizationId}#claim-${request.id}`
+			}))
 		}
 	];
 
-	const queueTotals: AdminQueueSnapshot['queueTotals'] = [
-		{
-			key: 'source_candidates',
-			label: 'Source queue',
-			description: 'Imported candidates waiting on moderation',
-			count: sourceQueue.total,
-			href: '/admin/sources/review?status=open',
-			tone: 'lake'
-		},
-		{
-			key: 'events',
-			label: 'Events',
-			description: 'Pending event review',
-			count: pendingEvents,
-			href: '/admin/events?status=pending',
-			tone: 'forest'
-		},
-		{
-			key: 'funding',
-			label: 'Funding',
-			description: 'Pending funding submissions',
-			count: pendingFunding,
-			href: '/admin/funding?status=pending',
-			tone: 'gold'
-		},
-		{
-			key: 'jobs',
-			label: 'Jobs',
-			description: 'Pending job submissions',
-			count: pendingJobs,
-			href: '/admin/jobs?status=pending',
-			tone: 'lake'
-		},
-		{
-			key: 'redpages',
-			label: 'Red Pages',
-			description: 'Pending business submissions',
-			count: pendingBusinesses,
-			href: '/admin/red-pages?status=pending',
-			tone: 'ember'
-		},
-		{
-			key: 'toolbox',
-			label: 'Toolbox',
-			description: 'Pending resource submissions',
-			count: pendingResources,
-			href: '/admin/toolbox?status=pending',
-			tone: 'stone'
-		}
-	];
-
-	return {
-		metrics: {
-			totalAttention: pendingEvents + pendingSubmissions + sourceQueue.total,
-			pendingSubmissions,
-			pendingEvents,
-			sourceQueue: sourceQueue.total,
-			highPrioritySources: sourceHighPriority.total,
-			needsInfoSources: sourceNeedsInfo.total,
-			staleSources: sourceHealth.healthCounts.stale ?? 0,
-			brokenSources:
-				(sourceHealth.healthCounts.broken ?? 0) + (sourceHealth.healthCounts.auth_required ?? 0),
-			reviewRequiredSources: sourceHealth.reviewRequired
-		},
-		queueTotals,
-		sections,
-		sourceHealth
-	};
+	const { broken = 0, auth_required = 0, stale = 0 } = health.healthCounts;
+	return { sections, sourceIssues: broken + auth_required + stale, limit };
 }

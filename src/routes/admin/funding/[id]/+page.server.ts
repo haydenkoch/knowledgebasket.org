@@ -1,3 +1,6 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
+import { publicationIssue, moderationResult } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 import type { Actions, PageServerLoad } from './$types';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { requirePrivilegedApiUser } from '$lib/server/access-control';
@@ -20,18 +23,25 @@ import {
 	validateDateOrder,
 	validateNumberOrder,
 	validateHttpUrl,
-	buildModerationFields
+	buildModerationFields,
+	resolveEditedStatus
 } from '$lib/server/admin-content';
 import { extractSubmissionContactFromNotes } from '$lib/server/submission-notes';
 
 export const load: PageServerLoad = async ({ params }) => {
-	const [funding, organizations] = await Promise.all([
+	const [funding, organizations, options] = await Promise.all([
 		getFundingById(params.id),
-		getAllOrganizations()
+		getAllOrganizations(),
+		getAllOptions()
 	]);
 	if (!funding) throw error(404, 'Funding item not found');
 	const submissionContact = extractSubmissionContactFromNotes(funding.adminNotes);
 	return {
+		choices: listingChoices('funding', options, {
+			region: funding.region,
+			primary: funding.fundingType,
+			additional: funding.fundingTypes
+		}),
 		funding,
 		submissionContext: {
 			createdAt: funding.createdAt ?? null,
@@ -91,10 +101,14 @@ export const actions: Actions = {
 		const current = await getFundingById(params.id);
 		if (!current) return fail(404, { error: 'Funding item not found' });
 
-		const status = normalizeStatus(
-			formData.get('status'),
-			['draft', 'pending', 'published', 'rejected', 'cancelled'] as const,
-			'draft'
+		const status = resolveEditedStatus(
+			normalizeStatus(
+				formData.get('status'),
+				['draft', 'pending', 'published', 'closed', 'rejected', 'cancelled'] as const,
+				'draft'
+			),
+			current.status,
+			nullableString(formData, 'loadedStatus')
 		);
 		const moderationFields = buildModerationFields(current, {
 			status,
@@ -104,7 +118,7 @@ export const actions: Actions = {
 			preservePublishedOnCancel: true
 		});
 
-		await updateFunding(params.id, {
+		const changes = {
 			title,
 			slug: nullableString(formData, 'slug') ?? current.slug ?? undefined,
 			description: nullableString(formData, 'description'),
@@ -142,21 +156,29 @@ export const actions: Actions = {
 			featured: formData.has('featured'),
 			unlisted: formData.has('unlisted'),
 			...moderationFields
-		});
+		};
+		if (status === 'published' && (current.status !== 'published' || !changes.unlisted)) {
+			const issue = publicationIssue({ ...changes, kind: 'funding' });
+			if (issue) return fail(400, { error: issue });
+		}
+		const saved = await updateFunding(params.id, changes, undefined, current.status);
+		if (!saved)
+			return fail(409, {
+				error: 'This funding listing changed while you were editing. Reload and try again.'
+			});
 
+		await notifyDecision(current, status);
 		return { success: true };
 	},
 	approve: async ({ params, locals }) => {
 		const user = requirePrivilegedApiUser(locals);
-		await approveFunding(params.id, user.id);
-		return { success: true };
+		return moderationResult(approveFunding(params.id, user.id));
 	},
 	reject: async ({ params, request, locals }) => {
 		const user = requirePrivilegedApiUser(locals);
 		const formData = await request.formData();
 		const reason = formData.get('reason') as string | null;
-		await rejectFunding(params.id, user.id, reason ?? undefined);
-		return { success: true };
+		return moderationResult(rejectFunding(params.id, user.id, reason ?? undefined));
 	},
 	delete: async ({ params, locals }) => {
 		requirePrivilegedApiUser(locals);

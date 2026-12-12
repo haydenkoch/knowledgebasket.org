@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { ListingChoices } from '$lib/server/taxonomy';
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { onMount, tick } from 'svelte';
@@ -13,13 +14,7 @@
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
 	import RichTextEditor from '$lib/components/molecules/RichTextEditor.svelte';
-	import {
-		jobTypeOptions,
-		jobSectorOptions,
-		jobLevelOptions,
-		workArrangementOptions,
-		geographyOptions
-	} from '$lib/data/formSchema';
+	import { jobTypeOptions, jobLevelOptions, workArrangementOptions } from '$lib/data/formSchema';
 	import {
 		buildChangeLine,
 		getFormValue,
@@ -38,9 +33,9 @@
 	};
 
 	interface Props {
+		choices: ListingChoices;
 		job?: JobItem;
 		organizations?: { id: string; name: string }[];
-		action?: string;
 		mode?: 'create' | 'edit';
 		submitLabel?: string;
 		previewHref?: string | null;
@@ -49,9 +44,9 @@
 	}
 
 	let {
+		choices,
 		job,
 		organizations = [],
-		action = '?/update',
 		mode = 'edit',
 		submitLabel = mode === 'create' ? 'Create job' : 'Save job',
 		previewHref = null,
@@ -165,7 +160,8 @@
 		if (!getFormValue(formData, 'jobType')) next.push('Job type');
 		if (!getFormValue(formData, 'workArrangement')) next.push('Work arrangement');
 		if (!getFormValue(formData, 'location')) next.push('Location');
-		if (!getFormValue(formData, 'applicationDeadline')) next.push('Application deadline');
+		if (!getFormValue(formData, 'applicationDeadline') && !formData.has('openUntilFilled'))
+			next.push('Application deadline');
 		if (!getFormValue(formData, 'applyUrl')) next.push('Apply URL');
 		if (!descriptionHtml.trim()) next.push('Description');
 		return next;
@@ -262,7 +258,7 @@
 <form
 	bind:this={formEl}
 	method="POST"
-	{action}
+	action={mode === 'create' ? undefined : '?/update'}
 	use:enhance={formEnhance()}
 	oninput={recomputeEditorState}
 	onchange={recomputeEditorState}
@@ -270,6 +266,8 @@
 >
 	{#if mode === 'create'}
 		<input type="hidden" name="status" value="draft" />
+	{:else}
+		<input type="hidden" name="loadedStatus" value={job?.status ?? ''} />
 	{/if}
 
 	<AdminEditorShell
@@ -336,7 +334,7 @@
 					<div class="space-y-1.5">
 						<Label for="jobType">Job type *</Label>
 						<select id="jobType" name="jobType" class={selectCls} value={job?.jobType ?? ''}>
-							{#each jobTypeOptions as option}
+							{#each jobTypeOptions as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -349,7 +347,7 @@
 							class={selectCls}
 							value={job?.workArrangement ?? ''}
 						>
-							{#each workArrangementOptions as option}
+							{#each workArrangementOptions as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -371,6 +369,20 @@
 							type="date"
 							value={job?.applicationDeadline ? job.applicationDeadline.slice(0, 10) : ''}
 						/>
+						<label class="flex cursor-pointer items-center gap-2 pt-1 text-sm">
+							<input
+								type="checkbox"
+								name="openUntilFilled"
+								value="true"
+								checked={job?.openUntilFilled ?? false}
+								class="h-4 w-4 rounded border-input"
+							/>
+							Open until filled
+						</label>
+						<p class="text-xs text-muted-foreground">
+							Jobs with a deadline close after it passes. Without one they close 60 days after
+							posting, unless they are open until filled.
+						</p>
 					</div>
 					<div class="space-y-1.5">
 						<Label for="applyUrl">Apply URL *</Label>
@@ -441,7 +453,7 @@
 							value={job?.organizationId ?? ''}
 						>
 							<option value="">— None —</option>
-							{#each organizations as org}
+							{#each organizations as org (org.id)}
 								<option value={org.id}>{org.name}</option>
 							{/each}
 						</select>
@@ -449,7 +461,7 @@
 					<div class="space-y-1.5">
 						<Label for="sector">Sector</Label>
 						<select id="sector" name="sector" class={selectCls} value={job?.sector ?? ''}>
-							{#each jobSectorOptions as option}
+							{#each choices.classifications as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -457,7 +469,7 @@
 					<div class="space-y-1.5">
 						<Label for="seniority">Seniority</Label>
 						<select id="seniority" name="seniority" class={selectCls} value={job?.seniority ?? ''}>
-							{#each jobLevelOptions as option}
+							{#each jobLevelOptions as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -469,7 +481,7 @@
 					<div class="space-y-1.5">
 						<Label for="region">Region</Label>
 						<select id="region" name="region" class={selectCls} value={job?.region ?? ''}>
-							{#each geographyOptions as option}
+							{#each choices.regions as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -635,6 +647,7 @@
 								<option value="draft">Draft</option>
 								<option value="pending">Pending</option>
 								<option value="published">Published</option>
+								<option value="closed">Closed</option>
 								<option value="rejected">Rejected</option>
 							</select>
 						</div>

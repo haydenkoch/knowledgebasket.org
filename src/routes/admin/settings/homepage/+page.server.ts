@@ -9,6 +9,7 @@ import {
 	getHomepageLiveConfig,
 	getHomepagePublishMeta,
 	publishHomepageDraftConfig,
+	resolveFeaturedItems,
 	resetHomepageDraftConfig,
 	saveHomepageDraftConfig,
 	normalizeLayoutPreset,
@@ -223,14 +224,21 @@ export const load: PageServerLoad = async () => {
 		}
 	}
 
-	const previewEntries = await Promise.all(
-		allSections
-			.filter((s) => !['featured', 'richtext', 'container', 'image'].includes(s.source))
-			.map(
-				async (section) =>
-					[section.id, await fetchHomepageSectionPreview(section).catch(() => [])] as const
-			)
-	);
+	const picks = allSections.flatMap((s) => (s.source === 'featured' ? (s.items ?? []) : []));
+	const [available, previewEntries] = await Promise.all([
+		resolveFeaturedItems(picks),
+		Promise.all(
+			allSections
+				.filter((s) => !['featured', 'richtext', 'container', 'image'].includes(s.source))
+				.map(
+					async (section) =>
+						[section.id, await fetchHomepageSectionPreview(section).catch(() => [])] as const
+				)
+		)
+	]);
+	const unavailablePicks = picks
+		.filter((ref) => !available.some((item) => item.coil === ref.coil && item.id === ref.itemId))
+		.map((ref) => ref.title || ref.itemId);
 	const sectionPreviews = Object.fromEntries(previewEntries) as Record<
 		string,
 		{ id: string; title: string; skipped: boolean }[]
@@ -241,6 +249,7 @@ export const load: PageServerLoad = async () => {
 		liveConfig,
 		publishMeta,
 		hasChanges: JSON.stringify(draftConfig) !== JSON.stringify(liveConfig),
+		unavailablePicks,
 		sectionPreviews
 	};
 };

@@ -1,3 +1,4 @@
+import { moderationResult } from '$lib/server/publication';
 import type { Actions, PageServerLoad } from './$types';
 import { error, fail, redirect } from '@sveltejs/kit';
 import {
@@ -33,10 +34,13 @@ export const actions: Actions = {
 			matchedCanonicalId: null,
 			reviewNotes
 		});
-		await approveCandidate(params.id, locals.user!.id, {
-			reviewNotes,
-			allowAmbiguous: true
-		});
+		const result = await moderationResult(
+			approveCandidate(params.id, locals.user!.id, {
+				reviewNotes,
+				allowAmbiguous: true
+			})
+		);
+		if ('status' in result) return result;
 		throw redirect(303, '/admin/sources/review');
 	},
 	resolveMatch: async ({ params, request }) => {
@@ -75,15 +79,15 @@ export const actions: Actions = {
 		});
 		return { success: true };
 	},
-	createOrganization: async ({ params }) => {
-		const organization = await createOrganizationFromCandidate(params.id);
-		if (!organization) return fail(404, { error: 'Candidate not found' });
-		return { success: true, organizationId: organization.id };
+	createOrganization: async ({ params, request }) => {
+		if ((await request.formData()).get('publishDirectoryEntry') !== 'yes')
+			return fail(400, { error: 'Confirm publication in the public directory.' });
+		return moderationResult(createOrganizationFromCandidate(params.id));
 	},
-	createVenue: async ({ params }) => {
-		const venue = await createVenueFromCandidate(params.id);
-		if (!venue) return fail(404, { error: 'Candidate not found' });
-		return { success: true, venueId: venue.id };
+	createVenue: async ({ params, request }) => {
+		if ((await request.formData()).get('publishDirectoryEntry') !== 'yes')
+			return fail(400, { error: 'Confirm publication in the public directory.' });
+		return moderationResult(createVenueFromCandidate(params.id));
 	},
 	approveAsUpdate: async ({ params, request, locals }) => {
 		const fd = await request.formData();
@@ -96,10 +100,13 @@ export const actions: Actions = {
 				reviewNotes
 			});
 		}
-		await approveCandidate(params.id, locals.user!.id, {
-			reviewNotes,
-			allowAmbiguous: true
-		});
+		const result = await moderationResult(
+			approveCandidate(params.id, locals.user!.id, {
+				reviewNotes,
+				allowAmbiguous: true
+			})
+		);
+		if ('status' in result) return result;
 		throw redirect(303, '/admin/sources/review');
 	},
 	reject: async ({ params, request, locals }) => {

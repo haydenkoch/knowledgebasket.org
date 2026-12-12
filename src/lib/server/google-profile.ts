@@ -5,7 +5,9 @@ import { account as accountTable, user as userTable } from '$lib/server/db/auth.
 import { GOOGLE_PROVIDER_ID } from '$lib/server/social-auth';
 
 type LinkedGoogleAccount = {
-	accountId: string;
+	// Local `account` row id. better-auth 1.7 `accountInfo` looks accounts up by row id,
+	// not by the provider-issued account id.
+	id: string;
 };
 
 type UserProfile = {
@@ -50,7 +52,7 @@ const defaultDeps: GoogleProfileDeps = {
 
 export async function findLinkedGoogleAccount(userId: string): Promise<LinkedGoogleAccount | null> {
 	const [account] = await db
-		.select({ accountId: accountTable.accountId })
+		.select({ id: accountTable.id })
 		.from(accountTable)
 		.where(and(eq(accountTable.userId, userId), eq(accountTable.providerId, GOOGLE_PROVIDER_ID)))
 		.limit(1);
@@ -70,7 +72,7 @@ export async function backfillGoogleProfile(
 
 	const [profile, googleAccountInfo] = await Promise.all([
 		deps.getUserProfile(userId),
-		deps.getGoogleAccountInfo(linkedAccount.accountId, headers).catch(() => null)
+		deps.getGoogleAccountInfo(linkedAccount.id, headers).catch(() => null)
 	]);
 
 	if (!profile || !googleAccountInfo?.user) {

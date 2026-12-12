@@ -41,10 +41,10 @@
 	<p class="text-sm text-[var(--mid)]">No readable fields available.</p>
 {:else}
 	<dl class="divide-y divide-[color:var(--rule)]">
-		{#each fields as [key, value]}
+		{#each fields as [key, value] (key)}
 			{@const formattedLabel = candidateFieldLabel[key] ?? humanizeIdentifier(key)}
 			{@const formattedValue = formatDisplayValue(value, { key })}
-			<div class="grid grid-cols-[140px_1fr] gap-3 px-1 py-2.5">
+			<div class="grid grid-cols-1 gap-3 px-1 py-2.5 sm:grid-cols-[140px_minmax(0,1fr)]">
 				<dt
 					class="self-start pt-0.5 text-xs font-semibold tracking-[0.04em] text-[var(--mid)] uppercase"
 				>
@@ -55,7 +55,7 @@
 						<a
 							href={String(value)}
 							target="_blank"
-							rel="noreferrer"
+							rel="external noreferrer"
 							class="break-all text-primary hover:underline"
 						>
 							{String(value)}

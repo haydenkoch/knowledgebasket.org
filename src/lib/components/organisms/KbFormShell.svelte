@@ -12,9 +12,6 @@
 		breadcrumbLabel: string;
 		pageTitle: string;
 		pageDescription: string;
-		noticeLabel?: string;
-		noticeText: string;
-		footerText?: string;
 		footerContent?: Snippet;
 		success?: { heading: string; message: string; backHref: string; backLabel: string } | null;
 		children?: Snippet;
@@ -26,9 +23,6 @@
 		breadcrumbLabel,
 		pageTitle,
 		pageDescription,
-		noticeLabel = 'Moderation',
-		noticeText,
-		footerText = '',
 		footerContent,
 		success = null,
 		children
@@ -95,15 +89,9 @@
 			<p class="max-w-lg font-serif text-base leading-relaxed text-muted-foreground">
 				{pageDescription}
 			</p>
-		</div>
-
-		<!-- Moderation notice -->
-		<div
-			class="mb-8 rounded-lg border-l-4 px-4 py-3 text-sm"
-			style="border-color: {accent}; background: {headerBg}"
-		>
-			<strong style="color: {accent}">{noticeLabel}:</strong>
-			<span class="ml-1 text-muted-foreground">{noticeText}</span>
+			<p class="mt-3 text-sm text-muted-foreground">
+				Staff review each submission. If you’re signed in, you can track yours in your account.
+			</p>
 		</div>
 
 		{@render children?.()}
@@ -112,8 +100,6 @@
 			<div class="pt-6 pb-2 text-center text-xs text-muted-foreground">
 				{@render footerContent()}
 			</div>
-		{:else if footerText}
-			<p class="pt-6 pb-2 text-center text-xs text-muted-foreground">{footerText}</p>
 		{/if}
 	{/if}
 </div>

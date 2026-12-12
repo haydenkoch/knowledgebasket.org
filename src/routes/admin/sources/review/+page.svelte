@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { page } from '$app/stores';
+	import { page } from '$app/state';
+	import { resolve } from '$app/paths';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { enhance } from '$app/forms';
 	import { toast } from 'svelte-sonner';
 	import * as Card from '$lib/components/ui/card/index.js';
@@ -22,38 +24,18 @@
 		rejectionLabel
 	} from '$lib/admin/labels.js';
 
-	let { data } = $props();
-	let searchValue = $state('');
-	let selectedIds = $state<string[]>([]);
-
-	$effect(() => {
-		searchValue = data.currentSearch ?? '';
-	});
-
-	$effect(() => {
-		selectedIds = [];
-	});
-
-	function applyFilter(key: string, value: string) {
-		const url = new URL($page.url);
-		url.searchParams.set(key, value);
-		url.searchParams.set('page', '1');
-		goto(url);
-	}
-
-	function doSearch() {
-		const url = new URL($page.url);
-		url.searchParams.set('search', searchValue);
-		url.searchParams.set('page', '1');
-		goto(url);
-	}
-
+	let { data, form } = $props();
+	let searchValue = $derived(data.currentSearch ?? '');
+	const eligibleIds = $derived(data.candidates.filter((c) => c.bulkEligible).map((c) => c.id));
+	const selection = $derived(new SvelteMap<string, boolean>(eligibleIds.map((id) => [id, false])));
+	const selectedIds = $derived(eligibleIds.filter((id) => selection.get(id)));
 	const totalPages = $derived(Math.max(1, Math.ceil(data.total / 25)));
 
-	function goPage(nextPage: number) {
-		const url = new URL($page.url);
-		url.searchParams.set('page', String(nextPage));
-		goto(url);
+	function applyFilter(key: string, value: string) {
+		const params = new URLSearchParams(page.url.search);
+		params.delete('page');
+		params.set(key, value);
+		goto(resolve(`/admin/sources/review?${params}`));
 	}
 
 	function candidateTitle(candidate: (typeof data.candidates)[number]) {
@@ -106,9 +88,10 @@
 				const code = (entry as { code?: string }).code ?? '';
 				if (code === 'conflicting_dates') flags.push('Date conflict');
 				if (code === 'ai_detected_conflict') flags.push('AI found a conflict');
+				if (code === 'ai_suggested_link') flags.push('Link suggested by AI');
 			}
 		}
-		return flags;
+		return [...new Set(flags)];
 	}
 
 	function aiSummary(candidate: (typeof data.candidates)[number]) {
@@ -121,26 +104,6 @@
 		if (offers === 0 && conflicts === 0) return null;
 		return `${offers} offer${offers === 1 ? '' : 's'} · ${conflicts} conflict${conflicts === 1 ? '' : 's'}`;
 	}
-
-	function isBulkEligible(candidate: (typeof data.candidates)[number]) {
-		return candidate.dedupeResult === 'new' && !candidate.matchedCanonicalId;
-	}
-
-	function toggleSelected(id: string, checked: boolean) {
-		selectedIds = checked
-			? Array.from(new Set([...selectedIds, id]))
-			: selectedIds.filter((entry) => entry !== id);
-	}
-
-	function selectAll() {
-		selectedIds = data.candidates.filter(isBulkEligible).map((c) => c.id);
-	}
-
-	function clearSelected() {
-		selectedIds = [];
-	}
-
-	const bulkEligibleCount = $derived(data.candidates.filter(isBulkEligible).length);
 
 	// Priority badge classes using KB color system
 	function priorityClass(priority: string) {
@@ -165,6 +128,7 @@
 </script>
 
 <div class="space-y-6">
+	{#if form?.error}<p class="text-destructive" role="alert">{form.error}</p>{/if}
 	<AdminPageHeader
 		eyebrow="Sources"
 		title="Review imported listings"
@@ -172,8 +136,8 @@
 	>
 		{#snippet meta()}
 			<span>{data.total} item{data.total !== 1 ? 's' : ''} in queue</span>
-			{#if bulkEligibleCount > 0}
-				<span>{bulkEligibleCount} eligible for bulk approval</span>
+			{#if eligibleIds.length > 0}
+				<span>{eligibleIds.length} eligible for bulk approval</span>
 			{/if}
 		{/snippet}
 	</AdminPageHeader>
@@ -193,7 +157,7 @@
 				<form
 					onsubmit={(e) => {
 						e.preventDefault();
-						doSearch();
+						applyFilter('search', searchValue);
 					}}
 					class="flex w-full max-w-md gap-2"
 				>
@@ -248,7 +212,7 @@
 						onchange={(e) => applyFilter('sourceId', (e.target as HTMLSelectElement).value)}
 					>
 						<NativeSelect.Option value="all">All sources</NativeSelect.Option>
-						{#each data.sourceOptions as source}
+						{#each data.sourceOptions as source (source.id)}
 							<NativeSelect.Option value={source.id}>{source.name}</NativeSelect.Option>
 						{/each}
 					</NativeSelect.Root>
@@ -258,7 +222,7 @@
 	</Card.Root>
 
 	<!-- Bulk actions -->
-	{#if selectedIds.length > 0 || bulkEligibleCount > 0}
+	{#if selectedIds.length > 0 || eligibleIds.length > 0}
 		<div
 			class="rounded-2xl border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/60 p-4"
 		>
@@ -266,23 +230,27 @@
 				<span class="text-sm font-medium text-[var(--dark)]">
 					{selectedIds.length} selected
 				</span>
-				{#if bulkEligibleCount > 0}
-					<button type="button" class="text-sm text-primary hover:underline" onclick={selectAll}>
-						Select all {bulkEligibleCount} eligible
+				{#if eligibleIds.length > 0}
+					<button
+						type="button"
+						class="text-sm text-primary hover:underline"
+						onclick={() => eligibleIds.forEach((id) => selection.set(id, true))}
+					>
+						Select all {eligibleIds.length} eligible
 					</button>
 				{/if}
 				{#if selectedIds.length > 0}
 					<button
 						type="button"
 						class="text-sm text-[var(--mid)] hover:underline"
-						onclick={clearSelected}
+						onclick={() => selection.clear()}
 					>
 						Clear
 					</button>
 				{/if}
 				<div class="ml-auto flex flex-wrap items-center gap-2">
 					<form method="POST" action="?/bulkApprove" class="contents">
-						{#each selectedIds as id}
+						{#each selectedIds as id (id)}
 							<input type="hidden" name="candidateId" value={id} />
 						{/each}
 						<Button type="submit" size="sm" disabled={selectedIds.length === 0}>
@@ -295,14 +263,14 @@
 						action="?/bulkReject"
 						class="inline-flex items-center rounded-lg border border-[color:var(--rule)] bg-white/60"
 					>
-						{#each selectedIds as id}
+						{#each selectedIds as id (id)}
 							<input type="hidden" name="candidateId" value={id} />
 						{/each}
 						<NativeSelect.Root
 							name="rejectionReason"
 							class="h-8 rounded-none rounded-l-lg border-0 border-r border-[color:var(--rule)] bg-transparent text-xs"
 						>
-							{#each Object.entries(rejectionLabel) as [value, label]}
+							{#each Object.entries(rejectionLabel) as [value, label] (value)}
 								<NativeSelect.Option {value}>{label}</NativeSelect.Option>
 							{/each}
 						</NativeSelect.Root>
@@ -324,11 +292,10 @@
 
 	<!-- Candidate list -->
 	<div class="space-y-4">
-		{#each data.candidates as candidate}
+		{#each data.candidates as candidate (candidate.id)}
 			{@const title = candidateTitle(candidate)}
 			{@const excerpt = candidateExcerpt(candidate)}
 			{@const image = candidateImage(candidate)}
-			{@const eligible = isBulkEligible(candidate)}
 			{@const isUpdate =
 				candidate.dedupeResult === 'update' || candidate.dedupeResult === 'ambiguous'}
 			{@const flags = qualityFlags(candidate)}
@@ -337,14 +304,15 @@
 				<Card.Content class="space-y-4 p-5">
 					<!-- Header row -->
 					<div class="flex flex-wrap items-start gap-3">
-						{#if eligible}
+						{#if candidate.bulkEligible}
 							<label class="mt-0.5 flex h-5 w-5 cursor-pointer items-center">
 								<input
 									type="checkbox"
 									class="h-4 w-4 rounded border-[color:var(--rule)]"
-									checked={selectedIds.includes(candidate.id)}
+									aria-label={`Select ${title}`}
+									checked={selection.get(candidate.id)}
 									onchange={(e) =>
-										toggleSelected(candidate.id, (e.currentTarget as HTMLInputElement).checked)}
+										selection.set(candidate.id, (e.currentTarget as HTMLInputElement).checked)}
 								/>
 							</label>
 						{/if}
@@ -360,7 +328,7 @@
 							{/if}
 							<p class="text-xs text-[var(--mid)]">
 								From <a
-									href={`/admin/sources/${candidate.sourceId}`}
+									href={resolve('/admin/sources/[id]', { id: candidate.sourceId })}
 									class="font-medium hover:underline">{candidate.sourceName}</a
 								>
 								· Imported {timeAgo(candidate.importedAt)}
@@ -369,7 +337,7 @@
 									<a
 										href={candidate.sourceItemUrl}
 										target="_blank"
-										rel="noreferrer"
+										rel="external noreferrer"
 										class="hover:underline"
 									>
 										View original
@@ -415,7 +383,7 @@
 
 					{#if flags.length > 0}
 						<div class="flex flex-wrap gap-2">
-							{#each flags as flag}
+							{#each flags as flag (flag)}
 								<span
 									class="inline-flex items-center rounded-full border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/70 px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] text-[var(--mid)] uppercase"
 								>
@@ -448,93 +416,101 @@
 
 					<!-- Actions -->
 					<div class="flex flex-wrap items-center gap-2 border-t border-[color:var(--rule)] pt-4">
-						{#if isUpdate}
-							<Button href={`/admin/sources/review/${candidate.id}`} variant="secondary" size="sm">
-								<ArrowRight class="mr-1.5 h-3.5 w-3.5" />
-								Review details
-							</Button>
+						{#if candidate.status !== 'pending_review' && candidate.status !== 'needs_info'}
+							<StatusBadge status={candidate.status} />
 						{:else}
+							{#if isUpdate}
+								<Button
+									href={resolve('/admin/sources/review/[id]', { id: candidate.id })}
+									variant="secondary"
+									size="sm"
+								>
+									<ArrowRight class="mr-1.5 h-3.5 w-3.5" />
+									Review details
+								</Button>
+							{:else}
+								<form
+									method="POST"
+									action="?/approve"
+									use:enhance={() =>
+										async ({ result, update }) => {
+											if (result.type === 'success') toast.success('Approved');
+											await update();
+										}}
+									class="inline"
+								>
+									<input type="hidden" name="id" value={candidate.id} />
+									<Button type="submit" size="sm">
+										<Check class="mr-1.5 h-3.5 w-3.5" />
+										Approve
+									</Button>
+								</form>
+							{/if}
+
 							<form
 								method="POST"
-								action="?/approve"
+								action="?/needsInfo"
 								use:enhance={() =>
 									async ({ result, update }) => {
-										if (result.type === 'success') toast.success('Approved');
+										if (result.type === 'success') toast.success('Marked as waiting on info');
 										await update();
 									}}
 								class="inline"
 							>
 								<input type="hidden" name="id" value={candidate.id} />
-								<Button type="submit" size="sm">
-									<Check class="mr-1.5 h-3.5 w-3.5" />
-									Approve
+								<Button type="submit" size="sm" variant="secondary">
+									<Clock3 class="mr-1.5 h-3.5 w-3.5" />
+									Needs info
 								</Button>
+							</form>
+
+							<form
+								method="POST"
+								action="?/reject"
+								use:enhance={() =>
+									async ({ result, update }) => {
+										if (result.type === 'success') toast.success('Rejected');
+										await update();
+									}}
+								class="inline-flex items-center rounded-lg border border-[color:var(--rule)] bg-white/60"
+							>
+								<input type="hidden" name="id" value={candidate.id} />
+								<NativeSelect.Root
+									name="rejectionReason"
+									class="h-8 rounded-none rounded-l-lg border-0 border-r border-[color:var(--rule)] bg-transparent text-xs"
+								>
+									{#each Object.entries(rejectionLabel) as [value, label] (value)}
+										<NativeSelect.Option {value}>{label}</NativeSelect.Option>
+									{/each}
+								</NativeSelect.Root>
+								<Button
+									type="submit"
+									size="sm"
+									variant="ghost"
+									class="rounded-l-none px-2.5 text-[var(--color-ember-700)] hover:bg-[color:color-mix(in_srgb,var(--color-ember-50)_80%,transparent)] hover:text-[var(--color-ember-900)]"
+								>
+									<X class="mr-1.5 h-3.5 w-3.5" />
+									Reject
+								</Button>
+							</form>
+
+							<form
+								method="POST"
+								action="?/archive"
+								use:enhance={() =>
+									async ({ result, update }) => {
+										if (result.type === 'success') toast.success('Archived');
+										await update();
+									}}
+								class="ml-auto inline"
+							>
+								<input type="hidden" name="id" value={candidate.id} />
+								<Button type="submit" size="sm" variant="ghost">Archive</Button>
 							</form>
 						{/if}
 
-						<form
-							method="POST"
-							action="?/needsInfo"
-							use:enhance={() =>
-								async ({ result, update }) => {
-									if (result.type === 'success') toast.success('Marked as waiting on info');
-									await update();
-								}}
-							class="inline"
-						>
-							<input type="hidden" name="id" value={candidate.id} />
-							<Button type="submit" size="sm" variant="secondary">
-								<Clock3 class="mr-1.5 h-3.5 w-3.5" />
-								Needs info
-							</Button>
-						</form>
-
-						<form
-							method="POST"
-							action="?/reject"
-							use:enhance={() =>
-								async ({ result, update }) => {
-									if (result.type === 'success') toast.success('Rejected');
-									await update();
-								}}
-							class="inline-flex items-center rounded-lg border border-[color:var(--rule)] bg-white/60"
-						>
-							<input type="hidden" name="id" value={candidate.id} />
-							<NativeSelect.Root
-								name="rejectionReason"
-								class="h-8 rounded-none rounded-l-lg border-0 border-r border-[color:var(--rule)] bg-transparent text-xs"
-							>
-								{#each Object.entries(rejectionLabel) as [value, label]}
-									<NativeSelect.Option {value}>{label}</NativeSelect.Option>
-								{/each}
-							</NativeSelect.Root>
-							<Button
-								type="submit"
-								size="sm"
-								variant="ghost"
-								class="rounded-l-none px-2.5 text-[var(--color-ember-700)] hover:bg-[color:color-mix(in_srgb,var(--color-ember-50)_80%,transparent)] hover:text-[var(--color-ember-900)]"
-							>
-								<X class="mr-1.5 h-3.5 w-3.5" />
-								Reject
-							</Button>
-						</form>
-
-						<form
-							method="POST"
-							action="?/archive"
-							use:enhance={() =>
-								async ({ result, update }) => {
-									if (result.type === 'success') toast.success('Archived');
-									await update();
-								}}
-							class="ml-auto inline"
-						>
-							<input type="hidden" name="id" value={candidate.id} />
-							<Button type="submit" size="sm" variant="ghost">Archive</Button>
-						</form>
-
 						<a
-							href={`/admin/sources/review/${candidate.id}`}
+							href={resolve('/admin/sources/review/[id]', { id: candidate.id })}
 							class="ml-1 text-sm font-medium text-[var(--mid)] hover:text-primary hover:underline"
 						>
 							Full review
@@ -566,7 +542,7 @@
 				variant="outline"
 				size="sm"
 				disabled={data.currentPage <= 1}
-				onclick={() => goPage(data.currentPage - 1)}
+				onclick={() => applyFilter('page', String(data.currentPage - 1))}
 			>
 				Previous
 			</Button>
@@ -576,7 +552,7 @@
 				variant="outline"
 				size="sm"
 				disabled={data.currentPage >= totalPages}
-				onclick={() => goPage(data.currentPage + 1)}
+				onclick={() => applyFilter('page', String(data.currentPage + 1))}
 			>
 				Next
 			</Button>

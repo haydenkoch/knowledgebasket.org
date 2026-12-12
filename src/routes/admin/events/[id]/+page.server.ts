@@ -1,3 +1,5 @@
+import { publicationIssue, moderationResult } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 import type { PageServerLoad, Actions } from './$types';
 import { error, fail, redirect } from '@sveltejs/kit';
 import {
@@ -12,9 +14,10 @@ import {
 	cloneEvent
 } from '$lib/server/events';
 import { indexEvent, removeDocument } from '$lib/server/meilisearch';
+import { isPublicSearchItem } from '$lib/server/search-visibility';
 import { getAllOrganizations } from '$lib/server/organizations';
 import { getAllVenues } from '$lib/server/venues';
-import { getTags, getOptions } from '$lib/server/taxonomy';
+import { getEventChoices } from '$lib/server/taxonomy';
 import { uploadImage } from '$lib/server/upload';
 import type { PricingTier } from '$lib/data/kb';
 import {
@@ -29,17 +32,13 @@ import {
 } from '$lib/server/admin-content';
 
 export const load: PageServerLoad = async ({ params }) => {
-	const [event, orgs, vens, tags, regionOpts, audienceOpts, costOpts, submissionInfo] =
-		await Promise.all([
-			getEventById(params.id),
-			getAllOrganizations(),
-			getAllVenues(),
-			getTags(),
-			getOptions('region'),
-			getOptions('audience'),
-			getOptions('cost'),
-			getEventSubmissionInfo(params.id)
-		]);
+	const [event, orgs, vens, choices, submissionInfo] = await Promise.all([
+		getEventById(params.id),
+		getAllOrganizations(),
+		getAllVenues(),
+		getEventChoices(),
+		getEventSubmissionInfo(params.id)
+	]);
 	if (!event) throw error(404, 'Event not found');
 	const children = await getChildEvents(params.id);
 	return {
@@ -47,10 +46,7 @@ export const load: PageServerLoad = async ({ params }) => {
 		children,
 		organizations: orgs.map((o) => ({ id: o.id, name: o.name })),
 		venues: vens.map((v) => ({ id: v.id, name: v.name })),
-		taxonomyTags: tags,
-		regionOptions: regionOpts,
-		audienceOptions: audienceOpts,
-		costOptions: costOpts
+		...choices
 	};
 };
 
@@ -156,7 +152,8 @@ export const actions: Actions = {
 			preservePublishedOnCancel: true
 		});
 
-		await updateEvent(params.id, {
+		const type = fd.has('type') ? nullableString(fd, 'type') : (current.type ?? null);
+		const changes = {
 			title,
 			...(slug ? { slug } : {}),
 			description: (fd.get('description') as string) || null,
@@ -169,7 +166,9 @@ export const actions: Actions = {
 			startDate: (fd.get('startDate') as string) ? new Date(fd.get('startDate') as string) : null,
 			endDate: (fd.get('endDate') as string) ? new Date(fd.get('endDate') as string) : null,
 			hostOrg: (fd.get('hostOrg') as string) || null,
-			type: (fd.get('type') as string) || null,
+			type,
+			// Browse prefers the imported type list until the editor replaces it.
+			types: type === (current.type ?? null) ? (current.types ?? null) : null,
 			organizationId: (fd.get('organizationId') as string) || null,
 			venueId: (fd.get('venueId') as string) || null,
 			parentEventId: (fd.get('parentEventId') as string) || null,
@@ -204,25 +203,32 @@ export const actions: Actions = {
 			lng: Number.isFinite(lng) ? lng! : null,
 			...moderationFields,
 			unlisted: fd.has('unlisted')
-		});
-		if (status === 'published') {
-			const item = await getEventById(params.id);
-			if (item) await indexEvent(item);
+		};
+		if (status === 'published' && (current.status !== 'published' || !changes.unlisted)) {
+			const issue = publicationIssue({ ...changes, kind: 'events' });
+			if (issue) return fail(400, { error: issue });
+		}
+		const saved = await updateEvent(params.id, changes, undefined, current.status);
+		if (!saved) return fail(409, { error: 'This listing changed. Reload and try again.' });
+		// indexEvent skips unlisted events, so anything not publicly searchable
+		// must be removed or a previously indexed copy stays in search.
+		const item = status === 'published' ? await getEventById(params.id) : null;
+		if (item && isPublicSearchItem(item)) {
+			await indexEvent(item);
 		} else {
 			await removeDocument('events', params.id);
 		}
 
+		await notifyDecision(current, status);
 		return { success: true };
 	},
 	approve: async ({ params, locals }) => {
-		await approveEvent(params.id, locals.user!.id);
-		return { success: true };
+		return moderationResult(approveEvent(params.id, locals.user!.id));
 	},
 	reject: async ({ params, request, locals }) => {
 		const fd = await request.formData();
 		const reason = fd.get('reason') as string | null;
-		await rejectEvent(params.id, locals.user!.id, reason ?? undefined);
-		return { success: true };
+		return moderationResult(rejectEvent(params.id, locals.user!.id, reason ?? undefined));
 	},
 	cancel: async ({ params }) => {
 		await cancelEvent(params.id);

@@ -78,14 +78,7 @@ describe('account notification settings', () => {
 
 		expect(updateUserNotificationPreferences).toHaveBeenCalledWith('user-1', {
 			emailSubmissionUpdates: true,
-			emailOrgActivity: false,
-			emailFollowedOrgs: false,
-			emailBookmarkReminders: false,
-			emailNewsletter: true,
-			inAppSubmissionUpdates: false,
-			inAppOrgActivity: true,
-			inAppFollowedOrgs: false,
-			inAppBookmarkReminders: false
+			inAppSubmissionUpdates: false
 		});
 		expect(result).toEqual({
 			preferencesSuccess: 'Preferences saved for future notifications.',

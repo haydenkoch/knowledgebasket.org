@@ -1,3 +1,4 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
 import type { Actions, PageServerLoad } from './$types';
 import { fail, redirect } from '@sveltejs/kit';
 import { createJob } from '$lib/server/jobs';
@@ -14,8 +15,9 @@ import {
 } from '$lib/server/admin-content';
 
 export const load: PageServerLoad = async () => {
-	const organizations = await getAllOrganizations();
+	const [organizations, options] = await Promise.all([getAllOrganizations(), getAllOptions()]);
 	return {
+		choices: listingChoices('jobs', options),
 		organizations: organizations.map((organization) => ({
 			id: organization.id,
 			name: organization.name
@@ -82,6 +84,7 @@ export const actions: Actions = {
 			benefits: nullableString(formData, 'benefits'),
 			applyUrl: nullableString(formData, 'applyUrl'),
 			applicationDeadline: parseDateValue(formData, 'applicationDeadline'),
+			openUntilFilled: formData.has('openUntilFilled'),
 			applicationInstructions: nullableString(formData, 'applicationInstructions'),
 			indigenousPriority: formData.has('indigenousPriority'),
 			tribalPreference: nullableString(formData, 'tribalPreference'),

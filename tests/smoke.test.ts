@@ -18,7 +18,7 @@ async function createVerifiedCredentialUser(role: 'contributor' | 'admin' = 'con
 	await sql`insert into "user" (id, name, email, email_verified, role, created_at, updated_at)
 		values (${id}, 'Smoke User', ${email}, true, ${role}, now(), now())`;
 	await sql`insert into account (id, account_id, provider_id, user_id, password, created_at, updated_at)
-		values (${accountId}, ${email}, 'credential', ${id}, ${passwordHash}, now(), now())`;
+		values (${accountId}, ${id}, 'credential', ${id}, ${passwordHash}, now(), now())`;
 
 	return {
 		email,
@@ -35,9 +35,7 @@ async function signInAndGetCookie(baseUrl: string, email: string, password: stri
 		method: 'POST',
 		redirect: 'manual',
 		headers: {
-			'content-type': 'application/x-www-form-urlencoded',
-			Origin: baseUrl,
-			Referer: `${baseUrl}/auth/login`
+			'content-type': 'application/x-www-form-urlencoded'
 		},
 		body: new URLSearchParams({ email, password })
 	});

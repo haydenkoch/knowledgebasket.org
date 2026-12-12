@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { ChevronDown, Check, X, Sparkles, AlarmClock, Ban } from '@lucide/svelte';
 	import type { EventItem } from '$lib/data/kb';
 	import * as Popover from '$lib/components/ui/popover/index.js';
@@ -9,51 +10,16 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import KbSidebar from '$lib/components/organisms/KbSidebar.svelte';
 	import EventsViewSelector from '$lib/components/molecules/EventsViewSelector.svelte';
-	import { eventTypeGroups } from '$lib/data/formSchema';
 	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
 	import { getEventCostFilterLabel } from '$lib/utils/event-pricing';
-	import { EVENTS_SORT_OPTIONS, type EventsSortKey } from '$lib/hooks/use-events-filters-v2.svelte';
-
-	type EventFiltersV2 = {
-		searchQuery: string;
-		regionSelect: string[];
-		typeSelect: string[];
-		costFilter: string[];
-		formatSelect: string[];
-		audienceSelect: string[];
-		sortBy: EventsSortKey;
-		featuredOnly: boolean;
-		hideSoldOut: boolean;
-		registrationOpen: boolean;
-		closingThisWeek: boolean;
-		regionValuesVisible: string[];
-		regionCountsInRange: Record<string, number>;
-		audienceValuesVisible: string[];
-		audienceCountsInRange: Record<string, number>;
-		costValuesVisible: string[];
-		costCountsInRange: Record<string, number>;
-		formatCountsInRange: Record<string, number>;
-		dateBuckets: {
-			buckets: { label: string; start: number; end: number; count: number }[];
-			maxCount: number;
-		};
-		numBuckets: number;
-		sliderMinIx: number;
-		sliderMaxIx: number;
-		rangeStart: number;
-		rangeEnd: number;
-		todayStart: number;
-		defaultRangeEnd: number;
-		typeTagsVisible: string[];
-		handleSliderChange: (vals: number[]) => void;
-		handleSliderCommit: (vals: number[]) => void;
-		setRangeFromIndices: (minIx: number, maxIx: number) => void;
-		clearFilters: () => void;
-		[key: string]: unknown;
-	};
+	import {
+		EVENTS_SORT_OPTIONS,
+		type EventsSortKey,
+		type useEventsFiltersV2
+	} from '$lib/hooks/use-events-filters-v2.svelte';
 
 	interface Props {
-		filters: EventFiltersV2;
+		filters: ReturnType<typeof useEventsFiltersV2>;
 		eventView: 'cards' | 'list' | 'calendar';
 		mobileMode?: boolean;
 		formatCostLabel: () => string;
@@ -80,14 +46,8 @@
 	const mobileUi = $derived(mobileMode ?? isMobile.current);
 
 	// ── Slider local state ────────────────────────────────────────────────────
-	let localMin = $state(0);
-	let localMax = $state(23);
-	$effect(() => {
-		localMin = filters.sliderMinIx;
-	});
-	$effect(() => {
-		localMax = filters.sliderMaxIx;
-	});
+	let localMin = $derived(filters.sliderMinIx);
+	let localMax = $derived(filters.sliderMaxIx);
 
 	function onMinInput(e: Event) {
 		const v = Math.min(Number((e.target as HTMLInputElement).value), localMax - 1);
@@ -362,12 +322,15 @@
 >
 	{#snippet searchSuggestions()}
 		{#if mobileUi && !isExpanded && mobileSuggestions.length > 0}
-			<div class="events-sidebar__suggestions" data-peek-ignore-drag>
+			<div class="events-sidebar__suggestions">
 				<div class="events-sidebar__suggestions-label">Suggested events</div>
 				<ul class="events-sidebar__suggestions-list">
 					{#each mobileSuggestions as event (event.slug ?? event.id)}
 						<li>
-							<a href={`/events/${event.slug ?? event.id}`} class="events-sidebar__suggestion-link">
+							<a
+								href={resolve('/events/[slug]', { slug: event.slug ?? event.id })}
+								class="events-sidebar__suggestion-link"
+							>
 								<span class="events-sidebar__suggestion-title">{event.title}</span>
 								{#if event.location}
 									<span class="events-sidebar__suggestion-meta">{event.location}</span>
@@ -417,8 +380,7 @@
 			{#each DATE_PRESETS as preset (preset.id)}
 				<button
 					type="button"
-					class="kb-date-preset"
-					class:kb-date-preset--active={activePreset === preset.id}
+					class={['kb-date-preset', { 'kb-date-preset--active': activePreset === preset.id }]}
 					aria-pressed={activePreset === preset.id}
 					onclick={() => applyPreset(preset.id)}
 				>
@@ -429,7 +391,7 @@
 
 		<!-- Histogram -->
 		<div class="kb-histogram" aria-hidden="true">
-			{#each filters.dateBuckets.buckets as bucket, i}
+			{#each filters.dateBuckets.buckets as bucket, i (bucket.start)}
 				{@const pct =
 					filters.dateBuckets.maxCount > 0
 						? (bucket.count / filters.dateBuckets.maxCount) * 100
@@ -527,7 +489,7 @@
 					<Command.Root>
 						<Command.List>
 							<Command.Empty>No options.</Command.Empty>
-							{#each filters.costValuesVisible as cost}
+							{#each filters.costValuesVisible as cost (cost)}
 								{@const sel = filters.costFilter.includes(cost)}
 								{@const cnt = filters.costCountsInRange[cost] ?? 0}
 								<Command.Item
@@ -557,7 +519,7 @@
 					<Command.Root>
 						<Command.List>
 							<Command.Empty>No regions.</Command.Empty>
-							{#each filters.regionValuesVisible as region}
+							{#each filters.regionValuesVisible as region (region)}
 								{@const sel = filters.regionSelect.includes(region)}
 								{@const cnt = filters.regionCountsInRange[region] ?? 0}
 								<Command.Item
@@ -588,7 +550,7 @@
 						<Command.Root>
 							<Command.List>
 								<Command.Empty>No audiences.</Command.Empty>
-								{#each filters.audienceValuesVisible as audience}
+								{#each filters.audienceValuesVisible as audience (audience)}
 									{@const sel = filters.audienceSelect.includes(audience)}
 									{@const cnt = filters.audienceCountsInRange[audience] ?? 0}
 									<Command.Item
@@ -647,29 +609,25 @@
 	<div class="kb-section">
 		<div class="kb-section__title">Type</div>
 		<Popover.Root bind:open={typeOpen}>
-			<Popover.Trigger class="kb-refine-type-trigger-wrap" aria-label="Add event types">
-				<div class="kb-form-type-trigger" class:empty={filters.typeSelect.length === 0}>
-					{#if filters.typeSelect.length > 0}
-						<span class="kb-form-type-chips">
-							{#each filters.typeSelect as tag (tag)}
-								<span class="kb-form-type-chip">
-									{tag}
-									<button
-										type="button"
-										class="kb-form-type-chip-remove"
-										aria-label="Remove {tag}"
-										onclick={(e) => {
-											e.preventDefault();
-											e.stopPropagation();
-											onTypeRemove(tag);
-										}}
-									>
-										<X class="size-3" />
-									</button>
-								</span>
-							{/each}
+			{#if filters.typeSelect.length > 0}
+				<span class="kb-form-type-chips">
+					{#each filters.typeSelect as tag (tag)}
+						<span class="kb-form-type-chip">
+							{tag}
+							<button
+								type="button"
+								class="kb-form-type-chip-remove"
+								aria-label="Remove {tag}"
+								onclick={() => onTypeRemove(tag)}
+							>
+								<X class="size-3" />
+							</button>
 						</span>
-					{/if}
+					{/each}
+				</span>
+			{/if}
+			<Popover.Trigger class="kb-refine-type-trigger-wrap" aria-label="Add event types">
+				<div class={['kb-form-type-trigger', { empty: filters.typeSelect.length === 0 }]}>
 					<span class="kb-form-type-placeholder">
 						{filters.typeSelect.length ? 'Add another…' : 'Search to add types…'}
 					</span>
@@ -680,20 +638,16 @@
 					<Command.Input placeholder="Search types…" />
 					<Command.List>
 						<Command.Empty>No type found.</Command.Empty>
-						{#each eventTypeGroups as group (group.id)}
-							<Command.Group heading={group.label}>
-								{#each group.tags as tag (tag)}
-									{@const sel = filters.typeSelect.includes(tag)}
-									<Command.Item
-										value={tag}
-										onSelect={() => toggleType(tag)}
-										class="kb-filter-item {sel ? 'kb-filter-item--checked' : ''}"
-									>
-										<Check class="h-4 w-4 text-current {sel ? 'opacity-100' : 'opacity-0'}" />
-										<span class="kb-filter-item__label">{tag}</span>
-									</Command.Item>
-								{/each}
-							</Command.Group>
+						{#each filters.typeTags as tag (tag)}
+							{@const sel = filters.typeSelect.includes(tag)}
+							<Command.Item
+								value={tag}
+								onSelect={() => toggleType(tag)}
+								class="kb-filter-item {sel ? 'kb-filter-item--checked' : ''}"
+							>
+								<Check class="h-4 w-4 text-current {sel ? 'opacity-100' : 'opacity-0'}" />
+								<span class="kb-filter-item__label">{tag}</span>
+							</Command.Item>
 						{/each}
 					</Command.List>
 				</Command.Root>

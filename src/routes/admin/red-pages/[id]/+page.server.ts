@@ -1,3 +1,6 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
+import { publicationIssue, moderationResult } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 import type { Actions, PageServerLoad } from './$types';
 import { error, fail, redirect } from '@sveltejs/kit';
 import {
@@ -36,13 +39,19 @@ function parseSocialLinks(formData: FormData, key: string) {
 }
 
 export const load: PageServerLoad = async ({ params }) => {
-	const [business, organizations] = await Promise.all([
+	const [business, organizations, options] = await Promise.all([
 		getBusinessById(params.id),
-		getAllOrganizations()
+		getAllOrganizations(),
+		getAllOptions()
 	]);
 	if (!business) throw error(404, 'Listing not found');
 	const submissionContact = extractSubmissionContactFromNotes(business.adminNotes);
 	return {
+		choices: listingChoices('red-pages', options, {
+			region: business.serviceArea ?? business.region,
+			primary: business.serviceType,
+			additional: business.serviceTypes
+		}),
 		business,
 		submissionContext: {
 			createdAt: business.createdAt ?? null,
@@ -108,7 +117,7 @@ export const actions: Actions = {
 		const becomingVerified = verified && !current.verified;
 
 		const serviceArea = nullableString(formData, 'serviceArea');
-		await updateBusiness(params.id, {
+		const changes = {
 			name,
 			slug: nullableString(formData, 'slug') ?? current.slug ?? undefined,
 			description: nullableString(formData, 'description'),
@@ -146,19 +155,24 @@ export const actions: Actions = {
 						: null
 				: null,
 			...moderationFields
-		});
+		};
+		if (status === 'published' && (current.status !== 'published' || !changes.unlisted)) {
+			const issue = publicationIssue({ ...changes, kind: 'red-pages' });
+			if (issue) return fail(400, { error: issue });
+		}
+		const saved = await updateBusiness(params.id, changes, undefined, current.status);
+		if (!saved) return fail(409, { error: 'This listing changed. Reload and try again.' });
 
+		await notifyDecision(current, status);
 		return { success: true };
 	},
 	approve: async ({ params, locals }) => {
-		await approveBusiness(params.id, locals.user!.id);
-		return { success: true };
+		return moderationResult(approveBusiness(params.id, locals.user!.id));
 	},
 	reject: async ({ params, request, locals }) => {
 		const formData = await request.formData();
 		const reason = formData.get('reason') as string | null;
-		await rejectBusiness(params.id, locals.user!.id, reason ?? undefined);
-		return { success: true };
+		return moderationResult(rejectBusiness(params.id, locals.user!.id, reason ?? undefined));
 	},
 	delete: async ({ params }) => {
 		await deleteBusiness(params.id);

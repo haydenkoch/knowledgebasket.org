@@ -1,4 +1,4 @@
-import { desc, eq, or, sql } from 'drizzle-orm';
+import { desc, eq, or, sql, getTableColumns } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import {
 	account,
@@ -54,13 +54,7 @@ type CreatePrivacyRequestInput = {
 	fulfilledAt?: Date | null;
 };
 
-type SubmissionSummary = {
-	coil: string;
-	title: string;
-	status: string | null;
-	slug: string | null;
-	createdAt: Date | null;
-};
+const recentLimit = 8;
 
 async function safePrivacyQuery<T>(label: string, query: Promise<T>, fallback: T): Promise<T> {
 	try {
@@ -104,6 +98,7 @@ export async function createPrivacyRequest(input: CreatePrivacyRequestInput) {
 }
 
 export async function getPrivacyDashboard(userId: string) {
+	const total = sql<number>`count(*) over ()`.mapWith(Number);
 	const [userRecord, requestRows, eventRows, fundingRows, jobRows, redPagesRows, toolboxRows] =
 		await Promise.all([
 			safePrivacyQuery(
@@ -125,7 +120,14 @@ export async function getPrivacyDashboard(userId: string) {
 			safePrivacyQuery(
 				'privacy requests',
 				db
-					.select()
+					.select({
+						id: privacyRequests.id,
+						requestType: privacyRequests.requestType,
+						status: privacyRequests.status,
+						subject: privacyRequests.subject,
+						resolutionNotes: privacyRequests.resolutionNotes,
+						requestedAt: privacyRequests.requestedAt
+					})
 					.from(privacyRequests)
 					.where(eq(privacyRequests.userId, userId))
 					.orderBy(desc(privacyRequests.requestedAt))
@@ -136,85 +138,85 @@ export async function getPrivacyDashboard(userId: string) {
 				'event submissions',
 				db
 					.select({
-						coil: events.source,
+						id: events.id,
+						total,
 						title: events.title,
 						status: events.status,
-						slug: events.slug,
 						createdAt: events.createdAt
 					})
 					.from(events)
 					.where(eq(events.submittedById, userId))
-					.orderBy(desc(events.createdAt))
-					.limit(5),
+					.orderBy(desc(events.createdAt), desc(events.id))
+					.limit(recentLimit),
 				[]
 			),
 			safePrivacyQuery(
 				'funding submissions',
 				db
 					.select({
-						coil: funding.source,
+						id: funding.id,
+						total,
 						title: funding.title,
 						status: funding.status,
-						slug: funding.slug,
 						createdAt: funding.createdAt
 					})
 					.from(funding)
 					.where(eq(funding.submittedById, userId))
-					.orderBy(desc(funding.createdAt))
-					.limit(5),
+					.orderBy(desc(funding.createdAt), desc(funding.id))
+					.limit(recentLimit),
 				[]
 			),
 			safePrivacyQuery(
 				'job submissions',
 				db
 					.select({
-						coil: jobs.source,
+						id: jobs.id,
+						total,
 						title: jobs.title,
 						status: jobs.status,
-						slug: jobs.slug,
 						createdAt: jobs.createdAt
 					})
 					.from(jobs)
 					.where(eq(jobs.submittedById, userId))
-					.orderBy(desc(jobs.createdAt))
-					.limit(5),
+					.orderBy(desc(jobs.createdAt), desc(jobs.id))
+					.limit(recentLimit),
 				[]
 			),
 			safePrivacyQuery(
 				'red pages submissions',
 				db
 					.select({
-						coil: redPagesBusinesses.source,
+						id: redPagesBusinesses.id,
+						total,
 						title: redPagesBusinesses.name,
 						status: redPagesBusinesses.status,
-						slug: redPagesBusinesses.slug,
 						createdAt: redPagesBusinesses.createdAt
 					})
 					.from(redPagesBusinesses)
 					.where(eq(redPagesBusinesses.submittedById, userId))
-					.orderBy(desc(redPagesBusinesses.createdAt))
-					.limit(5),
+					.orderBy(desc(redPagesBusinesses.createdAt), desc(redPagesBusinesses.id))
+					.limit(recentLimit),
 				[]
 			),
 			safePrivacyQuery(
 				'toolbox submissions',
 				db
 					.select({
-						coil: toolboxResources.source,
+						id: toolboxResources.id,
+						total,
 						title: toolboxResources.title,
 						status: toolboxResources.status,
-						slug: toolboxResources.slug,
 						createdAt: toolboxResources.createdAt
 					})
 					.from(toolboxResources)
 					.where(eq(toolboxResources.submittedById, userId))
-					.orderBy(desc(toolboxResources.createdAt))
-					.limit(5),
+					.orderBy(desc(toolboxResources.createdAt), desc(toolboxResources.id))
+					.limit(recentLimit),
 				[]
 			)
 		]);
 
-	const submissions: SubmissionSummary[] = [
+	const submissions = [
 		...eventRows.map((row) => ({ ...row, coil: 'events' })),
 		...fundingRows.map((row) => ({ ...row, coil: 'funding' })),
 		...jobRows.map((row) => ({ ...row, coil: 'jobs' })),
@@ -229,13 +231,15 @@ export async function getPrivacyDashboard(userId: string) {
 	return {
 		user: userRecord[0] ?? null,
 		requests: requestRows,
-		submissions,
+		submissions: submissions
+			.slice(0, recentLimit)
+			.map(({ id, coil, title, status }) => ({ id, coil, title, status })),
 		submissionCounts: {
-			events: eventRows.length,
-			funding: fundingRows.length,
-			jobs: jobRows.length,
-			redPages: redPagesRows.length,
-			toolbox: toolboxRows.length
+			events: eventRows[0]?.total ?? 0,
+			funding: fundingRows[0]?.total ?? 0,
+			jobs: jobRows[0]?.total ?? 0,
+			redPages: redPagesRows[0]?.total ?? 0,
+			toolbox: toolboxRows[0]?.total ?? 0
 		}
 	};
 }
@@ -308,7 +312,10 @@ export async function exportUserPrivacyBundle(userId: string) {
 		safePrivacyQuery(
 			'export privacy requests',
 			db
-				.select()
+				.select({
+					...getTableColumns(privacyRequests),
+					details: sql`${privacyRequests.details} - 'reviewedById'`
+				})
 				.from(privacyRequests)
 				.where(eq(privacyRequests.userId, userId))
 				.orderBy(desc(privacyRequests.requestedAt)),

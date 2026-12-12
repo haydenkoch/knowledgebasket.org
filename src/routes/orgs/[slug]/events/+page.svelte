@@ -30,7 +30,12 @@
 					<Field.Field>
 						<Field.Label for="startDate">Start</Field.Label>
 						<Field.Content
-							><Input id="startDate" name="startDate" type="datetime-local" /></Field.Content
+							><Input
+								id="startDate"
+								name="startDate"
+								required
+								type="datetime-local"
+							/></Field.Content
 						>
 					</Field.Field>
 					<Field.Field>
@@ -64,7 +69,7 @@
 			{#if data.events.length === 0}
 				<p class="text-sm text-muted-foreground">No organization-linked events yet.</p>
 			{:else}
-				{#each data.events as event}
+				{#each data.events as event (event.id)}
 					<div class="rounded-xl border border-border/70 p-4">
 						<p class="font-medium">{event.title}</p>
 						<p class="text-sm text-muted-foreground">Status: {event.status ?? 'draft'}</p>

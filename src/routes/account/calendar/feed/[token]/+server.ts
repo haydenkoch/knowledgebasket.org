@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
 import { error } from '@sveltejs/kit';
-import { escapeIcalText, htmlToIcalText, toIcalDate } from '$lib/server/ical';
+import { escapeIcalText, htmlToIcalText, icalEventDates, toIcalDate } from '$lib/server/ical';
 import {
 	getPersonalCalendarFeedByToken,
 	getPersonalCalendarFeedEvents
@@ -14,14 +14,12 @@ export const GET: RequestHandler = async ({ params, url }) => {
 	const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Knowledge Basket//Personal Feed//EN'];
 
 	for (const eventItem of events) {
-		if (!eventItem.startDate) continue;
-		const start = new Date(eventItem.startDate);
-		const end = eventItem.endDate ? new Date(eventItem.endDate) : start;
+		const dates = icalEventDates(eventItem);
+		if (!dates) continue;
 		lines.push('BEGIN:VEVENT');
 		lines.push(`UID:${eventItem.id}@kb-personal`);
 		lines.push(`DTSTAMP:${toIcalDate(new Date())}`);
-		lines.push(`DTSTART:${toIcalDate(start)}`);
-		lines.push(`DTEND:${toIcalDate(end)}`);
+		lines.push(...dates);
 		lines.push(`SUMMARY:${escapeIcalText(eventItem.title || '')}`);
 		if (eventItem.description) {
 			lines.push(`DESCRIPTION:${htmlToIcalText(String(eventItem.description))}`);

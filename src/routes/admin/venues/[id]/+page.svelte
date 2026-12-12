@@ -24,9 +24,11 @@
 	>
 		{#snippet actions()}
 			<AlertDialog.Root>
-				<AlertDialog.Trigger>
-					<Button variant="destructive" type="button">Delete</Button>
-				</AlertDialog.Trigger>
+				<AlertDialog.Trigger
+					>{#snippet child({ props })}<Button {...props} variant="destructive" type="button"
+							>Delete</Button
+						>{/snippet}</AlertDialog.Trigger
+				>
 				<AlertDialog.Content>
 					<AlertDialog.Header>
 						<AlertDialog.Title>Delete venue</AlertDialog.Title>
@@ -159,7 +161,7 @@
 				</Card.Header>
 				<Card.Content class="space-y-4">
 					<form method="POST" action="?/mergeVenues" use:enhance class="space-y-4">
-						{#each data.suggestedMatches as match}
+						{#each data.suggestedMatches as match (match.venue.id)}
 							<label
 								class="flex items-start gap-3 rounded-xl border border-[color:var(--rule)] p-4"
 							>
@@ -271,7 +273,7 @@
 							class="w-full"
 						>
 							<NativeSelect.Option value="">None</NativeSelect.Option>
-							{#each data.organizations as org}
+							{#each data.organizations as org (org.id)}
 								<NativeSelect.Option value={org.id}>{org.name}</NativeSelect.Option>
 							{/each}
 						</NativeSelect.Root>

@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { canViewItemDetail, toPublicItem, toPublicOrganization } from '$lib/server/public-item';
 import { db } from '$lib/server/db';
 import {
 	bookmarks,
@@ -71,7 +72,7 @@ export async function getFollowedOrganizations(userId: string) {
 		.where(eq(orgFollows.userId, userId))
 		.orderBy(organizations.name);
 
-	return rows;
+	return rows.map((row) => ({ ...row, organization: toPublicOrganization(row.organization) }));
 }
 
 export async function toggleBookmark(userId: string, itemType: BookmarkItemType, itemId: string) {
@@ -163,7 +164,10 @@ export async function getUserBookmarks(userId: string) {
 		})
 	);
 
-	return resolved.filter((entry) => entry.item);
+	// Saved items stay hidden once unpublished, and never carry moderation fields.
+	return resolved
+		.filter((entry) => entry.item && canViewItemDetail(entry.item, null))
+		.map((entry) => ({ ...entry, item: toPublicItem(entry.item!) }));
 }
 
 export async function getUserNotificationPreferences(
@@ -345,6 +349,7 @@ export async function getPersonalCalendarFeedEvents(userId: string) {
 			location: row.event.location,
 			startDate: row.event.startDate,
 			endDate: row.event.endDate,
+			isAllDay: row.event.isAllDay,
 			organizationName: row.orgName ?? undefined
 		}));
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
-	import type { Editor as TinyMCEEditor, TinyMCE } from 'tinymce';
+	import { env } from '$env/dynamic/public';
+	import { onMount } from 'svelte';
+	import type { Editor, TinyMCE } from 'tinymce';
 
 	interface Props {
 		value?: string;
@@ -20,21 +21,18 @@
 		mode = 'rich'
 	}: Props = $props();
 
-	let container = $state<HTMLDivElement | undefined>(undefined);
-	let editor: TinyMCEEditor | undefined;
+	let field: HTMLTextAreaElement;
+	onMount(() => {
+		if (!value) value = initialValue;
+		const license = env.PUBLIC_TINYMCE_LICENSE_KEY;
+		if (mode === 'plain' || !license) return;
+		let editor: Editor | undefined;
+		let disposed = false;
 
-	$effect(() => {
-		if (mode === 'plain' && !value && initialValue) {
-			value = initialValue;
-		}
-	});
-
-	onMount(async () => {
-		if (mode === 'plain') return;
-		const content = initialValue || value || '';
-		try {
+		async function mountEditor() {
 			const { default: tinymce } = (await import('tinymce/tinymce')) as { default: TinyMCE };
 			await Promise.all([
+				import('tinymce/models/dom/model.min.js'),
 				import('tinymce/themes/silver'),
 				import('tinymce/plugins/autolink'),
 				import('tinymce/plugins/link'),
@@ -43,8 +41,11 @@
 				import('tinymce/plugins/code'),
 				import('tinymce/icons/default')
 			]);
-			const [inst] = await tinymce.init({
-				target: container,
+			if (disposed || document.activeElement === field) return;
+			await tinymce.init({
+				target: field,
+				license_key: license,
+				base_url: '/tinymce',
 				height: minHeight,
 				menubar: false,
 				skin_url: '/tinymce/skins/ui/oxide',
@@ -53,35 +54,31 @@
 				block_formats: 'Paragraph=p; Heading 2=h2; Heading 3=h3',
 				toolbar: 'blocks | bold italic | bullist numlist | link unlink | removeformat | code',
 				placeholder,
-				setup(ed: TinyMCEEditor) {
-					ed.on('input Change', () => {
-						value = ed.getContent();
+				setup(instance) {
+					editor = instance;
+					instance.on('input change undo redo', () => {
+						value = instance.getContent();
 					});
 				}
 			});
-			editor = inst;
-			if (content) inst.setContent(content);
-		} catch {
-			// TinyMCE not available — fall back to plain textarea
+			if (disposed || editor?.mode.isReadOnly()) editor?.remove();
 		}
-	});
 
-	onDestroy(() => {
-		editor?.remove();
+		// The field itself is the editor when rich formatting is unavailable.
+		void mountEditor().catch(() => editor?.remove());
+		return () => {
+			disposed = true;
+			editor?.remove();
+		};
 	});
 </script>
 
-<div>
-	{#if mode === 'plain'}
-		<textarea
-			{name}
-			bind:value
-			{placeholder}
-			style:min-height={minHeight}
-			class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs focus:border-ring focus:ring-2 focus:ring-ring focus:outline-none"
-		></textarea>
-	{:else}
-		<div bind:this={container}></div>
-		<input type="hidden" {name} {value} />
-	{/if}
-</div>
+<textarea
+	bind:this={field}
+	id={name}
+	{name}
+	bind:value
+	{placeholder}
+	style:min-height={minHeight}
+	class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs focus:border-ring focus:ring-2 focus:ring-ring focus:outline-none"
+></textarea>

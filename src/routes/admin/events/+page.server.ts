@@ -1,7 +1,9 @@
+import { fail } from '@sveltejs/kit';
+import { approveSelection } from '$lib/server/publication';
 import type { PageServerLoad, Actions } from './$types';
 import {
 	getEventsForAdmin,
-	bulkApproveEvents,
+	approveEvent,
 	bulkRejectEvents,
 	bulkDeleteEvents,
 	getEventStatusCounts
@@ -49,15 +51,15 @@ export const actions: Actions = {
 		const rawSlug = (formData.get('slug') as string | null)?.trim();
 		const slug = (rawSlug || title || 'list').toLowerCase().replace(/[^a-z0-9-]/g, '-');
 		if (!title) return { success: false, error: 'Title is required' };
-		await createList({ title, slug });
+		if (!(await createList({ title, slug })))
+			return fail(409, { error: 'This list address is taken. Choose a different slug.' });
 		return { success: true };
 	},
 	bulkApprove: async ({ request, locals }) => {
 		const formData = await request.formData();
 		const ids = formData.getAll('ids') as string[];
 		if (ids.length === 0) return { success: false };
-		const count = await bulkApproveEvents(ids, locals.user!.id);
-		return { success: true, count };
+		return approveSelection(ids, locals.user!.id, approveEvent);
 	},
 	bulkReject: async ({ request, locals }) => {
 		const formData = await request.formData();

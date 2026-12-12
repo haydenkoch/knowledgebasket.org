@@ -1,3 +1,6 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
+import { publicationIssue, moderationResult } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 import type { Actions, PageServerLoad } from './$types';
 import { error, fail, redirect } from '@sveltejs/kit';
 import {
@@ -21,13 +24,18 @@ import {
 import { extractSubmissionContactFromNotes } from '$lib/server/submission-notes';
 
 export const load: PageServerLoad = async ({ params }) => {
-	const [resource, organizations] = await Promise.all([
+	const [resource, organizations, options] = await Promise.all([
 		getResourceById(params.id),
-		getAllOrganizations()
+		getAllOrganizations(),
+		getAllOptions()
 	]);
 	if (!resource) throw error(404, 'Resource not found');
 	const submissionContact = extractSubmissionContactFromNotes(resource.adminNotes);
 	return {
+		choices: listingChoices('toolbox', options, {
+			primary: resource.category,
+			additional: resource.categories
+		}),
 		resource,
 		submissionContext: {
 			createdAt: resource.createdAt ?? null,
@@ -99,7 +107,7 @@ export const actions: Actions = {
 			...(extraCategories ?? [])
 		].filter((value, index, array) => array.indexOf(value) === index);
 
-		await updateResource(params.id, {
+		const changes = {
 			title,
 			slug: nullableString(formData, 'slug') ?? current.slug ?? undefined,
 			description: nullableString(formData, 'description'),
@@ -123,19 +131,24 @@ export const actions: Actions = {
 			featured: formData.has('featured'),
 			unlisted: formData.has('unlisted'),
 			...moderationFields
-		});
+		};
+		if (status === 'published' && (current.status !== 'published' || !changes.unlisted)) {
+			const issue = publicationIssue({ ...changes, kind: 'toolbox' });
+			if (issue) return fail(400, { error: issue });
+		}
+		const saved = await updateResource(params.id, changes, undefined, current.status);
+		if (!saved) return fail(409, { error: 'This listing changed. Reload and try again.' });
 
+		await notifyDecision(current, status);
 		return { success: true };
 	},
 	approve: async ({ params, locals }) => {
-		await approveResource(params.id, locals.user!.id);
-		return { success: true };
+		return moderationResult(approveResource(params.id, locals.user!.id));
 	},
 	reject: async ({ params, request, locals }) => {
 		const formData = await request.formData();
 		const reason = formData.get('reason') as string | null;
-		await rejectResource(params.id, locals.user!.id, reason ?? undefined);
-		return { success: true };
+		return moderationResult(rejectResource(params.id, locals.user!.id, reason ?? undefined));
 	},
 	delete: async ({ params }) => {
 		await deleteResource(params.id);

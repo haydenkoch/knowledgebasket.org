@@ -1,8 +1,11 @@
+import { getEventChoices } from '$lib/server/taxonomy';
 import { fail } from '@sveltejs/kit';
 import type { Actions } from './$types';
 import { createEvent } from '$lib/server/events';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
 import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_SIZE, uploadImage } from '$lib/server/upload';
+
+export const load = async () => getEventChoices();
 
 type EventSubmitDeps = {
 	createEvent: (data: Parameters<typeof createEvent>[0]) => Promise<unknown>;
@@ -94,6 +97,11 @@ export function _createEventSubmitActions(
 				});
 			}
 
+			const start = Date.parse(start_date);
+			if (!Number.isFinite(start) || (end_date && !(Date.parse(end_date) > start))) {
+				return fail(400, { error: 'Enter a valid start and an end after the start.', values });
+			}
+
 			const priceMin = priceMinRaw ? Number(priceMinRaw) : undefined;
 			const priceMax = priceMaxRaw ? Number(priceMaxRaw) : undefined;
 			if (priceMinRaw && !Number.isFinite(priceMin)) {
@@ -120,7 +128,14 @@ export function _createEventSubmitActions(
 
 			let imageUrl: string | undefined;
 			if (image && image.size > 0) {
-				imageUrl = await deps.uploadImage(image, 'events');
+				try {
+					imageUrl = await deps.uploadImage(image, 'events');
+				} catch {
+					return fail(503, {
+						error: 'The image upload failed. Try again or submit without it.',
+						values
+					});
+				}
 			}
 
 			const locationParts = [venue, address, city_state].filter(Boolean);

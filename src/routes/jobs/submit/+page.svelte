@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/stores';
 	import RichTextEditor from '$lib/components/molecules/RichTextEditor.svelte';
 	import KbFormShell from '$lib/components/organisms/KbFormShell.svelte';
@@ -11,10 +12,8 @@
 	import Checkbox from '$lib/components/ui/checkbox/checkbox.svelte';
 	import {
 		jobTypeOptions,
-		jobSectorOptions,
 		jobLevelOptions,
 		workArrangementOptions,
-		geographyOptions,
 		placeholders,
 		suggestedOrganizations,
 		suggestedLocations
@@ -27,7 +26,7 @@
 		error?: string;
 		values?: Record<string, string>;
 	} | null;
-	let { data } = $props();
+	let { data }: import('./$types').PageProps = $props();
 	let form = $derived(
 		($page as unknown as { form?: FormResult }).form ??
 			(data as { form?: FormResult })?.form ??
@@ -76,26 +75,24 @@
 	breadcrumbHref="/jobs"
 	breadcrumbLabel="Job Board"
 	pageTitle="Post a job"
-	pageDescription="List a role with a Tribal entity, Indigenous-serving organization, or employer committed to Indigenous hiring. All submissions are reviewed by IFS staff before publishing. Listings are free."
-	noticeLabel="Moderation"
-	noticeText="Listings are reviewed within 3–5 business days. You'll receive an email when your job is approved or if we need more information."
+	pageDescription="List a role with a Tribal entity, Indigenous-serving organization, or employer committed to Indigenous hiring."
 	success={successData}
 >
 	{#snippet footerContent()}
 		Listings are free. By submitting you agree to the
-		<a href="/terms" class="underline underline-offset-2">Terms of Service</a> and
-		<a href="/privacy" class="underline underline-offset-2">Privacy Policy</a>. Your contact details
-		are not shown on the public listing.
+		<a href={resolve('/terms')} class="underline underline-offset-2">Terms of Service</a> and
+		<a href={resolve('/privacy')} class="underline underline-offset-2">Privacy Policy</a>. Your
+		contact details are not shown on the public listing.
 	{/snippet}
 	<form
 		method="POST"
-		action="?/default"
 		enctype="multipart/form-data"
-		use:enhance={() => {
+		use:enhance={({ cancel }) => {
+			if (submitting) return cancel();
 			submitting = true;
 			return async ({ result, update }) => {
 				try {
-					if (result.type === 'success' || result.type === 'failure') await update();
+					await update();
 				} finally {
 					submitting = false;
 				}
@@ -148,7 +145,7 @@
 							class="w-full"
 						/>
 						<datalist id="datalist-organizations">
-							{#each suggestedOrganizations as org}
+							{#each suggestedOrganizations as org (org)}
 								<option value={org}></option>
 							{/each}
 						</datalist>
@@ -164,7 +161,7 @@
 								{jobTypeOptions.find((o) => o.value === jobType)?.label ?? 'Choose job type'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each jobTypeOptions as opt}
+								{#each jobTypeOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -187,7 +184,7 @@
 							class="w-full"
 						/>
 						<datalist id="datalist-locations">
-							{#each suggestedLocations as loc}
+							{#each suggestedLocations as loc (loc)}
 								<option value={loc}></option>
 							{/each}
 						</datalist>
@@ -200,10 +197,10 @@
 						<input type="hidden" name="region" value={region} />
 						<Select.Root type="single" bind:value={region}>
 							<Select.Trigger class="w-full">
-								{geographyOptions.find((o) => o.value === region)?.label ?? 'Choose region'}
+								{data.choices.regions.find((o) => o.value === region)?.label ?? 'Choose region'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each geographyOptions as opt}
+								{#each data.choices.regions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -219,10 +216,11 @@
 						<input type="hidden" name="sector" value={sector} />
 						<Select.Root type="single" bind:value={sector}>
 							<Select.Trigger class="w-full">
-								{jobSectorOptions.find((o) => o.value === sector)?.label ?? 'Choose sector'}
+								{data.choices.classifications.find((o) => o.value === sector)?.label ??
+									'Choose sector'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each jobSectorOptions as opt}
+								{#each data.choices.classifications as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -239,7 +237,7 @@
 								{jobLevelOptions.find((o) => o.value === level)?.label ?? 'Choose level'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each jobLevelOptions as opt}
+								{#each jobLevelOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -259,7 +257,7 @@
 									'Choose arrangement'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each workArrangementOptions as opt}
+								{#each workArrangementOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -450,7 +448,7 @@
 			<Button type="submit" disabled={submitting} aria-busy={submitting}>
 				{submitting ? 'Submitting…' : 'Submit for review'}
 			</Button>
-			<Button variant="ghost" href="/jobs">Cancel</Button>
+			<Button variant="ghost" href={resolve('/jobs')}>Cancel</Button>
 		</div>
 	</form>
 </KbFormShell>

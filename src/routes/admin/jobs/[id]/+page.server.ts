@@ -1,3 +1,6 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
+import { publicationIssue, moderationResult } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 import type { Actions, PageServerLoad } from './$types';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { approveJob, deleteJob, getJobById, rejectJob, updateJob } from '$lib/server/jobs';
@@ -12,15 +15,21 @@ import {
 	validateRequired,
 	validateHttpUrl,
 	validateNumberOrder,
-	buildModerationFields
+	buildModerationFields,
+	resolveEditedStatus
 } from '$lib/server/admin-content';
 import { extractSubmissionContactFromNotes } from '$lib/server/submission-notes';
 
 export const load: PageServerLoad = async ({ params }) => {
-	const [job, organizations] = await Promise.all([getJobById(params.id), getAllOrganizations()]);
+	const [job, organizations, options] = await Promise.all([
+		getJobById(params.id),
+		getAllOrganizations(),
+		getAllOptions()
+	]);
 	if (!job) throw error(404, 'Job not found');
 	const submissionContact = extractSubmissionContactFromNotes(job.adminNotes);
 	return {
+		choices: listingChoices('jobs', options, { region: job.region, primary: job.sector }),
 		job,
 		submissionContext: {
 			createdAt: job.createdAt ?? null,
@@ -73,10 +82,14 @@ export const actions: Actions = {
 		const current = await getJobById(params.id);
 		if (!current) return fail(404, { error: 'Job not found' });
 
-		const status = normalizeStatus(
-			formData.get('status'),
-			['draft', 'pending', 'published', 'rejected'] as const,
-			'draft'
+		const status = resolveEditedStatus(
+			normalizeStatus(
+				formData.get('status'),
+				['draft', 'pending', 'published', 'closed', 'rejected'] as const,
+				'draft'
+			),
+			current.status,
+			nullableString(formData, 'loadedStatus')
 		);
 		const moderationFields = buildModerationFields(current, {
 			status,
@@ -84,7 +97,7 @@ export const actions: Actions = {
 			rejectionReason: nullableString(formData, 'rejectionReason')
 		});
 
-		await updateJob(params.id, {
+		const changes = {
 			title,
 			slug: nullableString(formData, 'slug') ?? current.slug ?? undefined,
 			description: nullableString(formData, 'description'),
@@ -111,6 +124,7 @@ export const actions: Actions = {
 			benefits: nullableString(formData, 'benefits'),
 			applyUrl: nullableString(formData, 'applyUrl'),
 			applicationDeadline: parseDateValue(formData, 'applicationDeadline'),
+			openUntilFilled: formData.has('openUntilFilled'),
 			applicationInstructions: nullableString(formData, 'applicationInstructions'),
 			indigenousPriority: formData.has('indigenousPriority'),
 			tribalPreference: nullableString(formData, 'tribalPreference'),
@@ -120,19 +134,25 @@ export const actions: Actions = {
 			featured: formData.has('featured'),
 			unlisted: formData.has('unlisted'),
 			...moderationFields
-		});
+		};
+		if (status === 'published' && (current.status !== 'published' || !changes.unlisted)) {
+			const issue = publicationIssue({ ...changes, kind: 'jobs' });
+			if (issue) return fail(400, { error: issue });
+		}
+		const saved = await updateJob(params.id, changes, undefined, current.status);
+		if (!saved)
+			return fail(409, { error: 'This job changed while you were editing. Reload and try again.' });
 
+		await notifyDecision(current, status);
 		return { success: true };
 	},
 	approve: async ({ params, locals }) => {
-		await approveJob(params.id, locals.user!.id);
-		return { success: true };
+		return moderationResult(approveJob(params.id, locals.user!.id));
 	},
 	reject: async ({ params, request, locals }) => {
 		const formData = await request.formData();
 		const reason = formData.get('reason') as string | null;
-		await rejectJob(params.id, locals.user!.id, reason ?? undefined);
-		return { success: true };
+		return moderationResult(rejectJob(params.id, locals.user!.id, reason ?? undefined));
 	},
 	delete: async ({ params }) => {
 		await deleteJob(params.id);

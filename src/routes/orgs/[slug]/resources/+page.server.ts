@@ -1,3 +1,4 @@
+import { publicationIssue } from '$lib/server/publication';
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { getResourcesByOrganizationIdForWorkspace, createResource } from '$lib/server/toolbox';
@@ -30,21 +31,23 @@ export const actions: Actions = {
 		const resourceType = formData.get('resourceType')?.toString().trim() ?? 'guide';
 		if (!title) return fail(400, { error: 'Resource title is required.' });
 
-		await createResource({
+		const submission = {
 			title,
 			description: formData.get('description')?.toString().trim() || null,
 			sourceName: context.organization.name,
 			organizationId: context.organization.id,
 			resourceType,
 			mediaType: resourceType,
-			contentMode: formData.get('contentMode')?.toString().trim() || 'link',
+			contentMode: 'link',
 			externalUrl: formData.get('externalUrl')?.toString().trim() || null,
-			status: 'pending',
+			status: 'pending' as const,
 			source: 'organization_workspace',
 			submittedById: locals.user?.id ?? null,
 			reviewedById: null
-		});
-
+		};
+		const issue = publicationIssue({ ...submission, kind: 'toolbox' });
+		if (issue) return fail(400, { error: issue });
+		await createResource(submission);
 		return { success: true };
 	}
 };

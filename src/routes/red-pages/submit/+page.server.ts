@@ -1,8 +1,11 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
 import { fail } from '@sveltejs/kit';
 import type { Actions } from './$types';
 import { createBusiness } from '$lib/server/red-pages';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
 import { buildSubmissionAdminNotes } from '$lib/server/submission-notes';
+
+export const load = async () => ({ choices: listingChoices('red-pages', await getAllOptions()) });
 
 type RedPagesSubmitDeps = {
 	createBusiness: (data: Parameters<typeof createBusiness>[0]) => Promise<unknown>;

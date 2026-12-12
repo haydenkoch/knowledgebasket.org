@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { ChevronDown, Check } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import KbSidebar from '$lib/components/organisms/KbSidebar.svelte';
@@ -16,7 +17,6 @@
 	interface Props {
 		searchQuery: string;
 		activeFilterCount: number;
-		resultsLabel: string;
 		mobileMode?: boolean;
 		typeBuckets: FacetBucket[];
 		statusBuckets: FacetBucket[];
@@ -31,7 +31,6 @@
 	let {
 		searchQuery = $bindable(''),
 		activeFilterCount,
-		resultsLabel,
 		mobileMode = false,
 		typeBuckets,
 		statusBuckets,
@@ -64,15 +63,10 @@
 		return STATUS_COLORS[value.toLowerCase()] ?? 'var(--muted-foreground)';
 	}
 
-	// In implicit "Active now" mode the server auto-marks open+rolling as active,
-	// but we don't want to render them as "selected" — the availability tabs
-	// represent that state. Showing them selected confuses the toggle interaction.
-	const displayActiveStatus = $derived(availabilityMode === 'active' ? [] : activeStatus);
-
 	function handleAvailabilityChange(value: string) {
 		if (value !== 'active' && value !== 'all') return;
 		if (value === availabilityMode) return;
-		goto(buildAvailabilityHref(value), {
+		goto(resolve(`/funding?${buildAvailabilityHref(value)}`), {
 			keepFocus: true,
 			noScroll: true,
 			replaceState: true
@@ -85,7 +79,6 @@
 	bind:searchQuery
 	hasActiveFilters={activeFilterCount > 0}
 	{activeFilterCount}
-	{resultsLabel}
 	{onClear}
 	showEyebrow={!mobileMode}
 	showSummary={!mobileMode}
@@ -116,7 +109,7 @@
 					<Command.Input placeholder="Search types…" />
 					<Command.List>
 						<Command.Empty>No types.</Command.Empty>
-						{#each typeBuckets as bucket}
+						{#each typeBuckets as bucket (bucket.value)}
 							{@const sel = activeType.includes(bucket.value)}
 							<Command.Item
 								value={bucket.value}
@@ -141,8 +134,8 @@
 		<div class="kb-section">
 			<div class="kb-section__title">Status</div>
 			<div class="kb-pill-group">
-				{#each statusBuckets as bucket}
-					{@const sel = displayActiveStatus.includes(bucket.value)}
+				{#each statusBuckets as bucket (bucket.value)}
+					{@const sel = activeStatus.includes(bucket.value)}
 					<button
 						type="button"
 						class="kb-pill {sel ? 'kb-pill--active' : ''}"

@@ -68,18 +68,6 @@ export function eventMatchesTypeGroup(
 	return tags.some((tag) => groupTags.includes(tag));
 }
 
-/** Count events per type group (for filter UI). Group label -> count. */
-export function eventTypeGroupCounts(
-	events: { type?: string; types?: string[] }[],
-	groups: readonly { label: string; tags: readonly string[] }[]
-): Record<string, number> {
-	const out: Record<string, number> = {};
-	for (const g of groups) {
-		out[g.label] = events.filter((e) => eventMatchesTypeGroup(e, g.tags)).length;
-	}
-	return out;
-}
-
 /** Count items per value for given field (for sidebar facet counts). */
 export function facetCounts<T>(items: T[], field: keyof T): Record<string, number> {
 	const out: Record<string, number> = {};
@@ -101,7 +89,8 @@ export function parseEventStart(startDate?: string): number | null {
 		const d = new Date(Number(mdy[3]), Number(mdy[1]) - 1, Number(mdy[2]));
 		return isNaN(d.getTime()) ? null : d.getTime();
 	}
-	const d = new Date(s);
+	// A date without a clock belongs to the same calendar day in every browser.
+	const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T00:00:00` : s);
 	return isNaN(d.getTime()) ? null : d.getTime();
 }
 

@@ -10,6 +10,7 @@ import {
 	user as userTable
 } from '$lib/server/db/schema';
 import { indexDocument, removeDocument } from '$lib/server/meilisearch';
+import { isPublicSearchItem } from '$lib/server/search-visibility';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -440,7 +441,7 @@ export async function createJob(
 		.values({ ...nextData, slug })
 		.returning();
 	if (!row) throw new Error('Insert did not return row');
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('jobs', itemToSearchDoc(rowToItem(row)));
 	}
 	return row;
@@ -465,7 +466,7 @@ export async function updateJob(
 		)
 		.returning();
 	if (!row) return null;
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('jobs', itemToSearchDoc(rowToItem(row)));
 	} else {
 		await removeDocument('jobs', row.id);

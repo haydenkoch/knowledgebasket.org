@@ -1,6 +1,12 @@
+import { readFileSync } from 'node:fs';
 import sharp from 'sharp';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GET as ogGet } from '../src/routes/og.png/+server';
+
+// Vitest runs without the adapter's asset manifest.
+vi.mock('$app/server', () => ({
+	read: (url: string) => new Response(readFileSync('.' + url))
+}));
 
 describe('dynamic OG image route', () => {
 	it('returns a cached PNG response', async () => {
@@ -17,6 +23,23 @@ describe('dynamic OG image route', () => {
 		const bytes = new Uint8Array(await response.arrayBuffer());
 		expect(Array.from(bytes.slice(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
 		expect(bytes.length).toBeGreaterThan(1024);
+	});
+
+	it('shows a different landscape for each public section without needing the upload service', async () => {
+		const views = new Set<string>();
+		for (const theme of ['site', 'events', 'funding', 'jobs', 'redpages', 'toolbox']) {
+			const url = new URL('https://kb.example.com/og.png?theme=' + theme);
+			const response = await ogGet({ url } as Parameters<typeof ogGet>[0]);
+			const sky = await sharp(await response.arrayBuffer())
+				.extract({ left: 800, top: 25, width: 310, height: 160 })
+				.resize(32, 16)
+				.greyscale()
+				.raw()
+				.toBuffer();
+			expect(Math.max(...sky) - Math.min(...sky), theme).toBeGreaterThan(25);
+			views.add(sky.toString('base64'));
+		}
+		expect(views.size).toBe(6);
 	});
 
 	it.each(['Knowledge Basket', 'Arts & <Culture> '.repeat(8), 'W'.repeat(120)])(

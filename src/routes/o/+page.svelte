@@ -95,7 +95,7 @@
 	ogImage={buildOgImagePath({
 		title: 'Organizations',
 		eyebrow: 'Knowledge Basket',
-		theme: 'events',
+		theme: 'organization',
 		meta: 'Tribes, agencies, and Indigenous-serving partners'
 	})}
 	ogImageAlt="Knowledge Basket organizations social preview"

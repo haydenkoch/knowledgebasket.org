@@ -1,23 +1,13 @@
 import type { RequestHandler } from './$types';
 import sharp from 'sharp';
 import mark from '$lib/assets/favicon.svg?raw';
-import { getSeoThemePalette, SEO_SITE_NAME, type SeoTheme } from '$lib/seo/site';
+import { read } from '$app/server';
+import { heroes } from '$lib/assets/heroes';
+import { SEO_SITE_NAME } from '$lib/seo/site';
 
 const WIDTH = 1200;
 const HEIGHT = 630;
-const ALLOWED_THEMES = new Set<SeoTheme>([
-	'site',
-	'about',
-	'open-source',
-	'events',
-	'funding',
-	'jobs',
-	'redpages',
-	'toolbox',
-	'organization',
-	'venue',
-	'neutral'
-]);
+const MARGIN = 60;
 
 function escapeXml(value: string): string {
 	return value
@@ -36,59 +26,70 @@ function sanitizeText(value: string | null, fallback: string, maxLength: number)
 		: normalized;
 }
 
-function normalizeTheme(value: string | null): SeoTheme {
-	return value && ALLOWED_THEMES.has(value as SeoTheme) ? (value as SeoTheme) : 'site';
-}
-
-// Fit actual glyphs in separate bands. A character count cannot predict rendered width.
+// Reserve space from the bottom up so longer titles never displace the caption.
 async function textLayer(
 	value: string,
 	font: string,
-	color: string,
-	centerY: number,
+	bottom: number,
 	height: number,
-	left = 72
+	left = MARGIN
 ) {
-	const width = WIDTH - left - 72;
-	const { data, info } = await sharp({
-		text: {
-			text: `<span foreground="${color}">${escapeXml(value)}</span>`,
-			font,
-			width,
-			wrap: 'word-char',
-			rgba: true
-		}
-	})
-		.resize({ width, height, fit: 'inside', withoutEnlargement: true })
-		.png()
-		.toBuffer({ resolveWithObject: true });
-	return { input: data, left, top: centerY - Math.round(info.height / 2) };
+	const width = WIDTH - left - MARGIN;
+	const text = {
+		text: `<span foreground="#fffdf6">${escapeXml(value)}</span>`,
+		font,
+		width,
+		wrap: 'word-char' as const,
+		rgba: true
+	};
+	const natural = sharp({ text });
+	// Fit long titles by reflowing the words at a smaller font size.
+	const layer =
+		((await natural.metadata()).height ?? 0) > height
+			? sharp({ text: { ...text, height } })
+			: natural;
+	const { data, info } = await layer.png().toBuffer({ resolveWithObject: true });
+	return { input: data, left, top: bottom - info.height };
 }
 
 export const GET: RequestHandler = async ({ url }) => {
+	const theme = url.searchParams.get('theme') ?? '';
+	const photo = Object.hasOwn(heroes, theme) ? heroes[theme as keyof typeof heroes] : heroes.home;
 	const title = sanitizeText(url.searchParams.get('title'), SEO_SITE_NAME, 120);
-	const eyebrow = sanitizeText(
-		url.searchParams.get('eyebrow'),
-		title === SEO_SITE_NAME ? 'Indigenous Futures Society' : SEO_SITE_NAME,
-		48
-	);
+	const eyebrow =
+		title === SEO_SITE_NAME
+			? 'Indigenous Futures Society'
+			: sanitizeText(url.searchParams.get('eyebrow'), SEO_SITE_NAME, 48);
 	const meta = sanitizeText(
 		url.searchParams.get('meta'),
 		'Indigenous-led opportunities, directories, and practical resources',
 		96
 	);
-	const { background, text, accent, muted } = getSeoThemePalette(
-		normalizeTheme(url.searchParams.get('theme'))
-	);
-	const logo = await sharp(Buffer.from(mark)).resize(104).png().toBuffer();
-	const png = await sharp({ create: { width: WIDTH, height: HEIGHT, channels: 3, background } })
+	const caption = await textLayer(meta, 'sans-serif 35', HEIGHT - MARGIN, 88);
+	const heading = await textLayer(title, 'Georgia Bold 92', caption.top - 42, 254);
+	const logo = await sharp(Buffer.from(mark)).resize(84).png().toBuffer();
+	const fade = heading.top / HEIGHT;
+	const shade =
+		Buffer.from(`<svg width="${WIDTH}" height="${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
+		<linearGradient id="shade" x2="0" y2="1">
+			<stop stop-color="#081727" stop-opacity=".76"/>
+			<stop offset=".16" stop-color="#081727" stop-opacity=".52"/>
+			<stop offset="${fade * 0.6}" stop-color="#081727" stop-opacity=".08"/>
+			<stop offset="${fade}" stop-color="#081727" stop-opacity=".61"/>
+			<stop offset="1" stop-color="#081727" stop-opacity=".91"/>
+		</linearGradient>
+		<rect width="100%" height="100%" fill="url(#shade)"/>
+	</svg>`);
+	const png = await sharp(await read(photo.src).arrayBuffer())
+		.resize(WIDTH, HEIGHT)
 		.composite([
-			{ input: logo, left: 55, top: 48 },
-			await textLayer(eyebrow, 'sans-serif Bold 32', accent, 100, 78, 180),
-			await textLayer(title, 'Georgia Bold 76', text, 314, 278),
-			await textLayer(meta, 'sans-serif 34', muted, 532, 92)
+			{ input: shade },
+			{ input: logo, left: MARGIN, top: 44 },
+			await textLayer(eyebrow, 'sans-serif Bold 33', 102, 56, 164),
+			heading,
+			caption
 		])
-		.png()
+		.png({ palette: true, effort: 2 })
 		.toBuffer();
 
 	return new Response(new Uint8Array(png), {

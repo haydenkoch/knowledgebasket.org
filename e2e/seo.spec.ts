@@ -62,10 +62,12 @@ test('public SEO metadata covers public, filtered, org, venue, and private pages
 	try {
 		await page.goto('/');
 		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${baseURL}/`);
-		await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
-			'content',
-			/\/og\.png\?/
-		);
+		const hero = page.locator('main section img[fetchpriority="high"]').first();
+		await expect
+			.poll(() => hero.evaluate((node) => (node as HTMLImageElement).naturalWidth))
+			.toBeGreaterThan(0);
+		const image = page.locator('meta[property="og:image"]');
+		await expect(image).toHaveAttribute('content', /\/og\.png\?/);
 
 		await page.goto('/events?view=calendar');
 		await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex,follow');
@@ -80,15 +82,17 @@ test('public SEO metadata covers public, filtered, org, venue, and private pages
 			'noindex,nofollow'
 		);
 
+		await page.goto('/o');
+		await expect(image).toHaveAttribute('content', /[?&]theme=organization(&|$)/);
 		await page.goto('/o/future-rivers');
 		await expect(page).toHaveTitle(/Future Rivers \| Organization \| Knowledge Basket/);
 		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
 			'href',
 			`${baseURL}/o/future-rivers`
 		);
-		await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
+		await expect(image).toHaveAttribute(
 			'content',
-			/placeholders\/landscapes\/960\/.+\.jpg$/
+			/\/og\.png\?title=Future\+Rivers&theme=organization&/
 		);
 		const organizationSchemas = await page
 			.locator('script[type="application/ld+json"]')
@@ -100,24 +104,21 @@ test('public SEO metadata covers public, filtered, org, venue, and private pages
 			true
 		);
 
+		await page.goto('/v');
+		await expect(image).toHaveAttribute('content', /[?&]theme=venue(&|$)/);
 		await page.goto('/v/longhouse');
 		await expect(page).toHaveTitle(/Longhouse \| Venue \| Knowledge Basket/);
 		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
 			'href',
 			`${baseURL}/v/longhouse`
 		);
-		await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
-			'content',
-			/placeholders\/landscapes\/960\/.+\.jpg$/
-		);
+		await expect(image).toHaveAttribute('content', /\/og\.png\?title=Longhouse&theme=venue&/);
 		const venueSchemas = await page
 			.locator('script[type="application/ld+json"]')
 			.evaluateAll((elements) => elements.map((element) => element.textContent ?? ''));
 		expect(venueSchemas.some((schema) => schema.includes('"@type":"Place"'))).toBe(true);
 
-		const ogResponse = await request.get(
-			`${baseURL}/og.png?title=Future%20Rivers&eyebrow=Knowledge%20Basket&theme=organization`
-		);
+		const ogResponse = await request.get((await image.getAttribute('content'))!);
 		expect(ogResponse.ok()).toBe(true);
 		expect(ogResponse.headers()['content-type']).toBe('image/png');
 	} finally {

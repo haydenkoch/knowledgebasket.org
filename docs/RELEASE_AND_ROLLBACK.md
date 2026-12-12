@@ -47,10 +47,19 @@ If any check fails, roll back the app (below) unless the fix is quick and safe.
 
 ## Rolling back the app
 
-Redeploy the previous successful deployment of the web service in Railway, then repeat the
-verification. This does not undo migrations: Neon keeps any schema the failed release applied.
-Migrations must stay backward compatible with the previous release for this to work, so
-split destructive changes across two releases.
+Check the failed release's deploy log for `[migrate] applied N migration(s).`
+
+- **No migrations applied (N is 0):** redeploy the previous successful deployment of the web
+  service in Railway, then repeat the verification.
+- **Migrations applied:** do not redeploy an older build. Its pre-deploy `pnpm db:migrate`
+  stops with `Migration ledger differs from committed history`, because Neon's ledger now
+  holds migrations that build does not know. Roll forward instead: on a branch from `main`,
+  revert the app changes but keep the new files in `drizzle/` and the matching schema code in
+  `src/lib/server/db/schema/`. Merge it once `checks` pass, deploy it, and verify. To undo
+  the schema itself, add a new migration; never delete an applied one.
+
+Keep migrations backward compatible with the previous release so a roll-forward like this
+works. Split destructive changes across two releases.
 
 ## Rolling back the database to Railway Postgres
 
@@ -58,14 +67,18 @@ Only for a Neon outage or data problem that cannot be fixed in place. Rolling ba
 pointing the web service's `DATABASE_URL` back at Railway Postgres, which loses every write
 made on Neon since cutover unless you carry it over first.
 
-1. Pause writes: stop scheduled source-ops calls and avoid admin edits.
-2. Take a `pg_dump` of Neon if it is reachable.
+1. Stop the web service in Railway and keep it stopped until step 5. The app has no
+   maintenance or read-only mode, and signed-in users and new sign-ups write to the database,
+   so stopping the service is the only way to block writes. Scheduled source-ops calls go
+   through the web service, so they stop too. Wait for in-flight requests to drain.
+2. Take a `pg_dump` of Neon if it is reachable. Nothing can write to Neon after this point.
 3. Decide how to reconcile writes since 11 December 2026 (new accounts, submissions, edits,
    source runs). Either copy them into Railway Postgres from the Neon dump or record that
    they will be lost. Get the owner's approval before continuing.
-4. Set the web service's `DATABASE_URL` to the Railway Postgres connection string and
-   redeploy. The pre-deploy `pnpm db:migrate` applies any migrations added since cutover.
-5. Rebuild search from the restored data with `POST /api/reindex`.
-6. Run the release verification above.
+4. Set the web service's `DATABASE_URL` to the Railway Postgres connection string.
+5. Start the web service again by redeploying it. The pre-deploy `pnpm db:migrate` applies
+   any migrations added since cutover.
+6. Rebuild search from the restored data with `POST /api/reindex`.
+7. Run the release verification above.
 
 Moving back to Neon later needs the same reconciliation in the other direction.

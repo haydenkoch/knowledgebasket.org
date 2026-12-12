@@ -3,6 +3,10 @@
 Schema changes reach deployed databases only through committed SQL migrations in `drizzle/`.
 Nothing diffs the live database against the schema code at deploy time.
 
+Production moved to Neon on 11 December 2026. Railway still hosts the web service,
+Meilisearch and MinIO. The former Railway Postgres database is reserved for rollback.
+Do not target it for routine migrations or assume it contains writes made since cutover.
+
 ## Rules
 
 - `src/lib/server/db/schema/` is the source of truth for the schema code.
@@ -10,8 +14,9 @@ Nothing diffs the live database against the schema code at deploy time.
   the Drizzle journal and checks applied timestamps and hashes before running pending SQL.
   The SQL and ledger updates run in one transaction. Keep migration SQL transactional
   and leave transaction control to the runner.
-- Railway runs `pnpm db:migrate` as the pre-deploy command (`railway.toml`). If it fails, the
-  deploy stops and the previous release keeps serving traffic.
+- Railway runs `pnpm db:migrate` before starting the web service with `pnpm start:app`
+  ([deployment config](../railway.toml)). A migration failure stops deployment.
+  The standalone `pnpm start` command also runs migrations on boot.
 - `pnpm db:push` (`drizzle-kit push`) is for disposable local databases only.
   The package command uses the repository config, which requires a single loopback
   host and rejects URL parameters other than SSL options.
@@ -57,12 +62,12 @@ replaced the old `0000`–`0009` chain, which could no longer be replayed on an 
 (`0002` alters `organizations`, which no earlier step creates) and only had snapshots for three of its
 ten steps.
 
-Production and other databases created by `drizzle-kit push --force` must pass the schema
-comparison before recording the baseline. An empty database can run `pnpm db:migrate` directly.
+The following is the one-time KB-3 procedure for a database previously built by schema push.
+Skip it for an already baselined database. An empty database can run `pnpm db:migrate` directly.
 
 Use a disposable local Postgres database with the same major version as the target where possible.
-Create an empty database using your local server's credentials. For example, with the local
-Compose credentials, set `BASELINE_REFERENCE_DATABASE_URL` to
+Create an empty database using your local server's credentials. For example, for a local
+server with the same settings as CI, set `BASELINE_REFERENCE_DATABASE_URL` to
 `postgres://kb:kbdev@127.0.0.1:5432/kb_baseline_ref` and create it on the same server with
 `PGPASSWORD=kbdev createdb -h 127.0.0.1 -p 5432 -U kb kb_baseline_ref`. From the KB-3
 cutover checkout, which contains only the baseline migration, run:

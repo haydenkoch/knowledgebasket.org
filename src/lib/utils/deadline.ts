@@ -78,6 +78,20 @@ export function deadlineCutoff(deadline: Date): Date {
 	return deadline;
 }
 
+/**
+ * Pacific calendar days from today to a deadline's last open day: 0 when it
+ * closes today, 1 when it closes tomorrow. Null once the deadline has passed.
+ */
+export function deadlineDaysLeft(deadline: Date, now = new Date()): number | null {
+	const cutoff = deadlineCutoff(deadline);
+	if (Number.isNaN(cutoff.getTime()) || cutoff.getTime() <= now.getTime()) return null;
+	const day = (date: Date) => {
+		const p = zonedParts(date, SITE_TIME_ZONE);
+		return Date.UTC(p.year, p.month - 1, p.day);
+	};
+	return Math.round((day(new Date(cutoff.getTime() - 1)) - day(now)) / 86_400_000);
+}
+
 /** True once a deadline (Date or date-like string) has passed. */
 export function isDeadlinePast(
 	deadline: Date | string | null | undefined,

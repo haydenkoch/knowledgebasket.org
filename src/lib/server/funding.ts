@@ -402,7 +402,10 @@ export async function updateFunding(
 	/** Save only if the row still has this status, so a stale form cannot overwrite a newer close. */
 	expectedStatus?: string
 ): Promise<FundingRow | null> {
-	const nextData = { ...data, ...statusLifecycleFields(fundingTable, data.status) };
+	const nextData = {
+		...data,
+		...statusLifecycleFields(fundingTable, data.status, data.publishedAt)
+	};
 	if (nextData.applicationStatus !== undefined) {
 		nextData.applicationStatus = normalizeFundingApplicationStatus(nextData.applicationStatus);
 	}

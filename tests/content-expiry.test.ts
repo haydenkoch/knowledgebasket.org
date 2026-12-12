@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { normalizeFundingApplicationStatus } from '$lib/utils/funding-status';
 import { buildModerationFields, resolveEditedStatus } from '$lib/server/admin-content';
-import { deadlineCutoff, isDeadlinePast } from '$lib/utils/deadline';
+import { deadlineCutoff, deadlineDaysLeft, isDeadlinePast } from '$lib/utils/deadline';
 
 const removeDocument = vi.fn(async () => {});
 const removeDocuments = vi.fn(async (_scope: string, _ids: string[]) => {});
@@ -44,6 +44,17 @@ describe('deadlineCutoff', () => {
 		expect(isDeadlinePast('2026-12-01', now)).toBe(true);
 		expect(isDeadlinePast(null, now)).toBe(false);
 		expect(isDeadlinePast('not a date', now)).toBe(false);
+	});
+
+	it.each([
+		// 18:00 Pacific on Dec 13.
+		['2026-12-14T18:30:00Z', '2026-12-14T02:00:00Z', 1],
+		['2026-12-14T00:00:00Z', '2026-12-14T02:00:00Z', 1],
+		['2026-12-13T00:00:00Z', '2026-12-14T02:00:00Z', 0],
+		['2026-12-13T07:59:00Z', '2026-12-14T02:00:00Z', null],
+		['2026-12-20T00:00:00Z', '2026-12-14T02:00:00Z', 7]
+	])('counts Pacific days from %s at %s as %s', (deadline, now, expected) => {
+		expect(deadlineDaysLeft(new Date(deadline), new Date(now))).toBe(expected);
 	});
 });
 
@@ -399,6 +410,32 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 		});
 	});
 
+	it('removes a re-add next sweep when its final status could not be checked', async () => {
+		await inRollback(async (tx) => {
+			const id = await insertJob(
+				'Re-add failed, then unpublished',
+				{ applicationDeadline: ts('1990-01-10T00:00:00Z') },
+				tx
+			);
+			removeDocuments.mockImplementationOnce(async () => {
+				await tx
+					.update(schema.jobs)
+					.set({ status: 'published', applicationDeadline: null, openUntilFilled: true })
+					.where(inArray(schema.jobs.id, [id]));
+			});
+			indexDocument.mockRejectedValueOnce(new Error('search is down'));
+			await expiry.sweepExpiredListings({ now: NOW, database: tx });
+
+			await tx
+				.update(schema.jobs)
+				.set({ status: 'draft' })
+				.where(inArray(schema.jobs.id, [id]));
+			removeDocuments.mockClear();
+			await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			expect(removeDocuments).toHaveBeenCalledWith('jobs', expect.arrayContaining([id]));
+		});
+	});
+
 	it('retries a failed re-add on the next sweep', async () => {
 		await inRollback(async (tx) => {
 			const id = await insertJob(
@@ -617,6 +654,17 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 
 		const closed = await updateJob(id, { status: 'closed' });
 		expect(closed?.closedAt).toBeInstanceOf(Date);
+	});
+
+	it('closing a published listing without a publish date keeps its page public', async () => {
+		const { updateJob } = await import('../src/lib/server/jobs');
+		const legacy = await insertJob('Legacy published', { publishedAt: null });
+		const closed = await updateJob(legacy, { status: 'closed', publishedAt: null });
+		expect(closed?.publishedAt).toEqual(closed?.createdAt);
+
+		const submission = await insertJob('Never published', { status: 'pending', publishedAt: null });
+		const rejected = await updateJob(submission, { status: 'closed', publishedAt: null });
+		expect(rejected?.publishedAt).toBeNull();
 	});
 
 	it('markListingsConfirmed only touches published listings', async () => {

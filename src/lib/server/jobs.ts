@@ -456,7 +456,7 @@ export async function updateJob(
 ): Promise<JobRow | null> {
 	const nextData = {
 		...sanitizeJobRichTextFields(data),
-		...statusLifecycleFields(jobsTable, data.status)
+		...statusLifecycleFields(jobsTable, data.status, data.publishedAt)
 	};
 	const [row] = await database
 		.update(jobsTable)

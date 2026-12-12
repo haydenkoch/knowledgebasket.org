@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { ListingChoices } from '$lib/server/taxonomy';
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { onMount, tick } from 'svelte';
@@ -13,7 +14,7 @@
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
 	import RichTextEditor from '$lib/components/molecules/RichTextEditor.svelte';
-	import { redPagesServiceTypeOptions, redPagesAreaOptions } from '$lib/data/formSchema';
+
 	import {
 		buildChangeLine,
 		getFormValue,
@@ -32,9 +33,9 @@
 	};
 
 	interface Props {
+		choices: ListingChoices;
 		business?: RedPagesItem;
 		organizations?: { id: string; name: string }[];
-		action?: string;
 		mode?: 'create' | 'edit';
 		submitLabel?: string;
 		previewHref?: string | null;
@@ -43,9 +44,9 @@
 	}
 
 	let {
+		choices,
 		business,
 		organizations = [],
-		action = '?/update',
 		mode = 'edit',
 		submitLabel = mode === 'create' ? 'Create listing' : 'Save listing',
 		previewHref = null,
@@ -241,7 +242,7 @@
 <form
 	bind:this={formEl}
 	method="POST"
-	{action}
+	action={mode === 'create' ? undefined : '?/update'}
 	use:enhance={formEnhance()}
 	oninput={recomputeEditorState}
 	onchange={recomputeEditorState}
@@ -320,7 +321,7 @@
 							class={selectCls}
 							value={business?.serviceType ?? ''}
 						>
-							{#each redPagesServiceTypeOptions as option}
+							{#each choices.classifications as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -333,7 +334,7 @@
 							class={selectCls}
 							value={business?.serviceArea ?? business?.region ?? ''}
 						>
-							{#each redPagesAreaOptions as option}
+							{#each choices.regions as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -385,7 +386,7 @@
 							value={business?.organizationId ?? ''}
 						>
 							<option value="">— None —</option>
-							{#each organizations as org}
+							{#each organizations as org (org.id)}
 								<option value={org.id}>{org.name}</option>
 							{/each}
 						</select>
@@ -400,7 +401,7 @@
 					<AdminOptionChipsField
 						name="serviceTypes"
 						label="Additional service types"
-						options={redPagesServiceTypeOptions.filter((option) => option.value)}
+						options={choices.classifications.filter((option) => option.value)}
 						selected={business?.serviceTypes ?? []}
 						placeholder="Add extra service tags"
 						description="Use these when the listing spans more than one service category."

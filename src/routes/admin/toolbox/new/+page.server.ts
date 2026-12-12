@@ -1,3 +1,4 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
 import type { Actions, PageServerLoad } from './$types';
 import { fail, redirect } from '@sveltejs/kit';
 import { createResource } from '$lib/server/toolbox';
@@ -12,8 +13,9 @@ import {
 } from '$lib/server/admin-content';
 
 export const load: PageServerLoad = async () => {
-	const organizations = await getAllOrganizations();
+	const [organizations, options] = await Promise.all([getAllOrganizations(), getAllOptions()]);
 	return {
+		choices: listingChoices('toolbox', options),
 		organizations: organizations.map((organization) => ({
 			id: organization.id,
 			name: organization.name

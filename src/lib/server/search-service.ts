@@ -60,7 +60,7 @@ type ScopeConfig<T> = {
 	label: string;
 	searchFields: string[];
 	facets: Array<{ key: keyof SearchFilters; label: string; field: keyof T | string }>;
-	getItems: () => Promise<T[]>;
+	getItems: (ids?: string[]) => Promise<T[]>;
 	toResult: (item: T) => SearchResult;
 	meiliSort: (sort: SearchSort) => string[] | undefined;
 	meiliFacetFields: string[];
@@ -90,14 +90,6 @@ function withSearchSpan<T>(
 		run
 	);
 }
-
-const contentScopePaths: Record<CoilKey, string> = {
-	events: '/events',
-	funding: '/funding',
-	redpages: '/red-pages',
-	jobs: '/jobs',
-	toolbox: '/toolbox'
-};
 
 function unknownRecord(value: unknown): Record<string, unknown> {
 	return value as Record<string, unknown>;
@@ -169,14 +161,35 @@ function parseFilters(params: URLSearchParams): SearchFilters {
 	) as SearchFilters;
 }
 
+/**
+ * Surfaces a URL may request. 'admin' is deliberately absent: callers that
+ * serve admins must verify the user and set the surface themselves.
+ */
+function parsePublicSurface(value: string | null | undefined): SearchSurface | undefined {
+	return value === 'autocomplete' || value === 'global' || value === 'browse' ? value : undefined;
+}
+
+function isPublicSearchScope(scope: SearchScope): boolean {
+	return scope === 'all' || (PUBLIC_SEARCH_SCOPES as readonly string[]).includes(scope);
+}
+
+/**
+ * Organizations, venues and sources are admin-only indexes. Any non-admin
+ * request for them falls back to the public scopes so a crafted URL cannot
+ * read source configuration or unpublished entity records.
+ */
+export function restrictSearchRequestToSurface(request: SearchRequest): SearchRequest {
+	if (request.surface === 'admin' || isPublicSearchScope(request.scope)) return request;
+	return { ...request, scope: 'all' };
+}
+
 export function parseSearchRequestFromUrl(
 	url: URL,
 	defaults?: Partial<Pick<SearchRequest, 'surface' | 'scope' | 'limit' | 'sort'>>
 ): SearchRequest {
 	return {
 		q: normalizeQuery(url.searchParams.get('q')),
-		surface:
-			defaults?.surface ?? (url.searchParams.get('surface') as SearchSurface | null) ?? 'global',
+		surface: defaults?.surface ?? parsePublicSurface(url.searchParams.get('surface')) ?? 'global',
 		scope: parseScope(
 			url.searchParams.get('scope') ?? url.searchParams.get('coil'),
 			defaults?.scope ?? 'all'
@@ -188,12 +201,6 @@ export function parseSearchRequestFromUrl(
 		dateTo: normalizeDateInput(url.searchParams.get('to')),
 		filters: parseFilters(url.searchParams)
 	};
-}
-
-function scopeFromDoc(doc: SearchDoc): SearchIndexScope {
-	if (doc.scope) return doc.scope;
-	if (doc.coil) return doc.coil;
-	return 'events';
 }
 
 function docMeta(doc: SearchDoc): string[] {
@@ -372,49 +379,19 @@ function buildExperience(
 	};
 }
 
-function normalizeSearchDoc(doc: SearchDoc): SearchDoc {
-	const imageUrl =
-		typeof doc.imageUrl === 'string' ? (resolveAbsoluteUrl(doc.imageUrl) ?? doc.imageUrl) : undefined;
-
-	if (imageUrl === doc.imageUrl) return doc;
-
-	return {
-		...doc,
-		imageUrl
-	};
-}
-
-function resultFromDoc(doc: SearchDoc): SearchResult {
-	const normalizedDoc = normalizeSearchDoc(doc);
-	const scope = scopeFromDoc(normalizedDoc);
+function resultFromDoc(scope: Exclude<SearchIndexScope, CoilKey>, doc: SearchDoc): SearchResult {
+	const imageUrl = resolveAbsoluteUrl(doc.imageUrl) ?? doc.imageUrl;
 	return presentResult({
-		id: normalizedDoc.id,
-		slug: normalizedDoc.slug,
-		title: normalizedDoc.title,
-		summary: normalizedDoc.summary ?? normalizedDoc.description,
+		id: doc.id,
+		slug: doc.slug,
+		title: doc.title,
+		summary: doc.summary ?? doc.description,
 		scope,
-		coil: normalizedDoc.coil,
-		kind:
-			normalizedDoc.kind ??
-			(scope === 'organizations'
-				? 'organization'
-				: scope === 'venues'
-					? 'venue'
-					: scope === 'sources'
-						? 'source'
-						: 'content'),
-		href:
-			normalizedDoc.href ??
-			(scope in contentScopePaths
-				? `${contentScopePaths[scope as CoilKey]}/${normalizedDoc.slug ?? normalizedDoc.id}`
-				: scope === 'organizations'
-					? `/admin/organizations/${normalizedDoc.id}`
-					: scope === 'venues'
-						? `/admin/venues/${normalizedDoc.id}`
-						: `/admin/sources/${normalizedDoc.id}`),
-		meta: docMeta(normalizedDoc),
-		imageUrl: typeof normalizedDoc.imageUrl === 'string' ? normalizedDoc.imageUrl : undefined,
-		fields: normalizedDoc
+		kind: scope === 'organizations' ? 'organization' : scope === 'venues' ? 'venue' : 'source',
+		href: doc.href ?? `/admin/${scope}/${doc.id}`,
+		meta: docMeta(doc),
+		imageUrl,
+		fields: { ...doc, imageUrl }
 	});
 }
 
@@ -481,7 +458,7 @@ function buildFilterExpression(
 	>) {
 		const values = requestFilters[filterKey] ?? [];
 		if (!values.length) continue;
-		const clauses = values.map((value) => `${field} = "${String(value).replace(/"/g, '\\"')}"`);
+		const clauses = values.map((value) => `${field} = ${JSON.stringify(value)}`);
 		expressions.push(clauses.length === 1 ? clauses[0] : `(${clauses.join(' OR ')})`);
 	}
 	return expressions;
@@ -581,7 +558,7 @@ const contentScopeConfigs = {
 			{ key: 'type', label: 'Type', field: 'type' },
 			{ key: 'cost', label: 'Cost', field: 'cost' }
 		],
-		getItems: () => getEvents({ includeIcal: false }),
+		getItems: (ids?: string[]) => getEvents({ ids }),
 		toResult: (item: EventItem): SearchResult =>
 			presentResult({
 				id: item.id,
@@ -592,7 +569,9 @@ const contentScopeConfigs = {
 				coil: 'events',
 				kind: 'content',
 				href: `/events/${item.slug ?? item.id}`,
-				meta: [item.type, item.location, item.region].filter(Boolean) as string[],
+				meta: [item.organizationName, item.type, item.location, item.region].filter(
+					Boolean
+				) as string[],
 				imageUrl: item.imageUrl,
 				fields: item as unknown
 			}),
@@ -826,7 +805,8 @@ function filterFallbackItems<T extends ContentItem>(
 
 async function runSingleScopeBrowseSearch(
 	scope: CoilKey,
-	request: SearchRequest
+	request: SearchRequest,
+	readiness: SearchReadiness
 ): Promise<
 	Pick<
 		SearchResponse,
@@ -838,10 +818,15 @@ async function runSingleScopeBrowseSearch(
 		request,
 		{ 'search.scope_resolved': scope },
 		async () => {
-			const readiness = await getSearchReadiness();
 			const config = contentScopeConfigs[scope];
 
-			if (readiness.state === 'ready' && (request.filters.subsection?.length ?? 0) === 0) {
+			// Plain browsing already has every current row. An index adds no information.
+			const items = await config.getItems();
+			if (
+				request.q &&
+				readiness.state === 'ready' &&
+				(request.filters.subsection?.length ?? 0) === 0
+			) {
 				try {
 					const offset = (request.page - 1) * request.limit;
 					const filter = [
@@ -856,11 +841,12 @@ async function runSingleScopeBrowseSearch(
 						facets: config.meiliFacetFields,
 						allowEmpty: true
 					});
-					const items = await config.getItems();
 					const itemMap = new Map(items.map((item) => [item.id, item]));
 					const hydratedResults = meili.hits.map((hit) => {
 						const matched = itemMap.get(hit.id);
-						return matched ? config.toResult(matched) : resultFromDoc(hit);
+						// A stale hit also invalidates the index's counts and facets.
+						if (!matched) throw new Error('Search index out of date');
+						return config.toResult(matched);
 					});
 					const results = (
 						await semanticSearchAdapter.rerankResults(request, hydratedResults)
@@ -890,7 +876,6 @@ async function runSingleScopeBrowseSearch(
 				}
 			}
 
-			const items = await config.getItems();
 			const { filtered, facets } = filterFallbackItems(items, scope, request);
 			const total = filtered.length;
 			const pageItems = filtered.slice(
@@ -912,7 +897,8 @@ async function runSingleScopeBrowseSearch(
 
 async function runGroupedScopeSearch(
 	request: SearchRequest,
-	scopes: SearchIndexScope[]
+	scopes: SearchIndexScope[],
+	readiness: SearchReadiness
 ): Promise<
 	Pick<
 		SearchResponse,
@@ -927,8 +913,6 @@ async function runGroupedScopeSearch(
 			'search.scopes': scopes.join(',')
 		},
 		async () => {
-			const readiness = await getSearchReadiness();
-
 			const canUseFastGroupedSearch =
 				request.q.length >= 2 &&
 				readiness.state === 'ready' &&
@@ -939,16 +923,33 @@ async function runGroupedScopeSearch(
 			if (canUseFastGroupedSearch) {
 				const grouped = await searchScopesWithStatus(scopes, request.q, { limit: request.limit });
 				if (grouped.ok) {
-					const groups = scopes
-						.map((scope) => ({
-							key: scope,
-							label: SEARCH_SCOPE_LABELS[scope],
-							total: grouped.results[scope].length,
-							results: grouped.results[scope].map((doc) =>
-								adaptResultForSurface(resultFromDoc(doc), request.surface)
-							)
-						}))
-						.filter((group) => group.results.length > 0);
+					const groups = (
+						await Promise.all(
+							scopes.map(async (scope) => {
+								const hits = grouped.results[scope];
+								let results: SearchResult[] = [];
+								if (scope === 'organizations' || scope === 'venues' || scope === 'sources') {
+									results = hits.map((doc) => resultFromDoc(scope, doc));
+								} else if (hits.length) {
+									// The index ranks matches. Public records supply current titles, URLs and status.
+									const config = contentScopeConfigs[scope];
+									const items = await config.getItems(hits.map((hit) => hit.id));
+									const current = new Map(items.map((item) => [item.id, item]));
+									for (const hit of hits) {
+										const item = current.get(hit.id);
+										if (item)
+											results.push(adaptResultForSurface(config.toResult(item), request.surface));
+									}
+								}
+								return {
+									key: scope,
+									label: SEARCH_SCOPE_LABELS[scope],
+									total: results.length,
+									results
+								};
+							})
+						)
+					).filter((group) => group.total > 0);
 					const results = await semanticSearchAdapter.rerankResults(
 						request,
 						groups.flatMap((group) => group.results)
@@ -1047,12 +1048,16 @@ async function runGroupedScopeSearch(
 						};
 					}
 
-					const contentSearch = await runSingleScopeBrowseSearch(scope, {
-						...request,
+					const contentSearch = await runSingleScopeBrowseSearch(
 						scope,
-						surface: 'browse',
-						page: 1
-					});
+						{
+							...request,
+							scope,
+							surface: 'browse',
+							page: 1
+						},
+						readiness
+					);
 					return {
 						key: scope,
 						label: SEARCH_SCOPE_LABELS[scope],
@@ -1096,12 +1101,11 @@ async function runGroupedScopeSearch(
 	);
 }
 
-export async function runUnifiedSearch(request: SearchRequest): Promise<SearchResponse> {
+export async function runUnifiedSearch(input: SearchRequest): Promise<SearchResponse> {
+	const request = restrictSearchRequestToSurface(input);
 	return withSearchSpan('search.run_unified', request, {}, async () => {
 		const startedAt = Date.now();
 		const readiness = await getSearchReadiness();
-		const expandedTerms = await semanticSearchAdapter.expandQuery(request);
-		void expandedTerms;
 
 		let responseSlice:
 			| Pick<
@@ -1110,24 +1114,26 @@ export async function runUnifiedSearch(request: SearchRequest): Promise<SearchRe
 			  >
 			| undefined;
 
-		if (
-			request.surface === 'browse' &&
-			request.scope !== 'all' &&
-			request.scope in contentScopeConfigs
-		) {
-			responseSlice = await runSingleScopeBrowseSearch(request.scope as CoilKey, request);
-		} else if (request.surface === 'admin') {
+		if (request.surface === 'admin') {
 			const scopes =
 				request.scope === 'all'
 					? ([...PUBLIC_SEARCH_SCOPES, 'organizations', 'venues', 'sources'] as SearchIndexScope[])
 					: [request.scope as SearchIndexScope];
-			responseSlice = await runGroupedScopeSearch(request, scopes);
+			responseSlice = await runGroupedScopeSearch(request, scopes, readiness);
 		} else if (request.scope === 'all') {
-			responseSlice = await runGroupedScopeSearch(request, [...PUBLIC_SEARCH_SCOPES]);
+			responseSlice = await runGroupedScopeSearch(request, [...PUBLIC_SEARCH_SCOPES], readiness);
 		} else if (request.scope in contentScopeConfigs) {
-			responseSlice = await runSingleScopeBrowseSearch(request.scope as CoilKey, request);
+			responseSlice = await runSingleScopeBrowseSearch(
+				request.scope as CoilKey,
+				request,
+				readiness
+			);
 		} else {
-			responseSlice = await runGroupedScopeSearch(request, [request.scope as SearchIndexScope]);
+			responseSlice = await runGroupedScopeSearch(
+				request,
+				[request.scope as SearchIndexScope],
+				readiness
+			);
 		}
 
 		return {

@@ -1,8 +1,11 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
 import { fail } from '@sveltejs/kit';
 import type { Actions } from './$types';
 import { createFunding } from '$lib/server/funding';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
 import { buildSubmissionAdminNotes, parseDateInput } from '$lib/server/submission-notes';
+
+export const load = async () => ({ choices: listingChoices('funding', await getAllOptions()) });
 
 type FundingSubmitDeps = {
 	createFunding: (data: Parameters<typeof createFunding>[0]) => Promise<unknown>;

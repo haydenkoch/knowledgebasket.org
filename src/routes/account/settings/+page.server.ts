@@ -56,7 +56,9 @@ export const actions: Actions = {
 			return fail(400, { emailError: apiErrorMessage(err, 'Could not change email') });
 		}
 
-		return { emailSuccess: `Check ${newEmail} for a confirmation link.` };
+		return {
+			emailSuccess: 'Confirm the change in your current inbox, then verify your new address.'
+		};
 	},
 
 	changePassword: async ({ request }) => {

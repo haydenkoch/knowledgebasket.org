@@ -27,14 +27,7 @@ export const actions: Actions = {
 		const formData = await request.formData();
 		const preferences = await updateUserNotificationPreferences(user.id, {
 			emailSubmissionUpdates: formData.has('emailSubmissionUpdates'),
-			emailOrgActivity: formData.has('emailOrgActivity'),
-			emailFollowedOrgs: formData.has('emailFollowedOrgs'),
-			emailBookmarkReminders: formData.has('emailBookmarkReminders'),
-			emailNewsletter: formData.has('emailNewsletter'),
-			inAppSubmissionUpdates: formData.has('inAppSubmissionUpdates'),
-			inAppOrgActivity: formData.has('inAppOrgActivity'),
-			inAppFollowedOrgs: formData.has('inAppFollowedOrgs'),
-			inAppBookmarkReminders: formData.has('inAppBookmarkReminders')
+			inAppSubmissionUpdates: formData.has('inAppSubmissionUpdates')
 		});
 
 		return {

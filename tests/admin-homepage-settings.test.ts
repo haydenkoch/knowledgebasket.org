@@ -7,6 +7,7 @@ const {
 	publishHomepageDraftConfig,
 	resetHomepageDraftConfig,
 	saveHomepageDraftConfig,
+	resolveFeaturedItems,
 	fetchHomepageSectionPreview
 } = vi.hoisted(() => ({
 	getHomepageDraftConfig: vi.fn(),
@@ -15,6 +16,7 @@ const {
 	publishHomepageDraftConfig: vi.fn(),
 	resetHomepageDraftConfig: vi.fn(),
 	saveHomepageDraftConfig: vi.fn(),
+	resolveFeaturedItems: vi.fn(),
 	fetchHomepageSectionPreview: vi.fn()
 }));
 
@@ -31,11 +33,12 @@ vi.mock('../src/lib/server/homepage', async () => {
 		publishHomepageDraftConfig,
 		resetHomepageDraftConfig,
 		saveHomepageDraftConfig,
+		resolveFeaturedItems,
 		fetchHomepageSectionPreview
 	};
 });
 
-import { actions } from '../src/routes/admin/settings/homepage/+page.server';
+import { actions, load } from '../src/routes/admin/settings/homepage/+page.server';
 
 function makeRequest(formData: FormData): Request {
 	return new Request('http://localhost/admin/settings/homepage', {
@@ -53,6 +56,17 @@ describe('homepage settings actions', () => {
 		resetHomepageDraftConfig.mockReset();
 		saveHomepageDraftConfig.mockReset();
 		fetchHomepageSectionPreview.mockReset();
+	});
+
+	it('names unavailable picks in the saved draft, including those in columns', async () => {
+		const open = { coil: 'jobs', itemId: 'one', title: 'Coordinator' };
+		const closed = { coil: 'jobs', itemId: 'two', title: 'Expired fellowship' };
+		getHomepageDraftConfig.mockResolvedValue({
+			sections: [{ source: 'container', children: [{ source: 'featured', items: [open, closed] }] }]
+		});
+		resolveFeaturedItems.mockResolvedValueOnce([{ coil: 'jobs', id: 'one' }]);
+		expect(await load({} as never)).toMatchObject({ unavailablePicks: ['Expired fellowship'] });
+		expect(resolveFeaturedItems).toHaveBeenCalledWith([open, closed]);
 	});
 
 	it('publishes the posted sections payload before copying draft to live', async () => {

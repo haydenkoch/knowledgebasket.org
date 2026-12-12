@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import { resolve } from '$app/paths';
 
 	let { data, children } = $props();
 	const organization = $derived(data.organization);
@@ -11,7 +12,8 @@
 		{ href: `/orgs/${organization.slug}/events`, label: 'Events' },
 		{ href: `/orgs/${organization.slug}/jobs`, label: 'Jobs' },
 		{ href: `/orgs/${organization.slug}/resources`, label: 'Resources' }
-	]);
+	] as const);
+	const currentLink = $derived(links.find((link) => isActive(link.href)) ?? links[0]);
 
 	function isActive(href: string) {
 		if (href === `/orgs/${organization.slug}`) return $page.url.pathname === href;
@@ -20,6 +22,7 @@
 </script>
 
 <svelte:head>
+	<title>{currentLink.label} | {organization.name} | Knowledge Basket</title>
 	<meta name="robots" content="noindex,nofollow" />
 </svelte:head>
 
@@ -36,9 +39,10 @@
 	</div>
 
 	<nav class="flex flex-wrap gap-2">
-		{#each links as link}
+		{#each links as link (link.href)}
 			<a
-				href={link.href}
+				href={resolve(link.href)}
+				aria-current={isActive(link.href) ? 'page' : undefined}
 				class={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${
 					isActive(link.href)
 						? 'bg-foreground text-background'

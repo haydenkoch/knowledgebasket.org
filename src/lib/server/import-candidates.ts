@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { requirePublishable, PublicationError } from '$lib/server/publication';
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
 import {
 	canonicalRecords,
@@ -85,6 +86,13 @@ function normalizeCanonicalRecord(row: CanonicalRecordCompat): CanonicalRecordRo
 	};
 }
 
+const openImport = inArray(importedCandidates.status, ['pending_review', 'needs_info']);
+const bulkEligible = and(
+	openImport,
+	eq(importedCandidates.dedupeResult, 'new'),
+	isNull(importedCandidates.matchedCanonicalId)
+);
+
 export async function getImportCandidatesForReview(opts?: {
 	status?: string;
 	coil?: string;
@@ -94,25 +102,17 @@ export async function getImportCandidatesForReview(opts?: {
 	search?: string;
 	page?: number;
 	limit?: number;
-}): Promise<{ items: ImportCandidateListItem[]; total: number }> {
+}): Promise<{ items: (ImportCandidateListItem & { bulkEligible: boolean })[]; total: number }> {
 	const page = opts?.page ?? 1;
 	const limit = opts?.limit ?? 25;
 	const offset = (page - 1) * limit;
 
 	const conditions = [];
 
-	if (opts?.status && opts.status !== 'all') {
-		if (opts.status === 'open') {
-			conditions.push(
-				sql`${importedCandidates.status} in ('pending_review', 'needs_info', 'auto_approved')`
-			);
-		} else {
-			conditions.push(eq(importedCandidates.status, opts.status as ImportedCandidateRow['status']));
-		}
-	} else {
-		conditions.push(
-			sql`${importedCandidates.status} in ('pending_review', 'needs_info', 'auto_approved')`
-		);
+	if (!opts?.status || opts.status === 'open') {
+		conditions.push(openImport);
+	} else if (opts.status !== 'all') {
+		conditions.push(eq(importedCandidates.status, opts.status as ImportedCandidateRow['status']));
 	}
 
 	if (opts?.coil && opts.coil !== 'all') {
@@ -157,6 +157,7 @@ export async function getImportCandidatesForReview(opts?: {
 	const rows = await db
 		.select({
 			candidate: importedCandidates,
+			bulkEligible: sql<boolean>`${bulkEligible}`,
 			sourceName: sources.name,
 			sourceSlug: sources.slug,
 			batchStartedAt: importBatches.startedAt,
@@ -174,6 +175,7 @@ export async function getImportCandidatesForReview(opts?: {
 	return {
 		items: rows.map((row) => ({
 			...row.candidate,
+			bulkEligible: row.bulkEligible,
 			sourceName: row.sourceName,
 			sourceSlug: row.sourceSlug,
 			batchStartedAt: row.batchStartedAt,
@@ -213,28 +215,62 @@ export async function getCandidateById(id: string): Promise<ImportCandidateListI
 export async function approveCandidate(
 	id: string,
 	reviewerId: string | null,
-	opts?: { reviewNotes?: string; allowAmbiguous?: boolean }
+	opts?: {
+		reviewNotes?: string;
+		allowAmbiguous?: boolean;
+		/**
+		 * Set for approvals made by the scheduler rather than a reviewer. It
+		 * declines (returns null, leaving the candidate in the queue) unless the
+		 * candidate is still pending_review and, for an update, the listing is
+		 * still published and has a source baseline to tell curator edits from
+		 * source content. A reviewer's concurrent decision therefore wins, and a
+		 * withdrawn or legacy listing waits for review.
+		 */
+		automatic?: boolean;
+		bulk?: boolean;
+	}
 ): Promise<ImportedCandidateRow | null> {
 	const includeSourceSnapshot = await hasCanonicalSourceSnapshotColumn();
 	try {
 		return await db.transaction(async (tx) => {
+			// Lock the candidate so a concurrent review decision cannot interleave.
 			const [candidate] = await tx
 				.select()
 				.from(importedCandidates)
-				.where(eq(importedCandidates.id, id))
-				.limit(1);
+				.where(and(eq(importedCandidates.id, id), opts?.bulk ? bulkEligible : undefined))
+				.limit(1)
+				.for('update');
 
 			if (!candidate) return null;
+			if (opts?.automatic && (candidate.status !== 'pending_review' || candidate.reviewedAt))
+				return null;
 			if (candidate.dedupeResult === 'ambiguous' && !opts?.allowAmbiguous) {
 				throw new Error('This item still needs a match decision before it can be published.');
 			}
 
 			let canonical = await findCanonicalRecord(tx, candidate, includeSourceSnapshot);
+			// An unexpected late match requires an explicit update decision.
+			if (canonical && candidate.dedupeResult === 'new' && (opts?.automatic || opts?.bulk))
+				return null;
 			const canonicalExisted = Boolean(canonical);
 			if (candidate.dedupeResult === 'update' && !canonical) {
 				throw new Error(
 					'Choose the existing listing this update should apply to before publishing.'
 				);
+			}
+			if (canonical) {
+				// Lock the listing before reading it, so an edit or unpublish made
+				// while this approval runs is either seen here or waits for it.
+				const liveStatus = await lockPublishedRecord(
+					tx,
+					candidate.coil,
+					canonical.publishedRecordId
+				);
+				if (opts?.automatic) {
+					if (liveStatus !== 'published') return null;
+					const snapshot = asRecord(canonical.sourceSnapshot);
+					if (!includeSourceSnapshot || Object.keys(snapshot).length === 0) return null;
+				}
 			}
 			const published = await publishCandidateRecord(tx, candidate, reviewerId, canonical);
 			const normalized = asRecord(candidate.normalizedData);
@@ -341,6 +377,7 @@ export async function approveCandidate(
 					sourceItemId: candidate.sourceItemId,
 					sourceItemUrl: candidate.sourceItemUrl,
 					sourceAttribution: candidate.sourceAttribution,
+					contentHash: candidate.sourceContentHash,
 					lastSeenAt: new Date(),
 					lastSyncAt: new Date(),
 					isPrimary: (canonical.primarySourceId ?? candidate.sourceId) === candidate.sourceId
@@ -351,6 +388,9 @@ export async function approveCandidate(
 						sourceItemId: candidate.sourceItemId,
 						sourceItemUrl: candidate.sourceItemUrl,
 						sourceAttribution: candidate.sourceAttribution,
+						// The version now published, so the next run can tell whether
+						// the source changed it again.
+						contentHash: candidate.sourceContentHash,
 						lastSeenAt: new Date(),
 						lastSyncAt: new Date(),
 						isPrimary: (canonical.primarySourceId ?? candidate.sourceId) === candidate.sourceId
@@ -386,6 +426,8 @@ export async function approveCandidate(
 			return updatedCandidate ?? null;
 		});
 	} catch (error) {
+		// A rejected publication rolls back just this candidate. Keep it for a reviewer.
+		if (opts?.automatic && error instanceof PublicationError) return null;
 		if (isMissingSourceOpsColumnError(error)) {
 			throw new Error(
 				'Source review needs a database update before it can publish changes. Run the latest migration and try again.'
@@ -458,6 +500,7 @@ export async function resolveCandidateMatch(
 	const [row] = await db
 		.update(importedCandidates)
 		.set({
+			reviewedAt: new Date(),
 			dedupeResult: options.dedupeResult,
 			matchedCanonicalId: options.matchedCanonicalId ?? null,
 			reviewNotes: options.reviewNotes ?? null
@@ -495,7 +538,7 @@ export async function updateCandidateEntityLinks(
 
 	const [row] = await db
 		.update(importedCandidates)
-		.set({ normalizedData: normalized })
+		.set({ normalizedData: normalized, reviewedAt: new Date() })
 		.where(eq(importedCandidates.id, id))
 		.returning();
 	return row ?? null;
@@ -506,7 +549,8 @@ export async function createOrganizationFromCandidate(id: string) {
 	if (!candidate) return null;
 	const normalized = asRecord(candidate.normalizedData);
 	const name = readString(normalized, 'organization_name');
-	if (!name) throw new Error('This imported item does not include an organization name yet.');
+	if (!name)
+		throw new PublicationError('This imported item does not include an organization name yet.');
 
 	const organization = await createOrganization({
 		name,
@@ -535,10 +579,9 @@ export async function createVenueFromCandidate(id: string) {
 	if (!candidate) return null;
 	const normalized = asRecord(candidate.normalizedData);
 	const name =
-		readString(normalized, 'location_name') ??
-		readString(normalized, 'location_address') ??
-		readString(normalized, 'title');
-	if (!name) throw new Error('This imported item does not include enough venue information yet.');
+		readString(normalized, 'location_name') ?? readString(normalized, 'location_address');
+	if (!name)
+		throw new PublicationError('This imported item does not include enough venue information yet.');
 
 	const venue = await createVenue({
 		name,
@@ -561,16 +604,8 @@ export async function createVenueFromCandidate(id: string) {
 	return venue;
 }
 
-export async function bulkApproveCandidates(ids: string[], reviewerId: string): Promise<number> {
-	let count = 0;
-	for (const id of ids) {
-		const candidate = await getCandidateById(id);
-		if (!candidate) continue;
-		if (candidate.dedupeResult !== 'new' || candidate.matchedCanonicalId) continue;
-		const approved = await approveCandidate(id, reviewerId);
-		if (approved) count += 1;
-	}
-	return count;
+export async function approveNewCandidate(id: string, reviewerId: string) {
+	return approveCandidate(id, reviewerId, { bulk: true });
 }
 
 export async function bulkRejectCandidates(
@@ -581,12 +616,18 @@ export async function bulkRejectCandidates(
 		reviewNotes?: string;
 	}
 ): Promise<number> {
-	let count = 0;
-	for (const id of ids) {
-		const rejected = await rejectCandidate(id, reviewerId, opts);
-		if (rejected) count += 1;
-	}
-	return count;
+	const rejected = await db
+		.update(importedCandidates)
+		.set({
+			status: 'rejected',
+			reviewedAt: new Date(),
+			reviewedBy: reviewerId,
+			reviewNotes: opts?.reviewNotes ?? null,
+			rejectionReason: opts?.rejectionReason ?? 'other'
+		})
+		.where(and(inArray(importedCandidates.id, ids), bulkEligible))
+		.returning({ id: importedCandidates.id });
+	return rejected.length;
 }
 
 async function findCanonicalRecord(
@@ -657,10 +698,14 @@ async function publishCandidateRecord(
 				asRecord(candidate.urlRoles),
 				asArray(candidate.imageCandidates)
 			);
+			requirePublishable({
+				...(previousData ? { ...asRecord(previousData), ...mergePreview?.patch } : payload),
+				kind: 'events'
+			});
 			if (publishedRecordId && previousData) {
 				const updated = await updateEvent(
 					publishedRecordId,
-					buildManagedPatch(payload, mergePreview, [
+					buildManagedPatch(payload, mergePreview, previousData, reviewerId, [
 						'status',
 						'source',
 						'reviewedById',
@@ -694,10 +739,14 @@ async function publishCandidateRecord(
 				asRecord(candidate.urlRoles),
 				asArray(candidate.imageCandidates)
 			);
+			requirePublishable({
+				...(previousData ? { ...asRecord(previousData), ...mergePreview?.patch } : payload),
+				kind: 'funding'
+			});
 			if (publishedRecordId && previousData) {
 				const updated = await updateFunding(
 					publishedRecordId,
-					buildManagedPatch(payload, mergePreview, [
+					buildManagedPatch(payload, mergePreview, previousData, reviewerId, [
 						'status',
 						'source',
 						'reviewedById',
@@ -730,10 +779,14 @@ async function publishCandidateRecord(
 				asRecord(candidate.urlRoles),
 				asArray(candidate.imageCandidates)
 			);
+			requirePublishable({
+				...(previousData ? { ...asRecord(previousData), ...mergePreview?.patch } : payload),
+				kind: 'jobs'
+			});
 			if (publishedRecordId && previousData) {
 				const updated = await updateJob(
 					publishedRecordId,
-					buildManagedPatch(payload, mergePreview, [
+					buildManagedPatch(payload, mergePreview, previousData, reviewerId, [
 						'status',
 						'source',
 						'reviewedById',
@@ -766,10 +819,14 @@ async function publishCandidateRecord(
 				asRecord(candidate.urlRoles),
 				asArray(candidate.imageCandidates)
 			);
+			requirePublishable({
+				...(previousData ? { ...asRecord(previousData), ...mergePreview?.patch } : payload),
+				kind: 'red-pages'
+			});
 			if (publishedRecordId && previousData) {
 				const updated = await updateBusiness(
 					publishedRecordId,
-					buildManagedPatch(payload, mergePreview, [
+					buildManagedPatch(payload, mergePreview, previousData, reviewerId, [
 						'status',
 						'source',
 						'reviewedById',
@@ -802,10 +859,14 @@ async function publishCandidateRecord(
 				asRecord(candidate.urlRoles),
 				asArray(candidate.imageCandidates)
 			);
+			requirePublishable({
+				...(previousData ? { ...asRecord(previousData), ...mergePreview?.patch } : payload),
+				kind: 'toolbox'
+			});
 			if (publishedRecordId && previousData) {
 				const updated = await updateResource(
 					publishedRecordId,
-					buildManagedPatch(payload, mergePreview, [
+					buildManagedPatch(payload, mergePreview, previousData, reviewerId, [
 						'status',
 						'source',
 						'reviewedById',
@@ -837,16 +898,80 @@ async function publishCandidateRecord(
 	}
 }
 
-function buildManagedPatch(
+/** Links to organizations and venues that a curator may have chosen by hand. */
+const ASSOCIATION_KEYS = new Set(['organizationId', 'venueId']);
+
+export function buildManagedPatch(
 	basePayload: Record<string, unknown>,
 	mergePreview: MergePreview | null,
+	live: unknown,
+	reviewerId: string | null,
 	metaKeys: string[]
 ) {
+	const liveRecord = asRecord(live);
 	const patch = Object.fromEntries(
-		Object.entries(basePayload).filter(([key]) => metaKeys.includes(key))
+		Object.entries(basePayload).filter(([key, value]) => {
+			if (!metaKeys.includes(key)) return false;
+			if (!ASSOCIATION_KEYS.has(key)) return true;
+			// A source never clears an association, and replaces one only when a
+			// reviewer approves the change; automatic updates fill blanks only.
+			if (value === null || value === undefined) return false;
+			return reviewerId !== null || liveRecord[key] == null;
+		})
 	) as Record<string, unknown>;
 	Object.assign(patch, mergePreview?.patch ?? {});
 	return patch;
+}
+
+async function lockPublishedRecord(
+	tx: DatabaseExecutor,
+	coil: ImportedCandidateRow['coil'],
+	id: string
+): Promise<string | null> {
+	switch (coil) {
+		case 'events': {
+			const [row] = await tx
+				.select({ status: events.status })
+				.from(events)
+				.where(eq(events.id, id))
+				.for('update');
+			return row?.status ?? null;
+		}
+		case 'funding': {
+			const [row] = await tx
+				.select({ status: funding.status })
+				.from(funding)
+				.where(eq(funding.id, id))
+				.for('update');
+			return row?.status ?? null;
+		}
+		case 'jobs': {
+			const [row] = await tx
+				.select({ status: jobs.status })
+				.from(jobs)
+				.where(eq(jobs.id, id))
+				.for('update');
+			return row?.status ?? null;
+		}
+		case 'red_pages': {
+			const [row] = await tx
+				.select({ status: redPagesBusinesses.status })
+				.from(redPagesBusinesses)
+				.where(eq(redPagesBusinesses.id, id))
+				.for('update');
+			return row?.status ?? null;
+		}
+		case 'toolbox': {
+			const [row] = await tx
+				.select({ status: toolboxResources.status })
+				.from(toolboxResources)
+				.where(eq(toolboxResources.id, id))
+				.for('update');
+			return row?.status ?? null;
+		}
+		default:
+			return null;
+	}
 }
 
 async function getPublishedRecordById(

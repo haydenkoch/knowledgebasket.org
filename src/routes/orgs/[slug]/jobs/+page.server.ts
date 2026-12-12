@@ -1,5 +1,7 @@
+import { publicationIssue } from '$lib/server/publication';
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
+import { parseDateValue } from '$lib/server/admin-content';
 import { createJob, getJobsByOrganizationIdForWorkspace } from '$lib/server/jobs';
 import {
 	canManageOrganization,
@@ -29,22 +31,23 @@ export const actions: Actions = {
 		const title = formData.get('title')?.toString().trim() ?? '';
 		if (!title) return fail(400, { error: 'Job title is required.' });
 
-		await createJob({
+		const submission = {
 			title,
 			description: formData.get('description')?.toString().trim() || null,
 			employerName: context.organization.name,
 			organizationId: context.organization.id,
 			applyUrl: formData.get('applyUrl')?.toString().trim() || null,
-			applicationDeadline: formData.get('applicationDeadline')?.toString()
-				? new Date(`${formData.get('applicationDeadline')?.toString()}T00:00:00`)
-				: null,
+			applicationDeadline: parseDateValue(formData, 'applicationDeadline'),
+			openUntilFilled: formData.has('openUntilFilled'),
 			location: formData.get('location')?.toString().trim() || null,
-			status: 'pending',
+			status: 'pending' as const,
 			source: 'organization_workspace',
 			submittedById: locals.user?.id ?? null,
 			reviewedById: null
-		});
-
+		};
+		const issue = publicationIssue({ ...submission, kind: 'jobs' });
+		if (issue) return fail(400, { error: issue });
+		await createJob(submission);
 		return { success: true };
 	}
 };

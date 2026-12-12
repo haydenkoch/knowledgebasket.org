@@ -1,5 +1,8 @@
 # Knowledge Basket Takeover Audit
 
+> Historical snapshot. The Node adapter and reviewed database migrations have since shipped.
+> See the [December 2026 audit](audit/2026-12-audit.md) for the current deployment and open work.
+
 ## Product Status
 
 - Public list/detail routes exist for Events, Funding, Red Pages, Jobs, and Toolbox.

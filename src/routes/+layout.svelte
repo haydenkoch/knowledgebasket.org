@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import './layout.css';
+	import { coilPaths } from '$lib/data/kb';
 	import * as Sentry from '@sentry/sveltekit';
 	import { browser } from '$app/environment';
 	import favicon from '$lib/assets/favicon.svg';
@@ -18,6 +20,19 @@
 	const isAdmin = $derived($page.url.pathname.startsWith('/admin'));
 	const isAuth = $derived($page.url.pathname.startsWith('/auth'));
 	const isHome = $derived($page.url.pathname === '/');
+	const preview = $derived.by(() => {
+		if (
+			!['admin', 'moderator'].includes(data.user?.role ?? '') ||
+			$page.url.searchParams.get('preview') !== '1'
+		)
+			return null;
+		const section = Object.values(coilPaths).find(
+			(name) => name === $page.url.pathname.split('/')[1]
+		);
+		const item = $page.data.event ?? $page.data.item;
+		if (!item?.id || !section) return null;
+		return { status: item.status, href: `/admin/${section}/${item.id}` as const };
+	});
 	const faviconHref = $derived(data.brandFaviconUrl ?? favicon);
 
 	function openGlobalSearch() {
@@ -86,9 +101,15 @@
 				<KbHeader logoUrl={data.brandLogoUrl} user={data.user} />
 			</svelte:boundary>
 			<main id="main" class="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+				{#if preview}
+					<div class="flex items-center justify-between gap-3 bg-muted px-5 py-3 text-sm">
+						<span>Staff preview · {preview.status}</span>
+						<a href={resolve(preview.href)} class="font-semibold underline">Back to editor</a>
+					</div>
+				{/if}
 				{@render children()}
 			</main>
-			{#if !isHome && !publicNavOpen}
+			{#if !isHome && !publicNavOpen && !$page.url.pathname.endsWith('/submit')}
 				<button
 					type="button"
 					class="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 flex-col items-center gap-1 rounded-full border border-[color:var(--rule)] bg-white/94 px-4 py-2 font-sans text-[11px] font-semibold tracking-[0.08em] text-[var(--dark)] uppercase shadow-[0_18px_30px_rgba(15,23,42,0.16)] backdrop-blur md:hidden"

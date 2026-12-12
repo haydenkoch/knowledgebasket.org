@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
 	import {
@@ -15,7 +16,6 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import {
 		toolboxMediaTypeOptions,
-		toolboxCategoryOptions,
 		placeholders,
 		suggestedOrganizations
 	} from '$lib/data/formSchema';
@@ -27,7 +27,7 @@
 		error?: string;
 		values?: Record<string, string>;
 	} | null;
-	let { data } = $props();
+	let { data }: import('./$types').PageProps = $props();
 	let form = $derived(
 		($page as unknown as { form?: FormResult }).form ??
 			(data as { form?: FormResult })?.form ??
@@ -74,20 +74,18 @@
 	breadcrumbLabel="Toolbox"
 	pageTitle="Submit a resource"
 	pageDescription="Add a link, report, toolkit, video, or other resource. The Toolbox prioritizes resources that support Indigenous sovereignty, cultural economies, land stewardship, and community self-determination."
-	noticeLabel="Curatorial note"
-	noticeText="Resources are reviewed within 3–5 business days. We prioritize content that supports Indigenous sovereignty and self-determination."
 	success={successData}
 >
 	{#snippet footerContent()}
-		Submissions are reviewed within 3–5 business days. IFS will add the resource to the Toolbox if
-		it aligns with our mission. By submitting you agree to the
-		<a href="/terms" class="underline underline-offset-2">Terms of Service</a> and
-		<a href="/privacy" class="underline underline-offset-2">Privacy Policy</a>.
+		IFS will add the resource to the Toolbox if it aligns with our mission. By submitting you agree
+		to the
+		<a href={resolve('/terms')} class="underline underline-offset-2">Terms of Service</a> and
+		<a href={resolve('/privacy')} class="underline underline-offset-2">Privacy Policy</a>.
 	{/snippet}
 	<form
 		method="POST"
-		action="?/default"
-		use:enhance={() => {
+		use:enhance={({ cancel }) => {
+			if (submitting) return cancel();
 			trackSubmissionSubmitted('toolbox');
 			submitting = true;
 			return async ({ result, update }) => {
@@ -97,7 +95,7 @@
 						await update();
 						return;
 					}
-					if (result.type === 'failure') await update();
+					await update();
 				} finally {
 					submitting = false;
 				}
@@ -162,7 +160,7 @@
 									'Choose resource type'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each toolboxMediaTypeOptions as opt}
+								{#each toolboxMediaTypeOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -176,11 +174,11 @@
 						<input type="hidden" name="category" value={category} />
 						<Select.Root type="single" bind:value={category}>
 							<Select.Trigger class="w-full">
-								{toolboxCategoryOptions.find((o) => o.value === category)?.label ??
+								{data.choices.classifications.find((o) => o.value === category)?.label ??
 									'Choose category'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each toolboxCategoryOptions as opt}
+								{#each data.choices.classifications as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -202,7 +200,7 @@
 						class="w-full"
 					/>
 					<datalist id="datalist-organizations">
-						{#each suggestedOrganizations as org}
+						{#each suggestedOrganizations as org (org)}
 							<option value={org}></option>
 						{/each}
 					</datalist>
@@ -272,7 +270,7 @@
 			<Button type="submit" disabled={submitting} aria-busy={submitting}>
 				{submitting ? 'Submitting…' : 'Submit for review'}
 			</Button>
-			<Button variant="ghost" href="/toolbox">Cancel</Button>
+			<Button variant="ghost" href={resolve('/toolbox')}>Cancel</Button>
 		</div>
 	</form>
 </KbFormShell>

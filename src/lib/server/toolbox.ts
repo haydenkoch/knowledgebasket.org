@@ -1,8 +1,10 @@
+import { requirePublishable } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 /**
  * Toolbox (Resources) data layer: CRUD, moderation, search indexing.
  * Supports both hosted content (articles/guides) and external links.
  */
-import { eq, desc, asc, ilike, or, and, sql, notInArray } from 'drizzle-orm';
+import { eq, desc, asc, ilike, or, and, sql, notInArray, inArray } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
 import {
 	toolboxResources as tbTable,
@@ -10,6 +12,7 @@ import {
 	user as userTable
 } from '$lib/server/db/schema';
 import { indexDocument, removeDocument } from '$lib/server/meilisearch';
+import { isPublicSearchItem } from '$lib/server/search-visibility';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -17,6 +20,7 @@ import type { ToolboxItem } from '$lib/data/kb';
 import type { ToolboxSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
+import { toPublicItem } from '$lib/server/public-item';
 
 export type ToolboxRow = typeof tbTable.$inferSelect;
 export type ToolboxInsert = typeof tbTable.$inferInsert;
@@ -76,6 +80,11 @@ function rowToItem(
 	};
 }
 
+/** Item shape safe to send to public pages: moderation and submitter fields removed. */
+function publicRowToItem(...args: Parameters<typeof rowToItem>): ReturnType<typeof rowToItem> {
+	return toPublicItem(rowToItem(...args));
+}
+
 function itemToSearchDoc(item: ToolboxItem): ToolboxSearchDoc {
 	return {
 		id: item.id,
@@ -121,23 +130,25 @@ async function uniqueSlug(base: string): Promise<string> {
 
 // ── Public queries ────────────────────────────────────────
 
-export async function getPublishedResources(): Promise<ToolboxItem[]> {
+const publicResource = and(eq(tbTable.status, 'published'), sql`${tbTable.unlisted} is not true`)!;
+
+export async function getPublishedResources(ids?: string[]): Promise<ToolboxItem[]> {
 	const rows = await db
 		.select()
 		.from(tbTable)
-		.where(eq(tbTable.status, 'published'))
+		.where(and(publicResource, ids && inArray(tbTable.id, ids)))
 		.orderBy(desc(tbTable.publishedAt));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getRecentResources(limit: number): Promise<ToolboxItem[]> {
 	const rows = await db
 		.select()
 		.from(tbTable)
-		.where(eq(tbTable.status, 'published'))
+		.where(publicResource)
 		.orderBy(desc(tbTable.publishedAt))
 		.limit(limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function queryResourcesForHomepage(opts: {
@@ -147,7 +158,7 @@ export async function queryResourcesForHomepage(opts: {
 	excludedIds?: string[];
 	searchQuery?: string;
 }): Promise<ToolboxItem[]> {
-	const conditions = [eq(tbTable.status, 'published')];
+	const conditions = [publicResource];
 	if (opts.excludedIds?.length) conditions.push(notInArray(tbTable.id, opts.excludedIds));
 	if (opts.searchQuery?.trim()) {
 		const query = `%${opts.searchQuery.trim()}%`;
@@ -171,7 +182,7 @@ export async function queryResourcesForHomepage(opts: {
 		.where(and(...conditions))
 		.orderBy(orderFn(sortCol))
 		.limit(opts.limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function searchResourcesFromDb(q: string, limit = 10) {
@@ -182,7 +193,7 @@ export async function searchResourcesFromDb(q: string, limit = 10) {
 		.from(tbTable)
 		.where(
 			and(
-				eq(tbTable.status, 'published'),
+				publicResource,
 				or(ilike(tbTable.title, `%${term}%`), ilike(tbTable.sourceName, `%${term}%`))
 			)
 		)
@@ -203,7 +214,7 @@ export async function getResourceBySlug(slug: string): Promise<ToolboxItem | nul
 		.limit(1);
 	const r = rows[0];
 	if (!r) return null;
-	const item = rowToItem(r.resource, {
+	const item = publicRowToItem(r.resource, {
 		organizationName: r.orgName ?? undefined,
 		organizationSlug: r.orgSlug ?? undefined
 	});
@@ -238,9 +249,9 @@ export async function getResourcesByOrganizationId(orgId: string): Promise<Toolb
 	const rows = await db
 		.select()
 		.from(tbTable)
-		.where(and(eq(tbTable.organizationId, orgId), eq(tbTable.status, 'published')))
+		.where(and(eq(tbTable.organizationId, orgId), publicResource))
 		.orderBy(desc(tbTable.publishedAt));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getResourcesByOrganizationIdForWorkspace(
@@ -251,7 +262,8 @@ export async function getResourcesByOrganizationIdForWorkspace(
 		.from(tbTable)
 		.where(eq(tbTable.organizationId, orgId))
 		.orderBy(desc(tbTable.updatedAt));
-	return rows.map((row) => rowToItem(row));
+	// Organization editors are not site moderators, so moderation fields stay out.
+	return rows.map((row) => publicRowToItem(row));
 }
 
 // ── Admin queries ─────────────────────────────────────────
@@ -338,7 +350,7 @@ export async function createResource(
 		.values({ ...data, slug, description, body })
 		.returning();
 	if (!row) throw new Error('Insert did not return row');
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('toolbox', itemToSearchDoc(rowToItem(row)));
 	}
 	return row;
@@ -347,7 +359,8 @@ export async function createResource(
 export async function updateResource(
 	id: string,
 	data: Partial<Omit<ToolboxInsert, 'id' | 'createdAt'>>,
-	database: DbExecutor = db
+	database: DbExecutor = db,
+	expectedStatus?: string
 ): Promise<ToolboxRow | null> {
 	const nextData = { ...data };
 	if ('description' in nextData) {
@@ -357,9 +370,13 @@ export async function updateResource(
 		nextData.body = sanitizeRichTextHtml(nextData.body ?? undefined) ?? null;
 	}
 
-	const [row] = await database.update(tbTable).set(nextData).where(eq(tbTable.id, id)).returning();
+	const [row] = await database
+		.update(tbTable)
+		.set(nextData)
+		.where(and(eq(tbTable.id, id), expectedStatus ? eq(tbTable.status, expectedStatus) : undefined))
+		.returning();
 	if (!row) return null;
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('toolbox', itemToSearchDoc(rowToItem(row)));
 	} else {
 		await removeDocument('toolbox', row.id);
@@ -378,13 +395,18 @@ export async function deleteResource(id: string): Promise<boolean> {
 export async function approveResource(id: string, reviewerId: string): Promise<ToolboxRow | null> {
 	const current = await getResourceById(id);
 	if (!current) return null;
-	return updateResource(
+	requirePublishable({ ...current, kind: 'toolbox' });
+	const saved = await updateResource(
 		id,
 		buildModerationFields(current, {
 			status: 'published',
 			reviewerId
-		})
+		}),
+		undefined,
+		current.status
 	);
+	if (saved) await notifyDecision(current, 'published');
+	return saved;
 }
 
 export async function rejectResource(
@@ -394,23 +416,18 @@ export async function rejectResource(
 ): Promise<ToolboxRow | null> {
 	const current = await getResourceById(id);
 	if (!current) return null;
-	return updateResource(
+	const saved = await updateResource(
 		id,
 		buildModerationFields(current, {
 			status: 'rejected',
 			reviewerId,
 			rejectionReason: reason
-		})
+		}),
+		undefined,
+		current.status
 	);
-}
-
-export async function bulkApproveResources(ids: string[], reviewerId: string): Promise<number> {
-	let count = 0;
-	for (const id of ids) {
-		const result = await approveResource(id, reviewerId);
-		if (result) count++;
-	}
-	return count;
+	if (saved) await notifyDecision(current, 'rejected');
+	return saved;
 }
 
 export async function bulkRejectResources(

@@ -14,7 +14,6 @@
 	interface Props {
 		searchQuery: string;
 		activeFilterCount: number;
-		resultsLabel: string;
 		mobileMode?: boolean;
 		typeBuckets: FacetBucket[];
 		sectorBuckets: FacetBucket[];
@@ -31,7 +30,6 @@
 	let {
 		searchQuery = $bindable(''),
 		activeFilterCount,
-		resultsLabel,
 		mobileMode = false,
 		typeBuckets,
 		sectorBuckets,
@@ -69,7 +67,6 @@
 	bind:searchQuery
 	hasActiveFilters={activeFilterCount > 0}
 	{activeFilterCount}
-	{resultsLabel}
 	{onClear}
 	showEyebrow={!mobileMode}
 	showSummary={!mobileMode}
@@ -87,7 +84,7 @@
 					<Command.Input placeholder="Search types…" />
 					<Command.List>
 						<Command.Empty>No types.</Command.Empty>
-						{#each typeBuckets as bucket}
+						{#each typeBuckets as bucket (bucket.value)}
 							{@const sel = activeType.includes(bucket.value)}
 							<Command.Item
 								value={bucket.value}
@@ -120,7 +117,7 @@
 					<Command.Input placeholder="Search sectors…" />
 					<Command.List>
 						<Command.Empty>No sectors.</Command.Empty>
-						{#each sectorBuckets as bucket}
+						{#each sectorBuckets as bucket (bucket.value)}
 							{@const sel = activeSector.includes(bucket.value)}
 							<Command.Item
 								value={bucket.value}
@@ -145,7 +142,7 @@
 		<div class="kb-section">
 			<div class="kb-section__title">Level</div>
 			<div class="kb-pill-group">
-				{#each levelBuckets as bucket}
+				{#each levelBuckets as bucket (bucket.value)}
 					{@const sel = activeLevel.includes(bucket.value)}
 					<button
 						type="button"
@@ -170,7 +167,7 @@
 		<div class="kb-section">
 			<div class="kb-section__title">Work Arrangement</div>
 			<div class="kb-pill-group">
-				{#each workArrangementBuckets as bucket}
+				{#each workArrangementBuckets as bucket (bucket.value)}
 					{@const sel = activeWorkArrangement.includes(bucket.value)}
 					<button
 						type="button"

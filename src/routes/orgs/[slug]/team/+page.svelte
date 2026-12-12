@@ -35,7 +35,10 @@
 						</select>
 					</Field.Content>
 				</Field.Field>
-				<Button type="submit">Send invite</Button>
+				<Button type="submit">Create invite link</Button>
+				<p class="text-sm text-muted-foreground">
+					Share the link with the person you invite. No email is sent.
+				</p>
 			</form>
 			{#if form?.inviteLink}
 				<div class="rounded-xl border border-border/70 p-4">
@@ -55,7 +58,7 @@
 				<Card.Title>Active members</Card.Title>
 			</Card.Header>
 			<Card.Content class="space-y-3">
-				{#each data.members as member}
+				{#each data.members as member (member.userId)}
 					<div class="rounded-xl border border-border/70 p-4">
 						<div class="flex items-center justify-between gap-3">
 							<div>
@@ -84,13 +87,13 @@
 				{#if data.invites.length === 0 && data.claims.length === 0}
 					<p class="text-sm text-muted-foreground">No pending access activity.</p>
 				{:else}
-					{#each data.invites as invite}
+					{#each data.invites as invite (invite.id)}
 						<div class="rounded-xl border border-border/70 p-4">
 							<p class="font-medium">{invite.email}</p>
 							<p class="text-sm text-muted-foreground">Invite role: {invite.role}</p>
 						</div>
 					{/each}
-					{#each data.claims.filter((claim) => claim.status === 'pending') as claim}
+					{#each data.claims.filter((claim) => claim.status === 'pending') as claim (claim.id)}
 						<div class="rounded-xl border border-border/70 p-4">
 							<p class="font-medium">{claim.requesterName}</p>
 							<p class="text-sm text-muted-foreground">

@@ -12,7 +12,7 @@
 	import { ArrowLeft, Check, Clock3, X } from '@lucide/svelte';
 	import { friendly, coilLabel, dedupeLabel, rejectionLabel } from '$lib/admin/labels.js';
 
-	let { data } = $props();
+	let { data, form } = $props();
 
 	let detail = $derived(data.detail);
 	let candidate = $derived(detail.candidate);
@@ -76,9 +76,10 @@
 				const code = (entry as { code?: string }).code ?? '';
 				if (code === 'conflicting_dates') flags.push('Date conflict');
 				if (code === 'ai_detected_conflict') flags.push('AI found a conflict');
+				if (code === 'ai_suggested_link') flags.push('Link suggested by AI');
 			}
 		}
-		return flags;
+		return [...new Set(flags)];
 	}
 
 	function extractedFacts() {
@@ -108,7 +109,8 @@
 	}
 </script>
 
-<div class="space-y-6">
+<div class="space-y-6 [overflow-wrap:anywhere]">
+	{#if form?.error}<p role="alert" class="text-destructive">{form.error}</p>{/if}
 	<AdminPageHeader
 		eyebrow="Imported listing"
 		title={candidateTitle()}
@@ -141,7 +143,7 @@
 		</div>
 	{/if}
 
-	<div class="grid gap-6 xl:grid-cols-[1fr_360px]">
+	<div class="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
 		<!-- Left: content preview -->
 		<div class="space-y-6">
 			{#if previewImage || flags.length > 0}
@@ -156,7 +158,7 @@
 							{/if}
 							{#if flags.length > 0}
 								<div class="flex flex-wrap gap-2">
-									{#each flags as flag}
+									{#each flags as flag (flag)}
 										<span
 											class="inline-flex items-center rounded-full border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/70 px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] text-[var(--mid)] uppercase"
 										>
@@ -213,7 +215,7 @@
 						: 'Review how this import compares with the listing that is already live.'}
 				>
 					{#snippet children()}
-						<div class="px-5 py-4">
+						<div class="min-w-0 overflow-x-auto px-5 py-4">
 							<CandidateComparisonTable
 								candidate={comparableCandidate}
 								existing={comparablePublished}
@@ -229,13 +231,13 @@
 						description="Which fields will update, which staff edits will stay in place, and which fields are unchanged."
 					>
 						{#snippet children()}
-							<div class="grid gap-4 px-5 py-5 lg:grid-cols-3">
+							<div class="grid grid-cols-1 gap-4 px-5 py-5 lg:grid-cols-3">
 								<div
 									class="rounded-xl border border-[color:color-mix(in_srgb,var(--color-pinyon-300)_50%,transparent)] bg-[color:color-mix(in_srgb,var(--color-pinyon-50)_60%,white)] p-4"
 								>
 									<p class="text-sm font-semibold text-[var(--color-pinyon-900)]">Will update</p>
 									<div class="mt-3 space-y-2">
-										{#each mp.appliedFields as field}
+										{#each mp.appliedFields as field (field.field)}
 											<div>
 												<p class="text-sm font-medium text-[var(--color-pinyon-800)]">
 													{field.field}
@@ -256,7 +258,7 @@
 										Keeping your edits
 									</p>
 									<div class="mt-3 space-y-2">
-										{#each mp.preservedFields as field}
+										{#each mp.preservedFields as field (field.field)}
 											<div>
 												<p class="text-sm font-medium text-[var(--color-flicker-800)]">
 													{field.field}
@@ -277,7 +279,7 @@
 								>
 									<p class="text-sm font-semibold text-[var(--dark)]">No change</p>
 									<div class="mt-3 space-y-2">
-										{#each mp.unchangedFields as field}
+										{#each mp.unchangedFields as field (field.field)}
 											<div>
 												<p class="text-sm font-medium text-[var(--dark)]">{field.field}</p>
 												<p class="text-xs text-[var(--mid)]">{mergeReasonLabel(field.reason)}</p>
@@ -348,7 +350,7 @@
 									value={candidate.matchedCanonicalId ?? ''}
 								>
 									<NativeSelect.Option value="">Choose a listing…</NativeSelect.Option>
-									{#each detail.suggestedMatches as match}
+									{#each detail.suggestedMatches as match (match.id)}
 										<NativeSelect.Option value={match.id}
 											>{match.canonicalTitle}</NativeSelect.Option
 										>
@@ -371,7 +373,7 @@
 								<form method="POST" action="?/linkOrganization" class="space-y-3">
 									<NativeSelect.Root name="organizationId">
 										<NativeSelect.Option value="">Choose an organization…</NativeSelect.Option>
-										{#each detail.suggestedOrganizations as match}
+										{#each detail.suggestedOrganizations as match (match.organization.id)}
 											<NativeSelect.Option value={match.organization.id}>
 												{match.organization.name} ({match.reasons.join(', ')})
 											</NativeSelect.Option>
@@ -382,10 +384,13 @@
 									>
 								</form>
 								<div class="flex gap-2">
-									<form method="POST" action="?/createOrganization" class="flex-1">
-										<Button type="submit" variant="outline" class="flex-1"
-											>Create new organization</Button
+									<form method="POST" action="?/createOrganization" class="flex-1 space-y-2">
+										<label class="block text-sm"
+											><input type="checkbox" required name="publishDirectoryEntry" value="yes" /> Publish
+											this organization in the public directory. It will stay public even if this listing
+											is rejected.</label
 										>
+										<Button type="submit" variant="outline">Publish organization</Button>
 									</form>
 								</div>
 							</div>
@@ -399,7 +404,7 @@
 								<form method="POST" action="?/linkVenue" class="space-y-3">
 									<NativeSelect.Root name="venueId">
 										<NativeSelect.Option value="">Choose a venue…</NativeSelect.Option>
-										{#each detail.suggestedVenues as match}
+										{#each detail.suggestedVenues as match (match.venue.id)}
 											<NativeSelect.Option value={match.venue.id}>
 												{match.venue.name} ({match.reasons.join(', ')})
 											</NativeSelect.Option>
@@ -410,8 +415,13 @@
 									>
 								</form>
 								<div class="flex gap-2">
-									<form method="POST" action="?/createVenue" class="flex-1">
-										<Button type="submit" variant="outline" class="flex-1">Create new venue</Button>
+									<form method="POST" action="?/createVenue" class="flex-1 space-y-2">
+										<label class="block text-sm"
+											><input type="checkbox" required name="publishDirectoryEntry" value="yes" /> Publish
+											this venue in the public directory. It will stay public even if this listing is
+											rejected.</label
+										>
+										<Button type="submit" variant="outline">Publish venue</Button>
 									</form>
 								</div>
 							</div>
@@ -456,7 +466,7 @@
 									>
 										<NativeSelect.Option value="">Use the current listing match</NativeSelect.Option
 										>
-										{#each detail.suggestedMatches as match}
+										{#each detail.suggestedMatches as match (match.id)}
 											<NativeSelect.Option value={match.id}
 												>{match.canonicalTitle}</NativeSelect.Option
 											>
@@ -492,7 +502,7 @@
 						>
 							<p class="text-sm font-semibold text-[var(--color-ember-900)]">Reject</p>
 							<NativeSelect.Root name="rejectionReason">
-								{#each Object.entries(rejectionLabel) as [value, label]}
+								{#each Object.entries(rejectionLabel) as [value, label] (value)}
 									<NativeSelect.Option {value}>{label}</NativeSelect.Option>
 								{/each}
 							</NativeSelect.Root>

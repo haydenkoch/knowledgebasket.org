@@ -169,14 +169,6 @@
 		}
 	});
 
-	/* ── Derived counts ── */
-
-	const totalFeaturedItems = $derived(
-		sections
-			.filter((s) => s.source === 'featured')
-			.reduce((sum, s) => sum + (s.items?.length ?? 0), 0)
-	);
-
 	/* ── Source icon map for minimap ── */
 
 	const SOURCE_ICONS: Record<string, typeof Calendar> = {
@@ -293,7 +285,6 @@
 		{/snippet}
 		{#snippet meta()}
 			<span>{sections.length} sections</span>
-			<span>{totalFeaturedItems} featured items</span>
 			<span
 				>{hasUnsavedSectionEdits
 					? 'Unsaved edits'
@@ -310,12 +301,22 @@
 	<div class="flex gap-5">
 		<!-- ═══════════ Left: Section editor ═══════════ -->
 		<div class="min-w-0 flex-1 space-y-3">
+			{#if data.unavailablePicks.length}
+				<p
+					class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+					role="status"
+				>
+					<strong>Unavailable in the saved draft</strong>
+					{data.unavailablePicks.join(', ')}. Check the listing dates and visibility before
+					publishing.
+				</p>
+			{/if}
 			<!-- Add section row -->
 			<div
 				class="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-[color:var(--rule)] px-3 py-2.5"
 			>
 				<span class="mr-1 text-xs font-medium text-[var(--mid)]">Add:</span>
-				{#each sourceOptions as option}
+				{#each sourceOptions as option (option.value)}
 					<Button
 						type="button"
 						variant="ghost"
@@ -482,7 +483,7 @@
 										</div>
 										<!-- Secondary stack -->
 										<div class="space-y-1">
-											{#each { length: Math.min(Math.max(count - 1, 0), 3) } as _}
+											{#each { length: Math.min(Math.max(count - 1, 0), 3) } as _, slot (slot)}
 												<div
 													class="flex gap-1 rounded border border-[color:var(--rule)] bg-white p-1"
 												>
@@ -497,7 +498,7 @@
 									</div>
 								{:else if layout === 'list'}
 									<div class="space-y-1">
-										{#each { length: Math.min(count, 4) } as _}
+										{#each { length: Math.min(count, 4) } as _, slot (slot)}
 											<div
 												class="flex gap-1.5 rounded border border-[color:var(--rule)] bg-white p-1.5"
 											>
@@ -514,7 +515,7 @@
 									<div
 										class="divide-y divide-[var(--rule)] rounded border border-[color:var(--rule)] bg-white"
 									>
-										{#each { length: Math.min(count, 5) } as _}
+										{#each { length: Math.min(count, 5) } as _, slot (slot)}
 											<div class="flex items-center gap-1.5 px-1.5 py-1">
 												<div class="h-2.5 w-2.5 shrink-0 rounded-sm bg-[var(--mid)]/10"></div>
 												<div class="h-0.5 flex-1 rounded-full bg-[var(--mid)]/15"></div>
@@ -528,14 +529,14 @@
 									class="grid gap-1"
 									style="grid-template-columns: repeat({section.columns ?? 2}, 1fr)"
 								>
-									{#each section.children?.filter((c) => c.visible) ?? [] as child}
+									{#each section.children?.filter((c) => c.visible) ?? [] as child (child.id)}
 										<div class="rounded border border-[color:var(--rule)] bg-white p-1">
 											<div class="mb-0.5 h-0.5 w-2/3 rounded-full bg-[var(--mid)]/15"></div>
 											<div class="h-0.5 w-full rounded-full bg-[var(--mid)]/10"></div>
 											<div class="mt-0.5 h-0.5 w-1/2 rounded-full bg-[var(--mid)]/10"></div>
 										</div>
 									{:else}
-										{#each { length: section.columns ?? 2 } as _}
+										{#each { length: section.columns ?? 2 } as _, slot (slot)}
 											<div class="rounded border border-dashed border-[color:var(--rule)] p-2">
 												<div class="h-3 rounded bg-[var(--mid)]/5"></div>
 											</div>
@@ -565,7 +566,7 @@
 								{#if layout === 'cards'}
 									{@const cols = Math.min(count, 3)}
 									<div class="grid gap-1.5" style="grid-template-columns: repeat({cols}, 1fr)">
-										{#each { length: Math.min(count, cols * 2) } as _}
+										{#each { length: Math.min(count, cols * 2) } as _, slot (slot)}
 											<div class="rounded border border-[color:var(--rule)] bg-white">
 												<div
 													class="h-6 rounded-t bg-gradient-to-br from-[var(--color-lakebed-100)]/50 to-transparent"
@@ -579,7 +580,7 @@
 									</div>
 								{:else if layout === 'list'}
 									<div class="space-y-1">
-										{#each { length: Math.min(count, 4) } as _}
+										{#each { length: Math.min(count, 4) } as _, slot (slot)}
 											<div
 												class="flex gap-1.5 rounded border border-[color:var(--rule)] bg-white p-1.5"
 											>
@@ -598,7 +599,7 @@
 									<div
 										class="divide-y divide-[var(--rule)] rounded border border-[color:var(--rule)] bg-white"
 									>
-										{#each { length: Math.min(count, 5) } as _}
+										{#each { length: Math.min(count, 5) } as _, slot (slot)}
 											<div class="flex items-center gap-1.5 px-1.5 py-1">
 												<div
 													class="h-2.5 w-2.5 shrink-0 rounded-sm bg-[var(--color-lakebed-100)]/50"
@@ -636,7 +637,7 @@
 					<!-- Footer nav wire -->
 					<div class="bg-[var(--color-lakebed-900)] px-4 py-3">
 						<div class="flex justify-center gap-2">
-							{#each { length: 5 } as _}
+							{#each { length: 5 } as _, slot (slot)}
 								<div class="h-1 w-6 rounded-full bg-white/20"></div>
 							{/each}
 						</div>

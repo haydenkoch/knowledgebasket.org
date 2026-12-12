@@ -1,116 +1,6 @@
-# Source Ops Handoff
+# Import and review sources
 
-This document is the current source-ops handoff and operator runbook for the app repo. It reflects what is actually implemented in `site/` today, what still needs refinement, and how to operate the system safely.
-
-## Current Status
-
-The source system is now a real end-to-end workflow, not just a registry MVP.
-
-Implemented:
-
-- Source registry schema, services, seed data, fetch logs, batches, canonical/source-link tables, and admin surfaces
-- Ingestion runtime under `src/lib/server/ingestion/`
-- Shared staged-run persistence via `source_runs` and `source_run_stages`
-- Candidate evidence storage for field provenance, URL roles, image candidates, quality flags, confidence, and diagnostics
-- Optional AI enrichment for structured offers, people, parsed location parts, conservative field suggestions, and conflict detection
-- Shared published evidence tables for `record_links` and `record_images`
-- Adapter registry plus these adapter families:
-  - `ical_generic`
-  - `rss_generic`
-  - `html_selector`
-  - `api_json`
-  - `grants_gov_api`
-  - `usajobs_api`
-  - `csv_import`
-- Preview-only source testing on `/admin/sources/[id]`
-- Persisted imports that create `source_fetch_log`, `import_batches`, and `imported_candidates`
-- Dedupe fingerprinting and canonical matching during ingest
-- Review queue plus candidate-level review page for update and ambiguous cases
-- Approval publishing into real live coil tables through existing content services
-- Merge-safe update publishing using canonical source snapshots to preserve curator edits
-- Public source provenance rendering on imported live detail pages
-- Scheduled due-source execution through `POST /api/source-ops/run-due`
-- Advisory-lock protection for scheduler-wide and per-source concurrent runs
-- Controlled auto-approve for eligible new candidates
-- Expanded source-health diagnostics, source-quality summaries, and config validation in admin
-- Source quarantine controls, adapter-version tracking, and QA note storage in the source registry
-- Shared detail enrichment improvements for lazy-loaded images, JSON-LD, organizer/venue URLs, and multi-role link capture
-- Curated starter HTML/RSS source configs in `kb-data` instead of relying on hidden adapter presets
-
-Still intentionally out of scope:
-
-- Headless-browser scraping
-- A persisted “system reviewer” user row for auto-approvals
-
-## Repo Source Of Truth
-
-The app repo is now the implementation source of truth for source-ops behavior.
-
-The external `kb-data/source-ops` workspace is still useful for:
-
-- source inventory and starter seed data
-- original design rationale
-- adapter and dedupe reference material
-
-Relevant external references:
-
-- [/Users/hayden/Desktop/kb-data/source-ops/README.md](/Users/hayden/Desktop/kb-data/source-ops/README.md)
-- [/Users/hayden/Desktop/kb-data/source-ops/docs/CODEX-HANDOFF.md](/Users/hayden/Desktop/kb-data/source-ops/docs/CODEX-HANDOFF.md)
-- [/Users/hayden/Desktop/kb-data/source-ops/docs/07-integration-plan.md](/Users/hayden/Desktop/kb-data/source-ops/docs/07-integration-plan.md)
-- [/Users/hayden/Desktop/kb-data/source-ops/docs/04-ingestion-pipeline-design.md](/Users/hayden/Desktop/kb-data/source-ops/docs/04-ingestion-pipeline-design.md)
-- [/Users/hayden/Desktop/kb-data/source-ops/docs/05-review-and-moderation-flow.md](/Users/hayden/Desktop/kb-data/source-ops/docs/05-review-and-moderation-flow.md)
-- [/Users/hayden/Desktop/kb-data/source-ops/data/seed-sources.json](/Users/hayden/Desktop/kb-data/source-ops/data/seed-sources.json)
-- [/Users/hayden/Desktop/kb-data/source-ops/data/source-inventory.json](/Users/hayden/Desktop/kb-data/source-ops/data/source-inventory.json)
-
-## Key Implementation Map
-
-### Database and services
-
-- Source-ops schema: [src/lib/server/db/schema/sources.ts](/Users/hayden/Desktop/kb/site/src/lib/server/db/schema/sources.ts)
-- Schema barrel/relations: [src/lib/server/db/schema/index.ts](/Users/hayden/Desktop/kb/site/src/lib/server/db/schema/index.ts)
-- Source registry services: [src/lib/server/sources.ts](/Users/hayden/Desktop/kb/site/src/lib/server/sources.ts)
-- Fetch log services: [src/lib/server/source-fetch-log.ts](/Users/hayden/Desktop/kb/site/src/lib/server/source-fetch-log.ts)
-- Source run services: [src/lib/server/ingestion/source-runs.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/source-runs.ts)
-- Review/publish services: [src/lib/server/import-candidates.ts](/Users/hayden/Desktop/kb/site/src/lib/server/import-candidates.ts)
-- Merge planner: [src/lib/server/import-candidate-merge.ts](/Users/hayden/Desktop/kb/site/src/lib/server/import-candidate-merge.ts)
-- Public provenance helper: [src/lib/server/source-provenance.ts](/Users/hayden/Desktop/kb/site/src/lib/server/source-provenance.ts)
-
-### Ingestion runtime
-
-- Runtime types: [src/lib/server/ingestion/types.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/types.ts)
-- Evidence helpers: [src/lib/server/ingestion/evidence.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/evidence.ts)
-- Detail enrichment: [src/lib/server/ingestion/detail-enrichment.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/detail-enrichment.ts)
-- AI enrichment: [src/lib/server/ingestion/ai-enrichment.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/ai-enrichment.ts)
-- Shared HTTP/parser helpers: [src/lib/server/ingestion/shared.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/shared.ts)
-- Adapter registry: [src/lib/server/ingestion/registry.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/registry.ts)
-- Dedupe engine: [src/lib/server/ingestion/dedupe.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/dedupe.ts)
-- Health/priority scheduling helpers: [src/lib/server/ingestion/status.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/status.ts)
-- Preview/import pipeline: [src/lib/server/ingestion/pipeline.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/pipeline.ts)
-- Due-source scheduler: [src/lib/server/ingestion/scheduler.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/scheduler.ts)
-
-### Adapters
-
-- iCal: [src/lib/server/ingestion/adapters/ical-generic.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/adapters/ical-generic.ts)
-- RSS: [src/lib/server/ingestion/adapters/rss-generic.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/adapters/rss-generic.ts)
-- HTML: [src/lib/server/ingestion/adapters/html-selector.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/adapters/html-selector.ts)
-- Generic JSON/API: [src/lib/server/ingestion/adapters/api-json.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/adapters/api-json.ts)
-- Grants.gov: [src/lib/server/ingestion/adapters/grants-gov-api.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/adapters/grants-gov-api.ts)
-- USAJobs: [src/lib/server/ingestion/adapters/usajobs-api.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/adapters/usajobs-api.ts)
-- CSV: [src/lib/server/ingestion/adapters/csv-import.ts](/Users/hayden/Desktop/kb/site/src/lib/server/ingestion/adapters/csv-import.ts)
-
-### Admin UI and endpoints
-
-- Source list: [src/routes/admin/sources/+page.server.ts](/Users/hayden/Desktop/kb/site/src/routes/admin/sources/+page.server.ts) and [src/routes/admin/sources/+page.svelte](/Users/hayden/Desktop/kb/site/src/routes/admin/sources/+page.svelte)
-- Source detail/test/import page: [src/routes/admin/sources/[id]/+page.server.ts](/Users/hayden/Desktop/kb/site/src/routes/admin/sources/[id]/+page.server.ts) and [src/routes/admin/sources/[id]/+page.svelte](/Users/hayden/Desktop/kb/site/src/routes/admin/sources/[id]/+page.svelte)
-- Health dashboard: [src/routes/admin/sources/health/+page.server.ts](/Users/hayden/Desktop/kb/site/src/routes/admin/sources/health/+page.server.ts) and [src/routes/admin/sources/health/+page.svelte](/Users/hayden/Desktop/kb/site/src/routes/admin/sources/health/+page.svelte)
-- Review queue: [src/routes/admin/sources/review/+page.server.ts](/Users/hayden/Desktop/kb/site/src/routes/admin/sources/review/+page.server.ts) and [src/routes/admin/sources/review/+page.svelte](/Users/hayden/Desktop/kb/site/src/routes/admin/sources/review/+page.svelte)
-- Candidate decision page: [src/routes/admin/sources/review/[id]/+page.server.ts](/Users/hayden/Desktop/kb/site/src/routes/admin/sources/review/[id]/+page.server.ts) and [src/routes/admin/sources/review/[id]/+page.svelte](/Users/hayden/Desktop/kb/site/src/routes/admin/sources/review/[id]/+page.svelte)
-- Scheduler endpoint: [src/routes/api/source-ops/run-due/+server.ts](/Users/hayden/Desktop/kb/site/src/routes/api/source-ops/run-due/+server.ts)
-
-### Seeding
-
-- Seed script: [scripts/seed-sources.ts](/Users/hayden/Desktop/kb/site/scripts/seed-sources.ts)
-- Source seed data: `kb-data/source-ops/data/seed-sources.json`
+New sources start disabled. Keep review on until a test import and the resulting public listing agree on the title, date, location and destination. The [deployment runbook](PRODUCTION_RUNBOOK.md) covers scheduling and the rules for automatic updates. Follow [database migrations](DATABASE_MIGRATIONS.md) before starting the app.
 
 ## Runtime Behavior
 
@@ -123,7 +13,7 @@ Relevant external references:
 3. Discovers feed/list/API items
 4. Normalizes records into a shared multi-coil shape
 5. Runs shared detail enrichment, structured extraction, link classification, and image discovery
-6. Optionally runs AI enrichment with `gpt-5-mini` when `OPENAI_API_KEY` is configured and the record looks incomplete or conflicted
+6. Optionally runs AI enrichment through OpenAI or Claude when the source opts in, a provider is configured and the record looks incomplete or conflicted
 7. Runs entity matching, quality flagging, and dedupe checks
 8. Returns staged preview data without writing source-op rows
 
@@ -211,6 +101,20 @@ Supported publish targets:
 - `red_pages`
 - `toolbox`
 
+### Weekly review digest
+
+With `REVIEW_DIGEST=on`, every Monday at 08:00 Pacific, the web app emails reviewers a summary. It is built in `src/lib/server/review-digest.ts` and scheduled from `src/hooks.server.ts`, so it does not need the cron service.
+
+The email covers:
+
+- how many candidates wait for review, by coil, and the ten that have waited longest, with their flags and links to their review pages
+- how many items trusted sources published without review in the past week, by coil
+- enabled sources whose health is degraded, unhealthy, stale, broken or needs sign-in, or that failed three checks in a row
+
+Recipients are `REVIEW_DIGEST_TO` (comma-separated) when set, otherwise every moderator and admin who is not banned. Set `REVIEW_DIGEST=off` to stop it. Weeks with nothing to report send nothing.
+
+Each week is claimed once in `site_settings` (`review_digest_last_slot`), so several replicas or a restart do not send it twice. If every send fails, the claim is released and the next check, 15 minutes later, tries again. After a first deploy the most recent Monday counts as due, so the first digest goes out within a few minutes.
+
 ### Public provenance flow
 
 Imported public detail pages now resolve provenance from `canonical_records`, `source_record_links`, and `sources`.
@@ -231,18 +135,21 @@ List pages and search cards still do not render provenance.
 pnpm tsx scripts/seed-sources.ts
 ```
 
-What this does:
+With no arguments it reads `source-ops/data/coil-sources.json` and, when present, the `kb-data` starter file. Pass file paths to seed only those. `pnpm db:seed` runs it too.
 
-- reads the starter source definitions from `kb-data`
-- upserts by slug
-- preserves the app repo as the publishing/runtime environment
-- refreshes curated adapter config for the automated starter HTML/RSS sources
+The [30 catalog sources](../source-ops/data/coil-sources.json) load first. The first entry for a slug or URL wins. Imports run in one transaction. A matching row keeps its settings and edits, even if paused or retired. New entries require review with automatic publication off. A source that needs configuration starts in `configuring`.
 
-Starter source config ownership:
+Each seed entry's `stewardNotes` records how the source was verified and its caveats. Read them before enabling a source. Every entry in `coil-sources.json` is validated by `tests/seed-sources.test.ts`: the adapter exists and supports the coils, and the adapter config passes validation.
 
-- canonical starter-source config lives in [/Users/hayden/Desktop/kb-data/source-ops/data/seed-sources.json](/Users/hayden/Desktop/kb-data/source-ops/data/seed-sources.json)
-- the app DB is refreshed from that file via the seed script
-- if a seeded HTML/RSS source needs selector or feed changes, update `kb-data` first and then re-run the seed script
+Switching a seeded source on:
+
+1. Open `/admin/sources/[id]`, run the preview and check titles, links and dates.
+2. Enable it and set a cadence. Leave review required until a few runs look right, then raise its trust level if it has earned automatic publishing.
+
+Sources that need setup first:
+
+- `jobs-usajobs-indian-country-agencies` needs `USAJOBS_API_KEY` and `USAJOBS_USER_AGENT` (the email registered with the key).
+- Two active sources cannot share a source URL or a fetch URL. When two sources query the same API endpoint, put the endpoint in `adapterConfig.fetchUrl` on the second one, as `funding-grants-gov-indian-health-service` does.
 
 ### Test a single source manually
 
@@ -274,16 +181,32 @@ This path:
 
 ### Optional AI enrichment
 
-If `OPENAI_API_KEY` is set, the pipeline can run an `ai_enrich` stage using `gpt-5-mini` through the OpenAI Responses API with strict JSON schema output.
+Only when `aiEnrichment.enabled` is true and a provider is configured, the pipeline runs an `ai_enrich` stage with structured JSON output. Calls go through `src/lib/server/llm`, which supports two providers:
+
+- OpenAI, through the Responses API with a strict JSON schema. The default model is `gpt-5-mini`, or `OPENAI_INGESTION_MODEL` if set.
+- Claude, through `@anthropic-ai/sdk` with structured outputs. The default model is `claude-haiku-5-5`; `claude-sonnet-5-5` suits harder sources.
+
+How the provider is chosen, first match wins:
+
+1. `aiEnrichment.provider` in the source's adapter config (`openai` or `anthropic`)
+2. `LLM_PROVIDER` (`openai`, `anthropic`, or `none` to turn AI off everywhere)
+3. the prefix of the configured model (`claude-…` or `gpt-…`)
+4. whichever key is set, `OPENAI_API_KEY` first, then `ANTHROPIC_API_KEY`
+
+The model comes from `aiEnrichment.model`, then `LLM_MODEL`, then the provider default. A model that belongs to the other provider is ignored.
+
+Each call has a 60-second timeout, which covers reading the reply, and up to three attempts. Rate limits, timeouts, dropped connections and server errors are retried with backoff. A `retry-after` of up to a minute is waited out in full; a longer one fails the call. A reply that doesn't match the schema is retried once. Refusals, truncated replies and other client errors are not retried. A failed record keeps its deterministic data, and the error shows on the run's `ai_enrich` stage.
 
 Current behavior:
 
-- AI enrichment is optional and conservative
+- Saved facts belong to one source item and version. A change of model alone does not replace them. Once a run reaches its allowance, the next run can pick up deferred items still awaiting review. A preview writes no results.
 - it only runs for records that still look incomplete or conflicted after deterministic parsing
 - it stores flexible facts in `imported_candidates.extracted_facts`
 - it can fill safe gaps such as `cost`, parsed city/state/ZIP, or organizer/provider names
 - it does not silently overwrite conflicting dates or other high-risk fields; those become conflicts and quality flags instead
-- per-source adapter config can tune `aiEnrichment.enabled`, `aiEnrichment.model`, `aiEnrichment.maxRecordsPerRun`, and `aiEnrichment.minDescriptionLength`
+- a link that only AI supplied, such as a registration URL, gets an `ai_suggested_link` flag. Like an AI-found conflict, the flag keeps the item out of automatic publishing, even from a trusted source
+- source content is passed to the model as data, and suggested links must be `http` or `https`
+- per-source adapter config can tune `aiEnrichment.enabled`, `aiEnrichment.provider`, `aiEnrichment.model`, `aiEnrichment.maxRecordsPerRun`, and `aiEnrichment.minDescriptionLength`
 
 ### Retry a source immediately
 
@@ -295,17 +218,10 @@ This path uses the same scheduler-backed source execution service as automated r
 
 Recommended workflow for a newly added or noisy HTML/RSS source:
 
-1. Update its config in `kb-data/source-ops/data/seed-sources.json`
-2. Re-run `pnpm tsx scripts/seed-sources.ts`
-3. Use `/admin/sources/[id]` to test the staged preview and inspect URL roles, image candidates, and quality flags
-4. Quarantine the source if scheduled runs should stop until adapter/config fixes land
-5. Re-run manually once the source preview is stable
-6. Open `/admin/sources/[id]`
-7. Check config validation warnings
-8. Run `Test source`
-9. Confirm normalized records and dedupe results look sane
-10. Run `Run import`
-11. Review a small sample of candidates before trusting the source more broadly
+1. Pause or quarantine the source if scheduled runs should stop.
+2. Edit its settings on `/admin/sources/[id]`. Changing the seed file affects future installs only.
+3. Run `Test source` and inspect dates, links, images, warnings and possible matches.
+4. Run one import and check the candidates before resuming the schedule.
 
 ### Run due sources through the API
 
@@ -375,80 +291,3 @@ The dashboard is derived from existing source, fetch-log, and batch data. There 
 - candidate outcome summary
 - recent repeated errors
 - next-check and recent runtime context stored on the source row
-
-## Verified State
-
-Verified successfully in the app repo:
-
-- `pnpm drizzle-kit generate`
-- `pnpm drizzle-kit migrate`
-- `pnpm tsx scripts/seed-sources.ts`
-- `pnpm check`
-- `pnpm test`
-- `pnpm build`
-
-Additional notes:
-
-- the 20 starter sources seed correctly from `kb-data`
-- curated HTML/RSS source configs are now seeded from `kb-data` into the app DB
-- the Native California source now uses `ical_generic` plus HTML detail enrichment instead of public-side runtime feed merging
-- source review can run in compatibility mode if `canonical_records.source_snapshot` is missing, but the latest migration should still be applied so merge history has a persisted source baseline
-- organization and venue aliases are now additive schema changes and should be present locally before testing duplicate merge workflows
-- the repo still has no historical Drizzle baseline, so generated migrations must be inspected carefully
-- bootstrap-style full-schema output from Drizzle should still be treated as suspect and manually reduced to additive changes only
-- schema-health results are cached in-process, so after applying migrations during local dev you should restart the Svelte server before trusting admin warnings
-
-## Remaining Gaps And Follow-Ups
-
-These are the main follow-ups after the current implementation pass:
-
-- improve weak/publicly limited starter sources whose sites still do not expose good structured listings even after config curation
-- add richer field-by-field reviewer controls if operators need manual override at approve time
-- deepen detail enrichment beyond single-image/single-page extraction when event pages expose galleries, schedule fragments, or richer org/venue metadata
-- decide whether schema-health caching should auto-refresh in development so warnings clear without a restart
-- consider provenance on public list/search surfaces only if it improves UX enough to justify the clutter
-- add stronger operational reporting if scheduler volume grows beyond what fetch-log and batch summaries comfortably show
-- decide whether a persisted system reviewer identity is worth adding for audit clarity
-- revisit multi-coil automated ingestion only after single-coil source behavior is fully trusted
-
-## Suggested Next Thread Prompt
-
-Use this prompt if a future thread needs to continue source-ops work:
-
-```text
-Continue the Knowledge Basket source-ops implementation from the current app repo state.
-
-Start by reading:
-- /Users/hayden/Desktop/kb/site/docs/SOURCE_OPS_HANDOFF.md
-- /Users/hayden/Desktop/kb/site/src/lib/server/ingestion/pipeline.ts
-- /Users/hayden/Desktop/kb/site/src/lib/server/ingestion/scheduler.ts
-- /Users/hayden/Desktop/kb/site/src/lib/server/import-candidates.ts
-- /Users/hayden/Desktop/kb/site/src/routes/admin/sources/health/+page.server.ts
-- /Users/hayden/Desktop/kb/site/src/routes/admin/sources/review/[id]/+page.server.ts
-- /Users/hayden/Desktop/kb-data/source-ops/docs/CODEX-HANDOFF.md
-- /Users/hayden/Desktop/kb-data/source-ops/docs/07-integration-plan.md
-
-Current state:
-- Source registry, ingestion runtime, scheduler endpoint, review queue, live-record publishing, and source-aware merge previews are implemented in the app repo.
-- Adapter families currently implemented: ical, RSS, HTML selector, generic API JSON, Grants.gov, USAJobs, and CSV.
-- Admin source testing, persisted imports, retry-now execution, due-source runs, candidate-level review, and search reindex operations are live.
-- Auto-approve exists but is intentionally narrow and only applies to eligible new candidates.
-- Organization/venue linking, creation from imported data, aliases, duplicate suggestions, and merge flows are now part of the admin stack.
-
-Focus on:
-1. Tightening adapter configs and normalization quality for real seeded sources.
-2. Hardening merge rules for update candidates across coils and enriching source baselines once snapshot storage is guaranteed everywhere.
-3. Adding public provenance/attribution rendering if needed.
-4. Improving operator diagnostics only if current fetch-log and batch views prove insufficient.
-
-Constraints:
-- Preserve existing app behavior outside source-ops.
-- Keep migrations additive and manually reviewed.
-- Follow existing SvelteKit admin patterns.
-- Do not revert unrelated worktree changes.
-```
-
-## Notes
-
-- The app worktree may contain unrelated user changes in future threads. Do not revert them.
-- If source-ops behavior changes materially again, update this handoff doc in the same pass.

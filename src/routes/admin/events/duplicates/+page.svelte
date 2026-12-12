@@ -19,6 +19,14 @@
 			<AlertDescription>Events merged successfully.</AlertDescription>
 		</Alert>
 	{/if}
+	{#if form?.warning}
+		<Alert>
+			<AlertTitle>Search not updated</AlertTitle>
+			<AlertDescription>
+				{form.warning} <a class="underline" href="/admin/settings/search">Open search settings</a>
+			</AlertDescription>
+		</Alert>
+	{/if}
 	{#if form?.error}
 		<Alert variant="destructive">
 			<AlertTitle>Error</AlertTitle>

@@ -1,7 +1,5 @@
 <script lang="ts">
-	import { browser } from '$app/environment';
 	import { onMount } from 'svelte';
-	import * as Card from '$lib/components/ui/card/index.js';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import Checkbox from '$lib/components/ui/checkbox/checkbox.svelte';
 	import { buttonVariants } from '$lib/components/ui/button/index.js';
@@ -32,7 +30,7 @@
 	};
 
 	let open = $state(false);
-	let bannerEl = $state<HTMLDivElement | null>(null);
+	const choiceButton = buttonVariants({ variant: 'outline', class: 'px-2' });
 	let mounted = $state(false);
 	let consent = $state(getConsent());
 	let consentResolved = $state(false);
@@ -79,38 +77,19 @@
 		persistSelection('banner');
 	}
 
-	function syncBannerOffset() {
-		if (!browser) return;
-		const offset = showBanner && bannerEl ? `${bannerEl.offsetHeight}px` : '0px';
-		document.documentElement.style.setProperty('--kb-consent-banner-offset', offset);
-	}
-
-	$effect(() => {
-		if (!browser) return;
-
-		const visible = showBanner;
-		const node = bannerEl;
-		if (!visible || !node) {
-			document.documentElement.style.setProperty('--kb-consent-banner-offset', '0px');
-			return;
-		}
-
-		syncBannerOffset();
-		const observer = new ResizeObserver(() => {
-			syncBannerOffset();
-		});
+	function syncBannerOffset(node: HTMLElement) {
+		const style = document.documentElement.style;
+		const update = () => style.setProperty('--kb-consent-banner-offset', `${node.offsetHeight}px`);
+		update();
+		const observer = new ResizeObserver(update);
 		observer.observe(node);
-		window.addEventListener('resize', syncBannerOffset);
-
 		return () => {
 			observer.disconnect();
-			window.removeEventListener('resize', syncBannerOffset);
-			document.documentElement.style.setProperty('--kb-consent-banner-offset', '0px');
+			style.removeProperty('--kb-consent-banner-offset');
 		};
-	});
+	}
 
 	onMount(() => {
-		if (!browser) return;
 		mounted = true;
 		syncFromStoredConsent();
 
@@ -132,50 +111,32 @@
 		return () => {
 			window.removeEventListener(CONSENT_UPDATED_EVENT, handleConsentUpdated);
 			unsubscribe();
-			document.documentElement.style.setProperty('--kb-consent-banner-offset', '0px');
 		};
 	});
 </script>
 
 {#if showBanner}
-	<div bind:this={bannerEl} class="fixed inset-x-0 bottom-0 z-50 px-4 pb-4 sm:px-6">
-		<Card.Root class="mx-auto max-w-4xl border-border/70 bg-background/98 shadow-2xl backdrop-blur">
-			<Card.Content class="flex flex-col gap-4 p-5 sm:flex-row sm:items-end sm:justify-between">
-				<div class="max-w-2xl space-y-2">
-					<p class="text-xs font-semibold tracking-[0.16em] text-muted-foreground uppercase">
-						Cookie and privacy notice
-					</p>
-					<h2 class="text-lg font-semibold">
-						Choose how Knowledge Basket uses cookies and browser storage
-					</h2>
-					<p class="text-sm leading-6 text-muted-foreground">
-						Essential cookies keep sign-in and security working. Preference, analytics, and
-						marketing technologies stay off until you opt in, and you can reopen these choices any
-						time.
-					</p>
-				</div>
-				<div class="flex flex-wrap gap-3">
-					<button
-						type="button"
-						class={buttonVariants({ variant: 'outline' })}
-						onclick={() => privacyChoicesOpen.set(true)}
-					>
-						Customize
-					</button>
-					<button
-						type="button"
-						class={buttonVariants({ variant: 'outline' })}
-						onclick={rejectNonEssential}
-					>
-						Reject non-essential
-					</button>
-					<button type="button" class={buttonVariants({ variant: 'default' })} onclick={acceptAll}>
-						Accept all
-					</button>
-				</div>
-			</Card.Content>
-		</Card.Root>
-	</div>
+	<aside
+		{@attach syncBannerOffset}
+		aria-label="Cookie and privacy notice"
+		class="fixed inset-x-0 bottom-0 z-50 max-h-[50dvh] overflow-y-auto border-t bg-background"
+	>
+		<div class="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2.5 px-4 py-3">
+			<p class="flex-[1_1_18rem] text-sm">
+				We use essential cookies. Preferences, analytics and marketing stay off unless you allow
+				them.
+			</p>
+			<div class="flex flex-wrap gap-2">
+				<button type="button" class={choiceButton} onclick={() => privacyChoicesOpen.set(true)}>
+					Customize
+				</button>
+				<button type="button" class={choiceButton} onclick={rejectNonEssential}
+					>Essential only</button
+				>
+				<button type="button" class={choiceButton} onclick={acceptAll}>Accept all</button>
+			</div>
+		</div>
+	</aside>
 {/if}
 
 <Dialog.Root
@@ -214,7 +175,7 @@
 				</div>
 			</div>
 
-			{#each editableCategories as category}
+			{#each editableCategories as category (category)}
 				<div class="rounded-xl border border-border/70 p-4">
 					<div class="flex items-start gap-3">
 						<Checkbox

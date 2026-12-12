@@ -1,8 +1,11 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
 import { fail } from '@sveltejs/kit';
 import type { Actions } from './$types';
 import { createResource } from '$lib/server/toolbox';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
 import { buildSubmissionAdminNotes } from '$lib/server/submission-notes';
+
+export const load = async () => ({ choices: listingChoices('toolbox', await getAllOptions()) });
 
 type ToolboxSubmitDeps = {
 	createResource: (data: Parameters<typeof createResource>[0]) => Promise<unknown>;

@@ -183,6 +183,7 @@ export interface FundingItem extends BaseItem {
 	featured?: boolean;
 	unlisted?: boolean;
 	publishedAt?: string;
+	closedAt?: string;
 	rejectedAt?: string;
 	rejectionReason?: string;
 	adminNotes?: string;
@@ -275,6 +276,8 @@ export interface JobItem extends BaseItem {
 
 	applyUrl?: string;
 	applicationDeadline?: string;
+	/** Stays open with no deadline until an editor closes it. */
+	openUntilFilled?: boolean;
 	applicationInstructions?: string;
 
 	indigenousPriority?: boolean;
@@ -347,13 +350,13 @@ export interface KBData {
 
 export type SearchResults = Partial<Record<CoilKey, BaseItem[]>>;
 
-export const coilPaths: Record<CoilKey, string> = {
+export const coilPaths = {
 	events: 'events',
 	funding: 'funding',
 	redpages: 'red-pages',
 	jobs: 'jobs',
 	toolbox: 'toolbox'
-};
+} as const satisfies Record<CoilKey, string>;
 
 export function getCoilPath(coil: CoilKey): string {
 	return coilPaths[coil];

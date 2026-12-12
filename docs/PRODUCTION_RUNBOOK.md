@@ -56,7 +56,8 @@ After seeding published content:
 
 ## Migration parity
 
-- Apply the latest Drizzle migrations before launch and after every deployment that adds schema changes.
+- Railway's pre-deploy `pnpm db:migrate` applies the committed SQL in `drizzle/`. Verify this effective command on the production web service. Railway retires legacy `railway.toml` support on 2027-01-01, so move the settings into the service before that cutoff. [Railway config reference](https://docs.railway.com/config-as-code/reference)
+- Before the first deployment against a push-built database, follow the [baseline cutover](DATABASE_MIGRATIONS.md#the-baseline).
 - Verify `GET /api/health` reports schema checks as healthy for:
   - source ops
   - privacy request storage
@@ -67,7 +68,7 @@ After seeding published content:
 
 ## Scheduler / cron requirements
 
-- Source ingestion automation requires a recurring call to:
+- Source ingestion and listing expiry run on a recurring call to:
   - `POST /api/source-ops/run-due`
 - Protect the endpoint with either:
   - a privileged authenticated session, or
@@ -75,6 +76,41 @@ After seeding published content:
 - Recommended cadence:
   - every 15 minutes for production
   - every 60 minutes for low-volume staging environments
+
+### Railway cron service
+
+Create a second service in the same Railway project from this repository:
+
+1. Settings → Config-as-code → path: `/railway.cron.toml`. This step is
+   required. Railway config files override dashboard settings, and the default
+   `railway.toml` would start the web app and run migrations. The cron file
+   sets the start command (`node scripts/trigger-run-due.mjs`), the schedule
+   (`*/15 * * * *`), no pre-deploy command and no build.
+2. Variables:
+   - `SOURCE_OPS_URL`: the public app URL, for example `https://knowledgebasket.org`
+   - `SOURCE_OPS_SECRET`: a reference to the web service's `SOURCE_OPS_SECRET`
+3. After the first deploy, check that the service shows the cron schedule and
+   that its logs show `run-due complete` or `Skipped`.
+
+Each run exits 0 when the pass finished or another pass was already running,
+and 1 otherwise, so failed runs show up in the service's deploy history.
+
+### How a pass behaves
+
+- One pass at a time. A second caller gets HTTP 409 and nothing starts.
+- A source is never ingested twice at once: scheduled runs, admin retries and
+  manual imports share a per-source lock. A busy manual import answers 409.
+- A pass stops starting new sources after 10 minutes. The rest are reported as
+  `deferredForBudget` and stay due for the next pass.
+- Runs left `running` by a crashed or redeployed process are closed as failed,
+  always under the source's lock, so a live run is never closed. When the
+  source next runs, rows older than 30 minutes are closed; each pass also
+  closes rows older than 6 hours. The count is reported as `staleRunsClosed`.
+- If a run's database connection drops, it loses its lock and stops before its
+  next write phase, so another runner cannot overlap it.
+- Lock connections are opened separately from the app's pool, one per held
+  lock, and closed when the lock is released.
+- The expiry sweep runs after ingestion in the same request.
 
 ## Starter source activation
 
@@ -93,6 +129,50 @@ Recommended launch habit:
 2. Manually test each source in `/admin/sources/[id]`.
 3. Enable only the sources that meet the activation bar.
 4. Confirm `/admin/sources/health` stays readable after the first scheduled runs.
+
+## Publishing and source changes
+
+Each source has one publishing choice on `/admin/sources/[id]`:
+
+- **Review every item.** Everything waits in the review queue.
+- **Publish new items automatically.** New items publish without review; changes
+  to items already on the site wait for review.
+- **Publish new items and changes automatically.** Changes to items this source
+  published also apply without review. Fields someone edited on the site are
+  kept.
+
+Automatic publishing also needs a source confidence score of 4 or 5, a
+candidate confidence of at least 0.82, and no error-level or blocking quality
+flag. Anything else goes to review.
+
+How changes are detected:
+
+- Each run fingerprints every item as the source lists it, before AI
+  enrichment. Case, images and application links count; whitespace and the
+  organization or venue the site matched do not. The link from a published
+  item back to its source stores the fingerprint it was published from.
+- Items are matched to that link by the source's own item id, or by the item
+  URL when the source gives no id.
+- Same fingerprint: the item is skipped as a duplicate. Different fingerprint:
+  a new update candidate is queued. The approved candidate stays as history.
+- An open candidate with the same fingerprint is left as it is, so a
+  `needs_info` note survives reruns. A rejected version is never queued again,
+  even if the source changes and then reverts to it.
+- Changes apply automatically only while the listing is still published and
+  has a record of what the source last said. If someone unpublished, rejected
+  or cancelled it, or it was published before that record existed, the change
+  waits for review.
+- An automatic approval never overrides a reviewer: if someone rejects or
+  marks the candidate `needs_info` while the run is going, their decision
+  stands.
+- Updates never clear a listing's organization or venue. Automatic updates
+  only fill one in when the listing has none; replacing one needs a reviewer.
+- Events with no date in the source are rejected at import rather than given
+  today's date.
+- Links and open candidates from before this existed have no fingerprint. The
+  first run after deploy records one and treats the item as unchanged. Open
+  `needs_info` candidates keep their status and notes even when AI enrichment
+  changed their wording.
 
 ## Alert ownership
 

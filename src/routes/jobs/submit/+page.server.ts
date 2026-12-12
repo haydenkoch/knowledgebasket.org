@@ -1,9 +1,12 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
 import { fail } from '@sveltejs/kit';
 import type { Actions } from './$types';
 import { createJob } from '$lib/server/jobs';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
 import { uploadImage } from '$lib/server/upload';
 import { buildSubmissionAdminNotes, parseDateInput } from '$lib/server/submission-notes';
+
+export const load = async () => ({ choices: listingChoices('jobs', await getAllOptions()) });
 
 type JobSubmitDeps = {
 	createJob: (data: Parameters<typeof createJob>[0]) => Promise<unknown>;
@@ -81,7 +84,15 @@ export function _createJobSubmitActions(deps: JobSubmitDeps = { createJob, uploa
 
 			let imageUrl: string | null = null;
 			if (image instanceof File && image.size > 0) {
-				imageUrl = await deps.uploadImage(image, 'jobs');
+				try {
+					imageUrl = await deps.uploadImage(image, 'jobs');
+				} catch {
+					return fail(400, {
+						error:
+							'Image upload failed. Choose a JPG, PNG or WebP up to 5 MB, or submit without it.',
+						values
+					});
+				}
 			}
 
 			await deps.createJob({

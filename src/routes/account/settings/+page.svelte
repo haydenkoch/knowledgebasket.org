@@ -58,10 +58,9 @@
 							placeholder="you@example.com"
 						/>
 					</Field.Content>
-					<Field.Description>
-						We'll email your current address with a confirmation link. The change takes effect once
-						you click it.
-					</Field.Description>
+					{#if !form?.emailSuccess}
+						<Field.Description>You'll need access to both inboxes.</Field.Description>
+					{/if}
 				</Field.Field>
 				{#if form?.emailError}
 					<p class="text-sm text-destructive">{form.emailError}</p>

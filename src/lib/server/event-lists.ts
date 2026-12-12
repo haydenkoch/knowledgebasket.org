@@ -50,7 +50,7 @@ export async function createList(data: {
 	slug: string;
 	title: string;
 	sortOrder?: number;
-}): Promise<EventListRow> {
+}): Promise<EventListRow | null> {
 	const [row] = await db
 		.insert(eventLists)
 		.values({
@@ -58,9 +58,9 @@ export async function createList(data: {
 			title: data.title,
 			sortOrder: data.sortOrder ?? 0
 		})
+		.onConflictDoNothing({ target: eventLists.slug })
 		.returning();
-	if (!row) throw new Error('Failed to create list');
-	return row;
+	return row ?? null;
 }
 
 export async function updateList(

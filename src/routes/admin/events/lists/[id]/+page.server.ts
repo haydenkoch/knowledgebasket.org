@@ -1,6 +1,7 @@
 import type { Actions, PageServerLoad } from './$types';
-import { error, redirect } from '@sveltejs/kit';
+import { error, fail, redirect } from '@sveltejs/kit';
 import {
+	getListBySlug,
 	getListById,
 	getListEvents,
 	addEventToList,
@@ -57,6 +58,9 @@ export const actions: Actions = {
 		const title = (fd.get('title') as string)?.trim();
 		const slug = (fd.get('slug') as string)?.trim();
 		if (!title) return { success: false, error: 'Title required' };
+		const other = slug && (await getListBySlug(slug));
+		if (other && other.id !== params.id)
+			return fail(409, { error: 'This list address is taken. Choose a different slug.' });
 		await updateList(params.id, { title, slug: slug || undefined });
 		return { success: true };
 	},

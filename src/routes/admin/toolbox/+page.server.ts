@@ -1,6 +1,7 @@
+import { approveSelection } from '$lib/server/publication';
 import type { Actions, PageServerLoad } from './$types';
 import {
-	bulkApproveResources,
+	approveResource,
 	bulkDeleteResources,
 	bulkRejectResources,
 	getResourcesForAdmin,
@@ -43,8 +44,7 @@ export const actions: Actions = {
 		const formData = await request.formData();
 		const ids = formData.getAll('ids') as string[];
 		if (ids.length === 0) return { success: false };
-		const count = await bulkApproveResources(ids, locals.user!.id);
-		return { success: true, count };
+		return approveSelection(ids, locals.user!.id, approveResource);
 	},
 	bulkReject: async ({ request, locals }) => {
 		const formData = await request.formData();

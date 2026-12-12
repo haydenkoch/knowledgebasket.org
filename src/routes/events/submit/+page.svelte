@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
@@ -17,14 +18,7 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Calendar } from '$lib/components/ui/calendar/index.js';
 	import { CalendarDate, getLocalTimeZone } from '@internationalized/date';
-	import {
-		eventTypeTags,
-		eventGeographyOptions,
-		eventAudienceOptions,
-		eventCostOptions,
-		placeholders,
-		suggestedOrganizations
-	} from '$lib/data/formSchema';
+	import { placeholders, suggestedOrganizations } from '$lib/data/formSchema';
 	import * as Command from '$lib/components/ui/command/index.js';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import XIcon from '@lucide/svelte/icons/x';
@@ -75,7 +69,7 @@
 		error?: string;
 		values?: Record<string, string>;
 	} | null;
-	let { data } = $props();
+	let { data }: { data: import('./$types').PageData } = $props();
 	let form = $derived(
 		($page as unknown as { form?: FormResult }).form ??
 			(data as { form?: FormResult })?.form ??
@@ -281,22 +275,23 @@
 	breadcrumbHref="/events"
 	breadcrumbLabel="Events"
 	pageTitle="Submit an Event"
-	pageDescription="List an Indigenous-led or Indigenous-serving event in the Knowledge Basket. All submissions are reviewed by IFS staff before publishing. Listings are free."
-	noticeLabel="Moderation Note"
-	noticeText="All submissions are reviewed within 3–5 business days. You'll receive an email when your event is approved or if IFS staff need more information."
+	pageDescription="List an Indigenous-led or Indigenous-serving event in the Knowledge Basket."
 	success={successData}
 >
 	{#snippet footerContent()}
-		Submissions are reviewed within 3–5 business days. Listings are free. By submitting you agree to
-		the <a href="/terms" class="underline underline-offset-2">Terms of Service</a> and
-		<a href="/privacy" class="underline underline-offset-2">Privacy Policy</a>.
+		Listings are free. By submitting you agree to the <a
+			href={resolve('/terms')}
+			class="underline underline-offset-2">Terms of Service</a
+		>
+		and
+		<a href={resolve('/privacy')} class="underline underline-offset-2">Privacy Policy</a>.
 	{/snippet}
 	<form
 		method="POST"
-		action="?/default"
 		enctype="multipart/form-data"
 		aria-describedby={form?.error ? 'submit-error' : undefined}
-		use:enhance={() => {
+		use:enhance={({ cancel }) => {
+			if (submitting) return cancel();
 			trackSubmissionSubmitted('event');
 			submitting = true;
 			return async ({ result, update }) => {
@@ -306,7 +301,7 @@
 						await update();
 						return;
 					}
-					if (result.type === 'failure') await update();
+					await update();
 				} finally {
 					submitting = false;
 				}
@@ -400,31 +395,29 @@
 					<Field.Content>
 						<input type="hidden" name="event_type" value={eventTypes.join(', ')} />
 						<Popover.Root bind:open={eventTypeOpen}>
+							{#if eventTypes.length > 0}
+								<div class="mb-2 flex flex-wrap gap-1.5">
+									{#each eventTypes as tag (tag)}
+										<span
+											class="inline-flex items-center gap-1 rounded bg-primary px-2 py-0.5 text-[11px] font-semibold tracking-wide text-primary-foreground uppercase"
+										>
+											{tag}
+											<button
+												type="button"
+												aria-label="Remove {tag}"
+												onclick={() => removeEventType(tag)}
+												class="hover:opacity-70"><XIcon class="size-3" /></button
+											>
+										</span>
+									{/each}
+								</div>
+							{/if}
 							<Popover.Trigger
 								id="event_type"
 								class="flex min-h-9 w-full items-start justify-between rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
 								aria-label="Add event type tags"
 							>
 								<div class="flex flex-wrap gap-1.5">
-									{#if eventTypes.length > 0}
-										{#each eventTypes as tag (tag)}
-											<span
-												class="inline-flex items-center gap-1 rounded bg-primary px-2 py-0.5 text-[11px] font-semibold tracking-wide text-primary-foreground uppercase"
-											>
-												{tag}
-												<button
-													type="button"
-													aria-label="Remove {tag}"
-													onclick={(e) => {
-														e.preventDefault();
-														e.stopPropagation();
-														removeEventType(tag);
-													}}
-													class="hover:opacity-70"><XIcon class="size-3" /></button
-												>
-											</span>
-										{/each}
-									{/if}
 									<span class="text-muted-foreground"
 										>{eventTypes.length ? 'Add another…' : 'Search to add types…'}</span
 									>
@@ -436,7 +429,7 @@
 									<Command.List>
 										<Command.Empty>No type found.</Command.Empty>
 										<Command.Group>
-											{#each eventTypeTags as tag (tag)}
+											{#each data.eventTypes as tag (tag)}
 												<Command.Item value={tag} onSelect={() => toggleEventType(tag)}>
 													<span class:invisible={!eventTypes.includes(tag)}>
 														<CheckIcon class="size-4 shrink-0" />
@@ -461,11 +454,10 @@
 						<input type="hidden" name="geography" value={geography} />
 						<Select.Root type="single" bind:value={geography}>
 							<Select.Trigger class="w-full">
-								{eventGeographyOptions.find((o) => o.value === geography)?.label ??
-									'Choose geography'}
+								{data.regionOptions.find((o) => o.value === geography)?.label ?? 'Choose geography'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each eventGeographyOptions as opt}
+								{#each data.regionOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -483,10 +475,10 @@
 						<input type="hidden" name="audience" value={audience} />
 						<Select.Root type="single" bind:value={audience}>
 							<Select.Trigger class="w-full">
-								{eventAudienceOptions.find((o) => o.value === audience)?.label ?? 'Choose audience'}
+								{data.audienceOptions.find((o) => o.value === audience)?.label ?? 'Choose audience'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each eventAudienceOptions as opt}
+								{#each data.audienceOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -500,10 +492,10 @@
 						<input type="hidden" name="cost" value={cost} />
 						<Select.Root type="single" bind:value={cost}>
 							<Select.Trigger class="w-full">
-								{eventCostOptions.find((o) => o.value === cost)?.label ?? 'Choose cost'}
+								{data.costOptions.find((o) => o.value === cost)?.label ?? 'Choose cost'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each eventCostOptions as opt}
+								{#each data.costOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -575,16 +567,20 @@
 						<input type="hidden" name="start_date" value={startDateStr} />
 						<Popover.Root>
 							<Popover.Trigger id="start_date" class="w-full">
-								<Button variant="outline" class="w-full justify-start font-normal">
-									<CalendarIcon class="mr-2 size-4 text-muted-foreground" />
-									{startDate
-										? startDate.toDate(getLocalTimeZone()).toLocaleDateString('en-US', {
-												month: '2-digit',
-												day: '2-digit',
-												year: 'numeric'
-											})
-										: 'MM/DD/YYYY'}
-								</Button>
+								{#snippet child({ props })}<Button
+										{...props}
+										variant="outline"
+										class="w-full justify-start font-normal"
+									>
+										<CalendarIcon class="mr-2 size-4 text-muted-foreground" />
+										{startDate
+											? startDate.toDate(getLocalTimeZone()).toLocaleDateString('en-US', {
+													month: '2-digit',
+													day: '2-digit',
+													year: 'numeric'
+												})
+											: 'MM/DD/YYYY'}
+									</Button>{/snippet}
 							</Popover.Trigger>
 							<Popover.Content class="w-auto overflow-hidden p-0" align="start">
 								<Calendar type="single" bind:value={startDate} captionLayout="dropdown" />
@@ -606,16 +602,20 @@
 						<input type="hidden" name="end_date" value={endDateStr} />
 						<Popover.Root>
 							<Popover.Trigger id="end_date" class="w-full">
-								<Button variant="outline" class="w-full justify-start font-normal">
-									<CalendarIcon class="mr-2 size-4 text-muted-foreground" />
-									{endDate
-										? endDate.toDate(getLocalTimeZone()).toLocaleDateString('en-US', {
-												month: '2-digit',
-												day: '2-digit',
-												year: 'numeric'
-											})
-										: 'MM/DD/YYYY'}
-								</Button>
+								{#snippet child({ props })}<Button
+										{...props}
+										variant="outline"
+										class="w-full justify-start font-normal"
+									>
+										<CalendarIcon class="mr-2 size-4 text-muted-foreground" />
+										{endDate
+											? endDate.toDate(getLocalTimeZone()).toLocaleDateString('en-US', {
+													month: '2-digit',
+													day: '2-digit',
+													year: 'numeric'
+												})
+											: 'MM/DD/YYYY'}
+									</Button>{/snippet}
 							</Popover.Trigger>
 							<Popover.Content class="w-auto overflow-hidden p-0" align="start">
 								<Calendar type="single" bind:value={endDate} captionLayout="dropdown" />

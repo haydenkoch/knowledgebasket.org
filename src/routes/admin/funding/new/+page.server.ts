@@ -1,3 +1,4 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
 import type { Actions, PageServerLoad } from './$types';
 import { fail, redirect } from '@sveltejs/kit';
 import { requirePrivilegedApiUser } from '$lib/server/access-control';
@@ -16,8 +17,9 @@ import {
 } from '$lib/server/admin-content';
 
 export const load: PageServerLoad = async () => {
-	const organizations = await getAllOrganizations();
+	const [organizations, options] = await Promise.all([getAllOrganizations(), getAllOptions()]);
 	return {
+		choices: listingChoices('funding', options),
 		organizations: organizations.map((organization) => ({
 			id: organization.id,
 			name: organization.name

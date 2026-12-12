@@ -39,13 +39,11 @@
 	currentOrder={data.currentOrder}
 	{sortOptions}
 	searchPlaceholder="Search resources…"
-	addHref="/admin/toolbox/new"
+	section="toolbox"
 	addLabel="Add resource"
 	emptyTitle="No toolbox resources yet"
 	emptyDescription="Create your first resource to get started."
-	sectionTitle="Toolbox"
 	tableAriaLabel="Toolbox review queue"
-	columnCount={8}
 	itemLabelSingular="resource"
 	itemLabelPlural="resources"
 	selectionLabel={(item) => `Select ${item.title}`}

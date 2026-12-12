@@ -39,13 +39,11 @@
 	currentOrder={data.currentOrder}
 	{sortOptions}
 	searchPlaceholder="Search listings…"
-	addHref="/admin/red-pages/new"
+	section="red-pages"
 	addLabel="Add listing"
 	emptyTitle="No Red Pages listings yet"
 	emptyDescription="Create your first directory listing to get started."
-	sectionTitle="Red Pages"
 	tableAriaLabel="Red Pages review queue"
-	columnCount={8}
 	itemLabelSingular="listing"
 	itemLabelPlural="listings"
 	selectionLabel={(item) => `Select ${item.title}`}

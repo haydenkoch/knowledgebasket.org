@@ -1,14 +1,13 @@
 import type { PageServerLoad, Actions } from './$types';
-import { fail } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 import { createEvent } from '$lib/server/events';
 import { fetchEventsFromIcalFeed } from '$lib/server/ical-feed';
 import type { EventItem } from '$lib/data/kb';
 
 export const load: PageServerLoad = async () => {
-	return {
-		legacyImportEnabled: env.ALLOW_LEGACY_EVENT_IMPORT === 'true'
-	};
+	if (env.ALLOW_LEGACY_EVENT_IMPORT !== 'true') redirect(303, '/admin/sources');
+	return {};
 };
 
 export const actions: Actions = {

@@ -1,19 +1,7 @@
-/**
- * Events filter and pagination state — v2.
- *
- * Same shape and contract as `use-events-filters.svelte.ts`, with new filter axes:
- *   - formatSelect       (in_person | online | hybrid)
- *   - audienceSelect     (free-text from event.audience, faceted)
- *   - sortBy             (sort order, replaces hard-coded ascending sort)
- *   - featuredOnly       (only event.featured === true)
- *   - hideSoldOut        (drop event.soldOut === true)
- *   - registrationOpen   (drop events whose registrationDeadline has passed)
- *   - closingThisWeek    (only events with registrationDeadline in the next 7 days)
- *
- * Call from events +page.svelte only (uses runes).
- */
 import type { EventItem } from '$lib/data/kb';
-import { eventTypeGroups, eventTypeTags } from '$lib/data/formSchema';
+import { page } from '$app/state';
+import { resolve } from '$app/paths';
+import { replaceState } from '$app/navigation';
 import {
 	EVENT_COST_FILTERS,
 	countEventsByCostBucket,
@@ -24,7 +12,7 @@ import {
 	filterByFacets,
 	facetCounts,
 	parseEventStart,
-	eventTypeGroupCounts,
+	getEventTypeTags,
 	eventMatchesTypeGroup
 } from '$lib/utils/format';
 const EVENTS_PAGE_SIZE = 12;
@@ -51,54 +39,42 @@ function parseDeadline(value: string | undefined | null): number | null {
 	return Number.isNaN(ts) ? null : ts;
 }
 
-export type EventsFiltersData = { events?: EventItem[]; initialSearchQuery?: string | null };
-
-export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFiltersData)) {
-	const events = $derived(
-		((typeof data === 'function' ? data() : data).events ?? []) as EventItem[]
+export function useEventsFiltersV2(getEvents: () => EventItem[]) {
+	const events = $derived(getEvents());
+	const params = $derived(page.url.searchParams);
+	const { start: todayStart, end: defaultRangeEnd } = getDefaultRange();
+	let searchQuery = $derived(params.get('q') ?? '');
+	let regionSelect = $derived(params.getAll('region'));
+	let typeSelect = $derived(params.getAll('type'));
+	let costFilter = $derived(params.getAll('cost'));
+	let formatSelect = $derived(params.getAll('format'));
+	let audienceSelect = $derived(params.getAll('audience'));
+	let sortBy = $derived(
+		EVENTS_SORT_OPTIONS.find(({ id }) => id === params.get('sort'))?.id ?? 'soonest'
 	);
-	const initialSearchQuery = $derived(
-		((typeof data === 'function' ? data() : data).initialSearchQuery ?? '').trim()
-	);
-
-	let searchQuery = $state('');
-	let regionSelect = $state<string[]>([]);
-	let typeSelect = $state<string[]>([]);
-	let costFilter = $state<string[]>([]);
-	let formatSelect = $state<string[]>([]);
-	let audienceSelect = $state<string[]>([]);
-	let sortBy = $state<EventsSortKey>('soonest');
-	let featuredOnly = $state(false);
-	let hideSoldOut = $state(false);
-	let registrationOpen = $state(false);
-	let closingThisWeek = $state(false);
-	let rangeStart = $state(getDefaultRange().start);
-	let rangeEnd = $state(getDefaultRange().end);
+	let featuredOnly = $derived(params.get('featured') === '1');
+	let hideSoldOut = $derived(params.get('available') === '1');
+	let registrationOpen = $derived(params.get('open') === '1');
+	let closingThisWeek = $derived(params.get('closing') === '1');
+	let rangeStart = $derived(parseDeadline(params.get('from')) ?? todayStart);
+	let rangeEnd = $derived(parseDeadline(params.get('to')) ?? defaultRangeEnd);
 	let sliderIndices = $state<[number, number] | null>(null);
-	let pageBinding = $state(1);
+	let pageBinding = $derived(Math.max(1, Number.parseInt(params.get('page') ?? '', 10) || 1));
 
-	$effect(() => {
-		searchQuery = initialSearchQuery;
-	});
-
-	const todayStart = $derived(new Date(new Date().setHours(0, 0, 0, 0)).getTime());
-	const defaultRangeEnd = $derived(
-		new Date(new Date().getFullYear(), new Date().getMonth() + 13, 0, 23, 59, 59, 999).getTime()
-	);
 	const oneWeekFromNow = $derived(todayStart + 7 * 24 * 60 * 60 * 1000);
+
+	const eventRanges = $derived(
+		events.flatMap((event) => {
+			const start = parseEventStart(event.startDate);
+			if (start == null) return [];
+			const end = Math.max(start, parseEventStart(event.endDate) ?? start);
+			return [{ event, start, end }];
+		})
+	);
 
 	const dateBuckets = $derived.by(() => {
 		const now = new Date();
 		const buckets: { label: string; start: number; end: number; count: number }[] = [];
-		const eventRanges = events
-			.map((e) => {
-				const startTs = parseEventStart(e.startDate);
-				if (startTs == null) return null;
-				const endTs = e.endDate?.trim() ? (parseEventStart(e.endDate) ?? startTs) : startTs;
-				const end = endTs >= startTs ? endTs : startTs;
-				return { start: startTs, end };
-			})
-			.filter((r): r is { start: number; end: number } => r != null);
 		for (let i = -12; i < 12; i++) {
 			const y = now.getFullYear();
 			const m = now.getMonth() + i;
@@ -141,7 +117,6 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 
 	const regionCounts = $derived(facetCounts(events, 'region'));
 	const audienceCounts = $derived(facetCounts(events, 'audience'));
-	const typeGroupCounts = $derived(eventTypeGroupCounts(events, eventTypeGroups));
 	const costCounts = $derived(countEventsByCostBucket(events));
 	const regionValues = $derived(Object.keys(regionCounts).sort());
 	const audienceValues = $derived(Object.keys(audienceCounts).sort());
@@ -150,11 +125,25 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 	);
 
 	// ── Filter chain ──────────────────────────────────────────────────────────
-	const searchFiltered = $derived(
-		events.filter((e) => matchSearch(e, searchQuery, ['location', 'region', 'type', 'title']))
+	const eventsInDateRange = $derived(
+		eventRanges
+			.filter(
+				({ event, start, end }) =>
+					start <= rangeEnd &&
+					end >= rangeStart &&
+					matchSearch(event, searchQuery, [
+						'location',
+						'region',
+						'type',
+						'types',
+						'organizationName',
+						'hostOrg'
+					])
+			)
+			.map(({ event }) => event)
 	);
 	const costFiltered = $derived(
-		searchFiltered.filter((e) => eventMatchesCostFilters(e, costFilter))
+		eventsInDateRange.filter((e) => eventMatchesCostFilters(e, costFilter))
 	);
 	const regionFiltered = $derived(filterByFacets(costFiltered, { region: regionSelect }));
 	const audienceFiltered = $derived(filterByFacets(regionFiltered, { audience: audienceSelect }));
@@ -163,24 +152,14 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 			? audienceFiltered
 			: audienceFiltered.filter((e) => !!e.eventFormat && formatSelect.includes(e.eventFormat))
 	);
-	const typeGroupsForFilter = $derived(
-		eventTypeGroups.filter((g) => g.tags.some((tag) => typeSelect.includes(tag)))
-	);
+	const typeTags = $derived([...new Set(events.flatMap(getEventTypeTags))].sort());
 	const facetFiltered = $derived(
 		typeSelect.length === 0
 			? formatFiltered
-			: formatFiltered.filter((e) =>
-					typeGroupsForFilter.some((g) => eventMatchesTypeGroup(e, g.tags))
-				)
-	);
-	const dateFiltered = $derived(
-		facetFiltered.filter((e) => {
-			const t = parseEventStart(e.startDate);
-			return t != null && t >= rangeStart && t <= rangeEnd;
-		})
+			: formatFiltered.filter((e) => eventMatchesTypeGroup(e, typeSelect))
 	);
 	const statusFiltered = $derived(
-		dateFiltered.filter((e) => {
+		facetFiltered.filter((e) => {
 			if (featuredOnly && !e.featured) return false;
 			if (hideSoldOut && e.soldOut) return false;
 			if (registrationOpen) {
@@ -197,16 +176,9 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 	);
 
 	// ── Derived counts (against current date range) ──────────────────────────
-	const eventsInDateRange = $derived(
-		searchFiltered.filter((e) => {
-			const t = parseEventStart(e.startDate);
-			return t != null && t >= rangeStart && t <= rangeEnd;
-		})
-	);
 	const costCountsInRange = $derived(countEventsByCostBucket(eventsInDateRange));
 	const regionCountsInRange = $derived(facetCounts(eventsInDateRange, 'region'));
 	const audienceCountsInRange = $derived(facetCounts(eventsInDateRange, 'audience'));
-	const typeGroupCountsInRange = $derived(eventTypeGroupCounts(eventsInDateRange, eventTypeGroups));
 	const formatCountsInRange = $derived.by(() => {
 		const out: Record<string, number> = {};
 		for (const e of eventsInDateRange) {
@@ -226,14 +198,6 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 	const audienceValuesVisible = $derived(
 		audienceValues.filter((a) => (audienceCountsInRange[a] ?? 0) > 0 || audienceSelect.includes(a))
 	);
-	const typeTagsVisible = $derived.by(() => {
-		return eventTypeTags.filter((tag) => {
-			const group = eventTypeGroups.find((g) => (g.tags as readonly string[]).includes(tag));
-			const count = group ? (typeGroupCountsInRange[group.label] ?? 0) : 0;
-			return count > 0 || typeSelect.includes(tag);
-		});
-	});
-
 	// ── Sort ──────────────────────────────────────────────────────────────────
 	const filtered = $derived.by(() => {
 		const list = [...statusFiltered];
@@ -280,7 +244,31 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 	);
 
 	$effect(() => {
-		if (pageBinding > totalPages) pageBinding = Math.max(1, totalPages);
+		const url = new URL(page.url);
+		const values = {
+			q: searchQuery,
+			region: regionSelect,
+			type: typeSelect,
+			cost: costFilter,
+			format: formatSelect,
+			audience: audienceSelect,
+			sort: sortBy === 'soonest' ? '' : sortBy,
+			featured: featuredOnly && '1',
+			available: hideSoldOut && '1',
+			open: registrationOpen && '1',
+			closing: closingThisWeek && '1',
+			from: rangeStart !== todayStart && new Date(rangeStart).toISOString(),
+			to: rangeEnd !== defaultRangeEnd && new Date(rangeEnd).toISOString(),
+			page: currentPage > 1 && String(currentPage)
+		};
+		for (const [key, value] of Object.entries(values)) {
+			url.searchParams.delete(key);
+			for (const entry of Array.isArray(value) ? value : [value]) {
+				if (entry) url.searchParams.append(key, entry);
+			}
+		}
+		if (url.search !== page.url.search)
+			replaceState(resolve(url.search ? `/events?${url.searchParams}` : '/events'), page.state);
 	});
 
 	function setRangeFromIndices(minIx: number, maxIx: number) {
@@ -306,6 +294,7 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 	}
 
 	function clearFilters() {
+		pageBinding = 1;
 		searchQuery = '';
 		regionSelect = [];
 		typeSelect = [];
@@ -319,10 +308,6 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 		sortBy = 'soonest';
 		rangeStart = todayStart;
 		rangeEnd = defaultRangeEnd;
-	}
-
-	function toggleMulti(arr: string[], value: string): string[] {
-		return arr.includes(value) ? arr.filter((x) => x !== value) : [...arr, value];
 	}
 
 	return {
@@ -422,65 +407,11 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 		get numBuckets() {
 			return numBuckets;
 		},
-		get dateRangeMinIx() {
-			return dateRangeMinIx;
-		},
-		get dateRangeMaxIx() {
-			return dateRangeMaxIx;
-		},
 		get sliderMinIx() {
 			return sliderMinIx;
 		},
 		get sliderMaxIx() {
 			return sliderMaxIx;
-		},
-		get regionCounts() {
-			return regionCounts;
-		},
-		get audienceCounts() {
-			return audienceCounts;
-		},
-		get typeGroupCounts() {
-			return typeGroupCounts;
-		},
-		get costCounts() {
-			return costCounts;
-		},
-		get regionValues() {
-			return regionValues;
-		},
-		get audienceValues() {
-			return audienceValues;
-		},
-		get costValues() {
-			return costValues;
-		},
-		get searchFiltered() {
-			return searchFiltered;
-		},
-		get costFiltered() {
-			return costFiltered;
-		},
-		get regionFiltered() {
-			return regionFiltered;
-		},
-		get audienceFiltered() {
-			return audienceFiltered;
-		},
-		get formatFiltered() {
-			return formatFiltered;
-		},
-		get facetFiltered() {
-			return facetFiltered;
-		},
-		get dateFiltered() {
-			return dateFiltered;
-		},
-		get statusFiltered() {
-			return statusFiltered;
-		},
-		get eventsInDateRange() {
-			return eventsInDateRange;
 		},
 		get costCountsInRange() {
 			return costCountsInRange;
@@ -490,9 +421,6 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 		},
 		get audienceCountsInRange() {
 			return audienceCountsInRange;
-		},
-		get typeGroupCountsInRange() {
-			return typeGroupCountsInRange;
 		},
 		get formatCountsInRange() {
 			return formatCountsInRange;
@@ -506,8 +434,8 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 		get audienceValuesVisible() {
 			return audienceValuesVisible;
 		},
-		get typeTagsVisible() {
-			return typeTagsVisible;
+		get typeTags() {
+			return typeTags;
 		},
 		get filtered() {
 			return filtered;
@@ -528,8 +456,6 @@ export function useEventsFiltersV2(data: EventsFiltersData | (() => EventsFilter
 		handleSliderChange,
 		handleSliderCommit,
 		clearFilters,
-		toggleMulti,
-		EVENTS_PAGE_SIZE,
-		eventTypeGroups
+		EVENTS_PAGE_SIZE
 	};
 }

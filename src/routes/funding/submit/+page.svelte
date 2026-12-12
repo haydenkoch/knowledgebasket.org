@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
 	import {
@@ -14,10 +15,8 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import {
-		fundingTypeOptions,
 		fundingStatusOptions,
 		fundingFocusOptions,
-		geographyOptions,
 		placeholders,
 		suggestedOrganizations
 	} from '$lib/data/formSchema';
@@ -28,7 +27,7 @@
 		error?: string;
 		values?: Record<string, string>;
 	} | null;
-	let { data } = $props();
+	let { data }: import('./$types').PageProps = $props();
 	let form = $derived(
 		($page as unknown as { form?: FormResult }).form ??
 			(data as { form?: FormResult })?.form ??
@@ -78,20 +77,21 @@
 	breadcrumbHref="/funding"
 	breadcrumbLabel="Funding"
 	pageTitle="Submit a funding opportunity"
-	pageDescription="Share grants, contracts, fellowships, or funding programs for IFS staff to review and list. All submissions are reviewed before publishing."
-	noticeLabel="Moderation"
-	noticeText="Listings are reviewed within 3–5 business days. You'll receive an email when your opportunity is approved or if we need more information."
+	pageDescription="Share grants, contracts, fellowships, or funding programs."
 	success={successData}
 >
 	{#snippet footerContent()}
-		Submissions are reviewed within 3–5 business days. Listings are free. By submitting you agree to
-		the <a href="/terms" class="underline underline-offset-2">Terms of Service</a> and
-		<a href="/privacy" class="underline underline-offset-2">Privacy Policy</a>.
+		Listings are free. By submitting you agree to the <a
+			href={resolve('/terms')}
+			class="underline underline-offset-2">Terms of Service</a
+		>
+		and
+		<a href={resolve('/privacy')} class="underline underline-offset-2">Privacy Policy</a>.
 	{/snippet}
 	<form
 		method="POST"
-		action="?/default"
-		use:enhance={() => {
+		use:enhance={({ cancel }) => {
+			if (submitting) return cancel();
 			trackSubmissionSubmitted('funding');
 			submitting = true;
 			return async ({ result, update }) => {
@@ -101,7 +101,7 @@
 						await update();
 						return;
 					}
-					if (result.type === 'failure') await update();
+					await update();
 				} finally {
 					submitting = false;
 				}
@@ -155,7 +155,7 @@
 						class="w-full"
 					/>
 					<datalist id="datalist-organizations">
-						{#each suggestedOrganizations as org}
+						{#each suggestedOrganizations as org (org)}
 							<option value={org}></option>
 						{/each}
 					</datalist>
@@ -169,10 +169,11 @@
 						<input type="hidden" name="funding_type" value={fundingType} />
 						<Select.Root type="single" bind:value={fundingType}>
 							<Select.Trigger class="w-full">
-								{fundingTypeOptions.find((o) => o.value === fundingType)?.label ?? 'Choose type'}
+								{data.choices.classifications.find((o) => o.value === fundingType)?.label ??
+									'Choose type'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each fundingTypeOptions as opt}
+								{#each data.choices.classifications as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -189,7 +190,7 @@
 								{fundingStatusOptions.find((o) => o.value === status)?.label ?? 'Choose status'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each fundingStatusOptions as opt}
+								{#each fundingStatusOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -208,7 +209,7 @@
 								{fundingFocusOptions.find((o) => o.value === focus)?.label ?? 'Choose focus'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each fundingFocusOptions as opt}
+								{#each fundingFocusOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -222,10 +223,11 @@
 						<input type="hidden" name="geography" value={geography} />
 						<Select.Root type="single" bind:value={geography}>
 							<Select.Trigger class="w-full">
-								{geographyOptions.find((o) => o.value === geography)?.label ?? 'Choose geography'}
+								{data.choices.regions.find((o) => o.value === geography)?.label ??
+									'Choose geography'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each geographyOptions as opt}
+								{#each data.choices.regions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -325,7 +327,7 @@
 			<Button type="submit" disabled={submitting} aria-busy={submitting}>
 				{submitting ? 'Submitting…' : 'Submit for review'}
 			</Button>
-			<Button variant="ghost" href="/funding">Cancel</Button>
+			<Button variant="ghost" href={resolve('/funding')}>Cancel</Button>
 		</div>
 	</form>
 </KbFormShell>

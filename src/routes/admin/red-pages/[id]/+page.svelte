@@ -23,15 +23,19 @@
 					use:enhance={() =>
 						({ result, update }) => {
 							if (result.type === 'success') toast.success('Listing approved');
+							else if (result.type === 'failure')
+								toast.error(String(result.data?.error ?? 'Review failed.'));
 							update();
 						}}
 				>
 					<Button type="submit" class="bg-green-600 hover:bg-green-700">Approve</Button>
 				</form>
 				<AlertDialog.Root>
-					<AlertDialog.Trigger>
-						<Button type="button" variant="destructive">Reject</Button>
-					</AlertDialog.Trigger>
+					<AlertDialog.Trigger
+						>{#snippet child({ props })}<Button {...props} type="button" variant="destructive"
+								>Reject</Button
+							>{/snippet}</AlertDialog.Trigger
+					>
 					<AlertDialog.Content>
 						<AlertDialog.Header>
 							<AlertDialog.Title>Reject listing</AlertDialog.Title>
@@ -45,6 +49,8 @@
 							use:enhance={() =>
 								({ result, update }) => {
 									if (result.type === 'success') toast.success('Listing rejected');
+									else if (result.type === 'failure')
+										toast.error(String(result.data?.error ?? 'Review failed.'));
 									update();
 								}}
 							class="space-y-3"
@@ -66,9 +72,11 @@
 				</AlertDialog.Root>
 			{/if}
 			<AlertDialog.Root>
-				<AlertDialog.Trigger>
-					<Button type="button" variant="destructive">Delete</Button>
-				</AlertDialog.Trigger>
+				<AlertDialog.Trigger
+					>{#snippet child({ props })}<Button {...props} type="button" variant="destructive"
+							>Delete</Button
+						>{/snippet}</AlertDialog.Trigger
+				>
 				<AlertDialog.Content>
 					<AlertDialog.Header>
 						<AlertDialog.Title>Delete listing</AlertDialog.Title>
@@ -101,9 +109,9 @@
 	</div>
 
 	<RedPagesForm
+		choices={data.choices}
 		business={data.business}
 		organizations={data.organizations}
-		action="?/update"
 		previewHref={`/admin/preview/red-pages/${data.business.id}`}
 		liveHref={data.business.slug && data.business.status === 'published'
 			? `/red-pages/${data.business.slug}`

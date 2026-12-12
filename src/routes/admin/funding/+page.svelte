@@ -16,6 +16,7 @@
 		{ value: 'draft', label: 'Draft' },
 		{ value: 'pending', label: 'Pending' },
 		{ value: 'published', label: 'Published' },
+		{ value: 'closed', label: 'Closed' },
 		{ value: 'rejected', label: 'Rejected' },
 		...(data.statusCounts?.cancelled ? [{ value: 'cancelled', label: 'Cancelled' }] : [])
 	]);
@@ -41,13 +42,11 @@
 	currentOrder={data.currentOrder}
 	{sortOptions}
 	searchPlaceholder="Search funding…"
-	addHref="/admin/funding/new"
+	section="funding"
 	addLabel="Add funding"
 	emptyTitle="No funding listings yet"
 	emptyDescription="Create your first funding listing to get started."
-	sectionTitle="Funding"
 	tableAriaLabel="Funding review queue"
-	columnCount={8}
 	itemLabelSingular="funding item"
 	itemLabelPlural="funding items"
 	selectionLabel={(item) => `Select ${item.title}`}

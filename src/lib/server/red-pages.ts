@@ -1,7 +1,9 @@
+import { requirePublishable } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 /**
  * Red Pages (Native Business Directory) data layer: CRUD, moderation, search indexing.
  */
-import { eq, desc, asc, ilike, or, and, sql, notInArray } from 'drizzle-orm';
+import { eq, desc, asc, ilike, or, and, sql, notInArray, inArray } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
 import {
 	redPagesBusinesses as rpTable,
@@ -9,6 +11,7 @@ import {
 	user as userTable
 } from '$lib/server/db/schema';
 import { indexDocument, removeDocument } from '$lib/server/meilisearch';
+import { isPublicSearchItem } from '$lib/server/search-visibility';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -16,6 +19,7 @@ import type { RedPagesItem } from '$lib/data/kb';
 import type { RedPagesSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
+import { toPublicItem } from '$lib/server/public-item';
 
 export type RedPagesRow = typeof rpTable.$inferSelect;
 export type RedPagesInsert = typeof rpTable.$inferInsert;
@@ -90,6 +94,11 @@ function rowToItem(
 	};
 }
 
+/** Item shape safe to send to public pages: moderation and submitter fields removed. */
+function publicRowToItem(...args: Parameters<typeof rowToItem>): ReturnType<typeof rowToItem> {
+	return toPublicItem(rowToItem(...args));
+}
+
 function itemToSearchDoc(item: RedPagesItem): RedPagesSearchDoc {
 	return {
 		id: item.id,
@@ -137,23 +146,25 @@ async function uniqueSlug(base: string): Promise<string> {
 
 // ── Public queries ────────────────────────────────────────
 
-export async function getPublishedBusinesses(): Promise<RedPagesItem[]> {
+const publicBusiness = and(eq(rpTable.status, 'published'), sql`${rpTable.unlisted} is not true`)!;
+
+export async function getPublishedBusinesses(ids?: string[]): Promise<RedPagesItem[]> {
 	const rows = await db
 		.select()
 		.from(rpTable)
-		.where(eq(rpTable.status, 'published'))
+		.where(and(publicBusiness, ids && inArray(rpTable.id, ids)))
 		.orderBy(asc(rpTable.name));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getRecentBusinesses(limit: number): Promise<RedPagesItem[]> {
 	const rows = await db
 		.select()
 		.from(rpTable)
-		.where(eq(rpTable.status, 'published'))
+		.where(publicBusiness)
 		.orderBy(desc(rpTable.publishedAt))
 		.limit(limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function queryBusinessesForHomepage(opts: {
@@ -163,7 +174,7 @@ export async function queryBusinessesForHomepage(opts: {
 	excludedIds?: string[];
 	searchQuery?: string;
 }): Promise<RedPagesItem[]> {
-	const conditions = [eq(rpTable.status, 'published')];
+	const conditions = [publicBusiness];
 	if (opts.excludedIds?.length) conditions.push(notInArray(rpTable.id, opts.excludedIds));
 	if (opts.searchQuery?.trim()) {
 		const query = `%${opts.searchQuery.trim()}%`;
@@ -187,7 +198,7 @@ export async function queryBusinessesForHomepage(opts: {
 		.where(and(...conditions))
 		.orderBy(orderFn(sortCol))
 		.limit(opts.limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function searchBusinessesFromDb(q: string, limit = 10) {
@@ -198,7 +209,7 @@ export async function searchBusinessesFromDb(q: string, limit = 10) {
 		.from(rpTable)
 		.where(
 			and(
-				eq(rpTable.status, 'published'),
+				publicBusiness,
 				or(ilike(rpTable.name, `%${term}%`), ilike(rpTable.serviceType, `%${term}%`))
 			)
 		)
@@ -219,7 +230,7 @@ export async function getBusinessBySlug(slug: string): Promise<RedPagesItem | nu
 		.limit(1);
 	const r = rows[0];
 	if (!r) return null;
-	const item = rowToItem(r.business, {
+	const item = publicRowToItem(r.business, {
 		organizationName: r.orgName ?? undefined,
 		organizationSlug: r.orgSlug ?? undefined
 	});
@@ -254,9 +265,9 @@ export async function getBusinessesByOrganizationId(orgId: string): Promise<RedP
 	const rows = await db
 		.select()
 		.from(rpTable)
-		.where(and(eq(rpTable.organizationId, orgId), eq(rpTable.status, 'published')))
+		.where(and(eq(rpTable.organizationId, orgId), publicBusiness))
 		.orderBy(asc(rpTable.name));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 // ── Admin queries ─────────────────────────────────────────
@@ -342,7 +353,7 @@ export async function createBusiness(
 		.values({ ...data, slug, description })
 		.returning();
 	if (!row) throw new Error('Insert did not return row');
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('redpages', itemToSearchDoc(rowToItem(row)));
 	}
 	return row;
@@ -351,16 +362,21 @@ export async function createBusiness(
 export async function updateBusiness(
 	id: string,
 	data: Partial<Omit<RedPagesInsert, 'id' | 'createdAt'>>,
-	database: DbExecutor = db
+	database: DbExecutor = db,
+	expectedStatus?: string
 ): Promise<RedPagesRow | null> {
 	const nextData = { ...data };
 	if ('description' in nextData) {
 		nextData.description = sanitizeRichTextHtml(nextData.description ?? undefined) ?? null;
 	}
 
-	const [row] = await database.update(rpTable).set(nextData).where(eq(rpTable.id, id)).returning();
+	const [row] = await database
+		.update(rpTable)
+		.set(nextData)
+		.where(and(eq(rpTable.id, id), expectedStatus ? eq(rpTable.status, expectedStatus) : undefined))
+		.returning();
 	if (!row) return null;
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('redpages', itemToSearchDoc(rowToItem(row)));
 	} else {
 		await removeDocument('redpages', row.id);
@@ -379,13 +395,18 @@ export async function deleteBusiness(id: string): Promise<boolean> {
 export async function approveBusiness(id: string, reviewerId: string): Promise<RedPagesRow | null> {
 	const current = await getBusinessById(id);
 	if (!current) return null;
-	return updateBusiness(
+	requirePublishable({ ...current, kind: 'red-pages' });
+	const saved = await updateBusiness(
 		id,
 		buildModerationFields(current, {
 			status: 'published',
 			reviewerId
-		})
+		}),
+		undefined,
+		current.status
 	);
+	if (saved) await notifyDecision(current, 'published');
+	return saved;
 }
 
 export async function rejectBusiness(
@@ -395,23 +416,18 @@ export async function rejectBusiness(
 ): Promise<RedPagesRow | null> {
 	const current = await getBusinessById(id);
 	if (!current) return null;
-	return updateBusiness(
+	const saved = await updateBusiness(
 		id,
 		buildModerationFields(current, {
 			status: 'rejected',
 			reviewerId,
 			rejectionReason: reason
-		})
+		}),
+		undefined,
+		current.status
 	);
-}
-
-export async function bulkApproveBusinesses(ids: string[], reviewerId: string): Promise<number> {
-	let count = 0;
-	for (const id of ids) {
-		const result = await approveBusiness(id, reviewerId);
-		if (result) count++;
-	}
-	return count;
+	if (saved) await notifyDecision(current, 'rejected');
+	return saved;
 }
 
 export async function bulkRejectBusinesses(

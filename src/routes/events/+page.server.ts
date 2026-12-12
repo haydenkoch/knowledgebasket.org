@@ -1,91 +1,68 @@
-import { getEvents, getEventById } from '$lib/server/events';
+import { getEvents } from '$lib/server/events';
 import { getListBySlug, getPublicListEventIds } from '$lib/server/event-lists';
-import { env } from '$env/dynamic/private';
 import { withPublicDataFallback } from '$lib/server/public-load';
-import { parseEventStart } from '$lib/utils/format';
 import { isIndexableBrowseRequest } from '$lib/server/seo';
+import type { PageServerLoad } from './$types';
 
-export async function load({ url }) {
-	const today = new Date();
-	const futureOnly = url.searchParams.get('future') === '1';
-	const mapboxToken = env.MAPBOX_ACCESS_TOKEN ?? env.MAPBOX_TOKEN ?? null;
-	const [
-		{ data: allEvents, unavailable: eventsUnavailable },
-		{ data: featuredList, unavailable: featuredListUnavailable }
-	] = await Promise.all([
-		withPublicDataFallback('events collection', () => getEvents(), []),
-		withPublicDataFallback('featured event list', () => getListBySlug('featured'), null)
-	]);
-	let featuredEvents: Awaited<ReturnType<typeof getEventById>>[] = [];
-	let dataUnavailable = eventsUnavailable || featuredListUnavailable;
-	if (featuredList) {
-		const { data: ids, unavailable: idsUnavailable } = await withPublicDataFallback(
-			'featured event ids',
-			() => getPublicListEventIds(featuredList.id),
+function browseRanges(params: URLSearchParams) {
+	// The slider reaches a year back and the default ends a year ahead. The viewer
+	// can be one calendar month either side of UTC at the turn of the month.
+	const now = new Date();
+	const year = now.getUTCFullYear();
+	const month = now.getUTCMonth();
+	const start = Date.UTC(year, month - 13, 1);
+	const end = Date.UTC(year, month + 14, 1);
+	const ranges = [{ start, end }];
+
+	// A shared range may be years away. Keep the slider usable without
+	// loading the intervening years.
+	const from = Date.parse(params.get('from') ?? '');
+	const to = Date.parse(params.get('to') ?? '');
+	if (from < start || to > end) {
+		ranges.push({
+			start: Number.isFinite(from) ? from : start,
+			end: Number.isFinite(to) ? to : end
+		});
+	}
+	// All-day values can be stored at UTC midnight or on their Pacific date.
+	// Keep boundary days for the browser's exact local-time comparison.
+	const margin = 2 * 86_400_000;
+	return ranges.map(({ start, end }) => ({
+		start: new Date(start - margin),
+		end: new Date(end + margin)
+	}));
+}
+
+export const load: PageServerLoad = async ({ url }) => {
+	const [listings, featured] = await Promise.all([
+		withPublicDataFallback(
+			'events collection',
+			() =>
+				getEvents({
+					futureOnly: url.searchParams.get('future') === '1',
+					ranges: browseRanges(url.searchParams)
+				}),
 			[]
-		);
-		dataUnavailable = dataUnavailable || idsUnavailable;
-		if (ids.length > 0) {
-			const { data: featured, unavailable: featuredEventsUnavailable } =
-				await withPublicDataFallback(
-					'featured events',
-					async () =>
-						(await Promise.all(ids.map((id) => getEventById(id)))).filter(Boolean) as Awaited<
-							ReturnType<typeof getEventById>
-						>[],
-					[]
-				);
-			featuredEvents = featured;
-			dataUnavailable = dataUnavailable || featuredEventsUnavailable;
-		}
-	}
-
-	const events = futureOnly
-		? allEvents.filter((event) => {
-				const startTs = parseEventStart(event.startDate);
-				if (startTs == null) return false;
-				return startTs >= new Date(new Date().setHours(0, 0, 0, 0)).getTime();
-			})
-		: allEvents;
-
-	const view = url.searchParams.get('view');
-	const mode = url.searchParams.get('mode');
-	const dateParam = url.searchParams.get('date');
-	const initialSearchQuery = url.searchParams.get('q')?.trim() ?? '';
-
-	let initialView: 'cards' | 'list' | 'calendar' = 'list';
-	if (view === 'cards' || view === 'list' || view === 'calendar') initialView = view;
-
-	let initialCalendarMode: 'week' | 'month' | 'quarter' = 'month';
-	if (mode === 'week' || mode === 'month' || mode === 'quarter') initialCalendarMode = mode;
-
-	let initialCalendarYear: number | null = null;
-	let initialCalendarMonth: number | null = null;
-	let initialCalendarDay: number | null = null;
-	if (dateParam) {
-		const match = dateParam.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-		if (match) {
-			initialCalendarYear = parseInt(match[1], 10);
-			initialCalendarMonth = parseInt(match[2], 10) - 1;
-			initialCalendarDay = parseInt(match[3], 10);
-		}
-	}
+		),
+		withPublicDataFallback(
+			'featured events',
+			async () => {
+				const list = await getListBySlug('featured');
+				return list ? getPublicListEventIds(list.id) : [];
+			},
+			[]
+		)
+	]);
+	const ids = new Set(featured.data);
+	// Editorial picks participate in the same search, date range and pagination as every event.
+	const events = listings.data.map((event) =>
+		ids.has(event.id) ? { ...event, featured: true } : event
+	);
 
 	return {
 		events,
-		featuredEvents,
-		initialView,
-		initialCalendarMode,
-		initialCalendarYear,
-		initialCalendarMonth,
-		initialCalendarDay,
-		todayYear: today.getFullYear(),
-		todayMonth: today.getMonth(),
-		todayDate: today.getDate(),
-		initialSearchQuery,
-		mapboxToken,
-		dataUnavailable,
+		dataUnavailable: listings.unavailable,
 		seoIndexable: isIndexableBrowseRequest(url),
 		origin: url.origin
 	};
-}
+};

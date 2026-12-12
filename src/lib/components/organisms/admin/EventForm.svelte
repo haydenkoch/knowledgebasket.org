@@ -12,7 +12,7 @@
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
 	import RichTextEditor from '$lib/components/molecules/RichTextEditor.svelte';
-	import { eventTypeOptions, eventAudienceOptions, eventCostOptions } from '$lib/data/formSchema';
+	import { eventTypeOptions } from '$lib/data/formSchema';
 	import {
 		buildChangeLine,
 		getFormValue,
@@ -34,9 +34,8 @@
 		event?: EventItem & Record<string, unknown>;
 		organizations?: { id: string; name: string }[];
 		venues?: { id: string; name: string }[];
-		action?: string;
 		mode?: 'create' | 'edit';
-		taxonomyTags?: { slug: string; label: string; group: string }[];
+		eventTypes: string[];
 		regionOptions?: { value: string; label: string }[];
 		audienceOptions?: { value: string; label: string }[];
 		costOptions?: { value: string; label: string }[];
@@ -49,8 +48,8 @@
 		event,
 		organizations = [],
 		venues = [],
-		action = '?/update',
 		mode = 'edit',
+		eventTypes,
 		regionOptions = [],
 		audienceOptions = [],
 		costOptions = [],
@@ -76,20 +75,11 @@
 	});
 	const initialEventFormatValue = () => event?.eventFormat ?? '';
 	let eventFormatValue = $state(initialEventFormatValue());
-	const resolvedCostOptions = $derived.by(() => {
-		const seen = new Set<string>(['']);
-		const merged = [{ value: '', label: 'Select…' }];
-		for (const option of [...costOptions, ...eventCostOptions]) {
-			if (seen.has(option.value)) continue;
-			seen.add(option.value);
-			merged.push({ value: option.value, label: option.label });
-		}
-		const currentCost = event?.cost?.trim();
-		if (currentCost && !seen.has(currentCost)) {
-			merged.push({ value: currentCost, label: currentCost });
-		}
-		return merged;
-	});
+	function withCurrent(options: { value: string; label: string }[], current?: string | null) {
+		return current && !options.some((option) => option.value === current)
+			? [...options, { value: current, label: current }]
+			: options;
+	}
 
 	$effect(() => {
 		descriptionHtml = event?.description ?? '';
@@ -316,7 +306,7 @@
 <form
 	bind:this={formEl}
 	method="POST"
-	{action}
+	action={mode === 'create' ? undefined : '?/update'}
 	use:enhance={formEnhance()}
 	oninput={recomputeEditorState}
 	onchange={recomputeEditorState}
@@ -422,15 +412,9 @@
 						<Label for="region">Region *</Label>
 						<select id="region" name="region" class={selectCls} value={event?.region ?? ''}>
 							<option value="">— Select —</option>
-							{#if regionOptions.length}
-								{#each regionOptions as opt}
-									<option value={opt.value}>{opt.label}</option>
-								{/each}
-							{:else}
-								<option value="California">California</option>
-								<option value="Sierra Nevada">Sierra Nevada</option>
-								<option value="National">National</option>
-							{/if}
+							{#each withCurrent(regionOptions, event?.region) as opt (opt.value)}
+								<option value={opt.value}>{opt.label}</option>
+							{/each}
 						</select>
 					</div>
 					<div class="space-y-1.5">
@@ -476,29 +460,26 @@
 					<div class="space-y-1.5">
 						<Label for="type">Type</Label>
 						<select id="type" name="type" class={selectCls} value={event?.type ?? ''}>
-							{#each eventTypeOptions as opt}
-								<option value={opt.value}>{opt.label}</option>
+							<option value="">Select type…</option>
+							{#each [...new Set([...eventTypes, ...eventTypeOptions.map((option) => option.value), event?.type].filter(Boolean))] as type (type)}
+								<option value={type}>{type}</option>
 							{/each}
 						</select>
 					</div>
 					<div class="space-y-1.5">
 						<Label for="audience">Audience</Label>
 						<select id="audience" name="audience" class={selectCls} value={event?.audience ?? ''}>
-							{#if audienceOptions.length}
-								{#each audienceOptions as opt}
-									<option value={opt.value}>{opt.label}</option>
-								{/each}
-							{:else}
-								{#each eventAudienceOptions as opt}
-									<option value={opt.value}>{opt.label}</option>
-								{/each}
-							{/if}
+							<option value="">Select audience…</option>
+							{#each withCurrent(audienceOptions, event?.audience) as opt (opt.value)}
+								<option value={opt.value}>{opt.label}</option>
+							{/each}
 						</select>
 					</div>
 					<div class="space-y-1.5">
 						<Label for="cost">Cost</Label>
 						<select id="cost" name="cost" class={selectCls} value={event?.cost ?? ''}>
-							{#each resolvedCostOptions as opt}
+							<option value="">Select…</option>
+							{#each withCurrent(costOptions, event?.cost) as opt (opt.value)}
 								<option value={opt.value}>{opt.label}</option>
 							{/each}
 						</select>
@@ -626,7 +607,7 @@
 							value={event?.organizationId ?? ''}
 						>
 							<option value="">— None —</option>
-							{#each organizations as org}
+							{#each organizations as org (org.id)}
 								<option value={org.id}>{org.name}</option>
 							{/each}
 						</select>
@@ -635,7 +616,7 @@
 						<Label for="venueId">Venue</Label>
 						<select id="venueId" name="venueId" class={selectCls} value={event?.venueId ?? ''}>
 							<option value="">— None —</option>
-							{#each venues as venue}
+							{#each venues as venue (venue.id)}
 								<option value={venue.id}>{venue.name}</option>
 							{/each}
 						</select>

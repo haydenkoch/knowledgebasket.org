@@ -1,9 +1,10 @@
+import { moderationResult, approveSelection } from '$lib/server/publication';
 import type { Actions, PageServerLoad } from './$types';
 import { fail } from '@sveltejs/kit';
 import {
 	approveCandidate,
 	archiveCandidate,
-	bulkApproveCandidates,
+	approveNewCandidate,
 	bulkRejectCandidates,
 	getImportCandidatesForReview,
 	markCandidateNeedsInfo,
@@ -62,8 +63,7 @@ export const actions: Actions = {
 			.map((value) => String(value).trim())
 			.filter(Boolean);
 		if (ids.length === 0) return fail(400, { error: 'Select at least one candidate' });
-		const count = await bulkApproveCandidates(ids, locals.user!.id);
-		return { success: true, count };
+		return approveSelection(ids, locals.user!.id, approveNewCandidate);
 	},
 	bulkReject: async ({ request, locals }) => {
 		const fd = await request.formData();
@@ -85,16 +85,22 @@ export const actions: Actions = {
 				| 'other',
 			reviewNotes: ((fd.get('reviewNotes') as string) || '').trim() || undefined
 		});
+		const skipped = new Set(ids).size - count;
+		if (skipped)
+			return fail(409, {
+				error: count + ' rejected, ' + skipped + ' skipped. Check the updated queue.'
+			});
 		return { success: true, count };
 	},
 	approve: async ({ request, locals }) => {
 		const fd = await request.formData();
 		const id = (fd.get('id') as string)?.trim();
 		if (!id) return fail(400, { error: 'Candidate ID is required' });
-		await approveCandidate(id, locals.user!.id, {
-			reviewNotes: ((fd.get('reviewNotes') as string) || '').trim() || undefined
-		});
-		return { success: true };
+		return moderationResult(
+			approveCandidate(id, locals.user!.id, {
+				reviewNotes: ((fd.get('reviewNotes') as string) || '').trim() || undefined
+			})
+		);
 	},
 	reject: async ({ request, locals }) => {
 		const fd = await request.formData();

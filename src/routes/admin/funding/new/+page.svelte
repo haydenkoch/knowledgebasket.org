@@ -12,8 +12,8 @@
 		description="Create a new funding listing to publish on the public site."
 	/>
 	<FundingForm
+		choices={data.choices}
 		mode="create"
-		action="?/default"
 		submitLabel="Create funding"
 		organizations={data.organizations}
 	/>

@@ -422,8 +422,8 @@ async function waitForTask(client: MeiliSearch, task: EnqueuedTaskLike, label: s
 			: typeof task.uid === 'number'
 				? task.uid
 				: null;
-	if (taskUid === null) return;
-	await withTimeout(client.tasks.waitForTask(taskUid), `${label} task`);
+	if (taskUid === null) return null;
+	return await withTimeout(client.tasks.waitForTask(taskUid), `${label} task`);
 }
 
 export type SearchDoc = {
@@ -681,24 +681,62 @@ async function hasSettingsMismatch(scope: SearchIndexScope): Promise<boolean> {
 	return normalizeSettingsPayload(currentSubset) !== normalizeSettingsPayload(expected);
 }
 
-export async function indexDocument(scope: SearchIndexScope, doc: SearchDoc): Promise<void> {
-	const client = getClient();
-	if (!client) return;
-	await ensureIndex(scope);
-	const index = client.index(INDEXES[scope]);
-	const task = await withTimeout(
-		index.addDocuments([normalizeDocument(scope, doc)]),
-		`${scope} add document`
-	);
-	await waitForTask(client, task, `${scope} add document`);
+/** With strict, a task that Meilisearch accepted but did not apply throws. */
+export async function indexDocument(
+	scope: SearchIndexScope,
+	doc: SearchDoc,
+	options: { strict?: boolean } = {}
+): Promise<void> {
+	try {
+		const client = getClient();
+		if (!client) return;
+		await ensureIndex(scope);
+		const index = client.index(INDEXES[scope]);
+		const task = await withTimeout(
+			index.addDocuments([normalizeDocument(scope, doc)]),
+			`${scope} add document`
+		);
+		const done = await waitForTask(client, task, `${scope} add document`);
+		if (done && done.status !== 'succeeded') {
+			throw new Error(`${scope} add document task ${done.status}`);
+		}
+	} catch (error) {
+		if (options.strict) throw error;
+		console.warn(
+			'[search] Could not add document. Rebuild the index in search settings.',
+			scope,
+			error instanceof Error ? error.name : 'unknown'
+		);
+	}
 }
 
 export async function removeDocument(scope: SearchIndexScope, docId: string): Promise<void> {
+	try {
+		const client = getClient();
+		if (!client) return;
+		const index = client.index(INDEXES[scope]);
+		const task = await withTimeout(index.deleteDocument(docId), `${scope} delete document`);
+		const done = await waitForTask(client, task, `${scope} delete document`);
+		if (done && done.status !== 'succeeded') throw new Error('Search removal failed');
+	} catch (error) {
+		console.warn(
+			'[search] Could not remove document. Rebuild the index in search settings.',
+			scope,
+			error instanceof Error ? error.name : 'unknown'
+		);
+	}
+}
+
+export async function removeDocuments(scope: SearchIndexScope, docIds: string[]): Promise<void> {
+	if (docIds.length === 0) return;
 	const client = getClient();
 	if (!client) return;
 	const index = client.index(INDEXES[scope]);
-	const task = await withTimeout(index.deleteDocument(docId), `${scope} delete document`);
-	await waitForTask(client, task, `${scope} delete document`);
+	const task = await withTimeout(index.deleteDocuments(docIds), `${scope} delete documents`);
+	const done = await waitForTask(client, task, `${scope} delete documents`);
+	if (done && done.status !== 'succeeded') {
+		throw new Error(`${scope} delete documents task ${done.status}`);
+	}
 }
 
 export async function searchIndex(
@@ -852,9 +890,12 @@ function eventToDoc(item: EventItem & { id: string }): EventSearchDoc {
 	};
 }
 
-export async function indexEvent(event: EventItem & { id: string }): Promise<void> {
+export async function indexEvent(
+	event: EventItem & { id: string },
+	options: { strict?: boolean } = {}
+): Promise<void> {
 	if (event.status !== 'published' || event.unlisted) return;
-	await indexDocument('events', eventToDoc(event));
+	await indexDocument('events', eventToDoc(event), options);
 }
 
 export async function searchEvents(q: string): Promise<EventItem[]> {

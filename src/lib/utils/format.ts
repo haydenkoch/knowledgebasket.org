@@ -1,16 +1,25 @@
+const namedEntities: Record<string, string> = {
+	nbsp: ' ',
+	amp: '&',
+	lt: '<',
+	gt: '>',
+	quot: '"',
+	apos: "'"
+};
+
 /** Remove HTML tags AND decode common HTML entities for plain-text display (e.g. in list cards). */
 export function stripHtml(html: string): string {
 	if (!html) return '';
 	return html
 		.replace(/<[^>]+>/g, ' ')
-		.replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-		.replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-		.replace(/&nbsp;/g, ' ')
-		.replace(/&amp;/g, '&')
-		.replace(/&lt;/g, '<')
-		.replace(/&gt;/g, '>')
-		.replace(/&quot;/g, '"')
-		.replace(/&apos;/g, "'")
+		.replace(/&(\w+|#\d+|#x[\da-fA-F]+);/g, (entity: string, name: string) => {
+			if (!name.startsWith('#'))
+				return Object.hasOwn(namedEntities, name) ? namedEntities[name] : entity;
+			const code = Number(name.slice(1).replace(/^x/, '0x'));
+			return code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)
+				? '\uFFFD'
+				: String.fromCodePoint(code);
+		})
 		.replace(/\s+/g, ' ')
 		.trim();
 }
@@ -68,18 +77,6 @@ export function eventMatchesTypeGroup(
 	return tags.some((tag) => groupTags.includes(tag));
 }
 
-/** Count events per type group (for filter UI). Group label -> count. */
-export function eventTypeGroupCounts(
-	events: { type?: string; types?: string[] }[],
-	groups: readonly { label: string; tags: readonly string[] }[]
-): Record<string, number> {
-	const out: Record<string, number> = {};
-	for (const g of groups) {
-		out[g.label] = events.filter((e) => eventMatchesTypeGroup(e, g.tags)).length;
-	}
-	return out;
-}
-
 /** Count items per value for given field (for sidebar facet counts). */
 export function facetCounts<T>(items: T[], field: keyof T): Record<string, number> {
 	const out: Record<string, number> = {};
@@ -101,7 +98,8 @@ export function parseEventStart(startDate?: string): number | null {
 		const d = new Date(Number(mdy[3]), Number(mdy[1]) - 1, Number(mdy[2]));
 		return isNaN(d.getTime()) ? null : d.getTime();
 	}
-	const d = new Date(s);
+	// A date without a clock belongs to the same calendar day in every browser.
+	const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T00:00:00` : s);
 	return isNaN(d.getTime()) ? null : d.getTime();
 }
 

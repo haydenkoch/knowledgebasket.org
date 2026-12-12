@@ -1,10 +1,13 @@
+import { requirePublishable } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 /**
  * Funding data layer: CRUD, moderation, search indexing.
  */
-import { eq, desc, asc, gte, ilike, or, and, sql, isNull, notInArray } from 'drizzle-orm';
+import { eq, desc, asc, ilike, or, and, sql, notInArray, inArray } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
 import { funding as fundingTable, organizations, user as userTable } from '$lib/server/db/schema';
 import { indexDocument, removeDocument } from '$lib/server/meilisearch';
+import { isPublicSearchItem } from '$lib/server/search-visibility';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -12,6 +15,10 @@ import type { FundingItem } from '$lib/data/kb';
 import type { FundingSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
+import { toPublicItem } from '$lib/server/public-item';
+import { fundingStillOpen, statusLifecycleFields } from '$lib/server/content-expiry';
+import { isDeadlinePast } from '$lib/utils/deadline';
+import { normalizeFundingApplicationStatus } from '$lib/utils/funding-status';
 
 export type FundingRow = typeof fundingTable.$inferSelect;
 export type FundingInsert = typeof fundingTable.$inferInsert;
@@ -46,7 +53,7 @@ function rowToItem(
 		eligibilityTypes: row.eligibilityTypes ?? undefined,
 		focusAreas: row.focusAreas ?? undefined,
 		tags: row.tags ?? undefined,
-		applicationStatus: row.applicationStatus,
+		applicationStatus: normalizeFundingApplicationStatus(row.applicationStatus),
 		openDate: row.openDate?.toISOString() ?? undefined,
 		deadline: row.deadline?.toISOString() ?? undefined,
 		awardDate: row.awardDate?.toISOString() ?? undefined,
@@ -75,6 +82,7 @@ function rowToItem(
 		createdAt: row.createdAt?.toISOString() ?? undefined,
 		updatedAt: row.updatedAt?.toISOString() ?? undefined,
 		publishedAt: row.publishedAt?.toISOString() ?? undefined,
+		closedAt: row.closedAt?.toISOString() ?? undefined,
 		rejectedAt: row.rejectedAt?.toISOString() ?? undefined,
 		rejectionReason: row.rejectionReason ?? undefined,
 		adminNotes: row.adminNotes ?? undefined,
@@ -83,6 +91,16 @@ function rowToItem(
 		submitterEmail: extra?.submitterEmail ?? undefined,
 		reviewedById: row.reviewedById ?? undefined
 	};
+}
+
+/** Item shape safe to send to public pages: moderation and submitter fields removed. */
+function publicRowToItem(...args: Parameters<typeof rowToItem>): ReturnType<typeof rowToItem> {
+	const item = toPublicItem(rowToItem(...args));
+	// A previous round's deadline does not close a rolling program.
+	if (item.applicationStatus === 'rolling' && isDeadlinePast(item.deadline)) {
+		item.deadline = undefined;
+	}
+	return item;
 }
 
 function itemToSearchDoc(item: FundingItem): FundingSearchDoc {
@@ -133,38 +151,39 @@ async function uniqueSlug(base: string): Promise<string> {
 
 // ── Public queries ────────────────────────────────────────
 
-export async function getPublishedFunding(): Promise<FundingItem[]> {
+const publicFunding = and(
+	eq(fundingTable.status, 'published'),
+	sql`${fundingTable.unlisted} is not true`,
+	fundingStillOpen
+)!;
+
+export async function getPublishedFunding(ids?: string[]): Promise<FundingItem[]> {
 	const rows = await db
 		.select()
 		.from(fundingTable)
-		.where(eq(fundingTable.status, 'published'))
+		.where(and(publicFunding, ids && inArray(fundingTable.id, ids)))
 		.orderBy(asc(fundingTable.deadline));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getUpcomingFunding(limit: number): Promise<FundingItem[]> {
 	const rows = await db
 		.select()
 		.from(fundingTable)
-		.where(
-			and(
-				eq(fundingTable.status, 'published'),
-				or(gte(fundingTable.deadline, new Date()), isNull(fundingTable.deadline))
-			)
-		)
+		.where(publicFunding)
 		.orderBy(asc(fundingTable.deadline))
 		.limit(limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function getRecentFunding(limit: number): Promise<FundingItem[]> {
 	const rows = await db
 		.select()
 		.from(fundingTable)
-		.where(eq(fundingTable.status, 'published'))
+		.where(publicFunding)
 		.orderBy(desc(fundingTable.publishedAt))
 		.limit(limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function queryFundingForHomepage(opts: {
@@ -175,10 +194,7 @@ export async function queryFundingForHomepage(opts: {
 	excludedIds?: string[];
 	searchQuery?: string;
 }): Promise<FundingItem[]> {
-	const conditions = [eq(fundingTable.status, 'published')];
-	if (opts.futureOnly) {
-		conditions.push(or(gte(fundingTable.deadline, new Date()), isNull(fundingTable.deadline))!);
-	}
+	const conditions = [publicFunding];
 	if (opts.excludedIds?.length) conditions.push(notInArray(fundingTable.id, opts.excludedIds));
 	if (opts.searchQuery?.trim()) {
 		const query = `%${opts.searchQuery.trim()}%`;
@@ -207,7 +223,7 @@ export async function queryFundingForHomepage(opts: {
 		.where(and(...conditions))
 		.orderBy(orderFn(sortCol))
 		.limit(opts.limit);
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 export async function searchFundingFromDb(q: string, limit = 10) {
@@ -218,7 +234,7 @@ export async function searchFundingFromDb(q: string, limit = 10) {
 		.from(fundingTable)
 		.where(
 			and(
-				eq(fundingTable.status, 'published'),
+				publicFunding,
 				or(ilike(fundingTable.title, `%${term}%`), ilike(fundingTable.funderName, `%${term}%`))
 			)
 		)
@@ -230,6 +246,7 @@ export async function getFundingBySlug(slug: string): Promise<FundingItem | null
 	const rows = await db
 		.select({
 			funding: fundingTable,
+			stillOpen: fundingStillOpen,
 			orgName: organizations.name,
 			orgSlug: organizations.slug
 		})
@@ -239,7 +256,12 @@ export async function getFundingBySlug(slug: string): Promise<FundingItem | null
 		.limit(1);
 	const r = rows[0];
 	if (!r) return null;
-	const item = rowToItem(r.funding, {
+	// Old links stay readable with the same status the next sweep will persist.
+	if (r.funding.status === 'published' && !r.stillOpen) {
+		r.funding.status = 'closed';
+		r.funding.publishedAt ??= r.funding.createdAt;
+	}
+	const item = publicRowToItem(r.funding, {
 		organizationName: r.orgName ?? undefined,
 		organizationSlug: r.orgSlug ?? undefined
 	});
@@ -274,9 +296,9 @@ export async function getFundingByOrganizationId(orgId: string): Promise<Funding
 	const rows = await db
 		.select()
 		.from(fundingTable)
-		.where(and(eq(fundingTable.organizationId, orgId), eq(fundingTable.status, 'published')))
+		.where(and(eq(fundingTable.organizationId, orgId), publicFunding))
 		.orderBy(asc(fundingTable.deadline));
-	return rows.map((r) => rowToItem(r));
+	return rows.map((r) => publicRowToItem(r));
 }
 
 // ── Admin queries ─────────────────────────────────────────
@@ -367,10 +389,15 @@ export async function createFunding(
 	const description = sanitizeRichTextHtml(data.description ?? undefined) ?? null;
 	const [row] = await database
 		.insert(fundingTable)
-		.values({ ...data, slug, description })
+		.values({
+			...data,
+			slug,
+			description,
+			applicationStatus: normalizeFundingApplicationStatus(data.applicationStatus)
+		})
 		.returning();
 	if (!row) throw new Error('Insert did not return row');
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('funding', itemToSearchDoc(rowToItem(row)));
 	}
 	return row;
@@ -379,9 +406,17 @@ export async function createFunding(
 export async function updateFunding(
 	id: string,
 	data: Partial<Omit<FundingInsert, 'id' | 'createdAt'>>,
-	database: DbExecutor = db
+	database: DbExecutor = db,
+	/** Save only if the row still has this status, so a stale form cannot overwrite a newer close. */
+	expectedStatus?: string
 ): Promise<FundingRow | null> {
-	const nextData = { ...data };
+	const nextData = {
+		...data,
+		...statusLifecycleFields(fundingTable, data.status, data.publishedAt)
+	};
+	if (nextData.applicationStatus !== undefined) {
+		nextData.applicationStatus = normalizeFundingApplicationStatus(nextData.applicationStatus);
+	}
 	if ('description' in nextData) {
 		nextData.description = sanitizeRichTextHtml(nextData.description ?? undefined) ?? null;
 	}
@@ -389,15 +424,58 @@ export async function updateFunding(
 	const [row] = await database
 		.update(fundingTable)
 		.set(nextData)
-		.where(eq(fundingTable.id, id))
+		.where(
+			and(
+				eq(fundingTable.id, id),
+				expectedStatus ? eq(fundingTable.status, expectedStatus) : undefined
+			)
+		)
 		.returning();
 	if (!row) return null;
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('funding', itemToSearchDoc(rowToItem(row)));
 	} else {
 		await removeDocument('funding', row.id);
 	}
 	return row;
+}
+
+/**
+ * Re-add listings to search if they are published and listed. Used after a bulk search removal.
+ * Returns the ids of listings unpublished, unlisted or deleted while this ran, which the
+ * caller must remove from search again, and the first add that failed, if any.
+ */
+export async function reindexPublishedFunding(
+	ids: string[],
+	database: DbExecutor = db
+): Promise<{ stale: string[]; error: unknown }> {
+	if (ids.length === 0) return { stale: [], error: null };
+	// Unlisted listings stay out of search, like drafts.
+	const rows = (
+		await database
+			.select()
+			.from(fundingTable)
+			.where(and(inArray(fundingTable.id, ids), eq(fundingTable.status, 'published')))
+	).filter(isPublicSearchItem);
+	if (rows.length === 0) return { stale: [], error: null };
+	// Keep going past a failed add so every listing still gets its add and recheck.
+	let error: unknown = null;
+	for (const row of rows) {
+		try {
+			await indexDocument('funding', itemToSearchDoc(rowToItem(row)), { strict: true });
+		} catch (caught) {
+			error ??= caught;
+		}
+	}
+	const indexed = rows.map((row) => row.id);
+	const stillPublic = (
+		await database
+			.select({ id: fundingTable.id, status: fundingTable.status, unlisted: fundingTable.unlisted })
+			.from(fundingTable)
+			.where(and(inArray(fundingTable.id, indexed), eq(fundingTable.status, 'published')))
+	).filter(isPublicSearchItem);
+	const live = new Set(stillPublic.map((row) => row.id));
+	return { stale: indexed.filter((id) => !live.has(id)), error };
 }
 
 export async function deleteFunding(id: string): Promise<boolean> {
@@ -413,13 +491,18 @@ export async function deleteFunding(id: string): Promise<boolean> {
 export async function approveFunding(id: string, reviewerId: string): Promise<FundingRow | null> {
 	const current = await getFundingById(id);
 	if (!current) return null;
-	return updateFunding(
+	requirePublishable({ ...current, kind: 'funding' });
+	const saved = await updateFunding(
 		id,
 		buildModerationFields(current, {
 			status: 'published',
 			reviewerId
-		})
+		}),
+		undefined,
+		current.status
 	);
+	if (saved) await notifyDecision(current, 'published');
+	return saved;
 }
 
 export async function rejectFunding(
@@ -429,23 +512,18 @@ export async function rejectFunding(
 ): Promise<FundingRow | null> {
 	const current = await getFundingById(id);
 	if (!current) return null;
-	return updateFunding(
+	const saved = await updateFunding(
 		id,
 		buildModerationFields(current, {
 			status: 'rejected',
 			reviewerId,
 			rejectionReason: reason
-		})
+		}),
+		undefined,
+		current.status
 	);
-}
-
-export async function bulkApproveFunding(ids: string[], reviewerId: string): Promise<number> {
-	let count = 0;
-	for (const id of ids) {
-		const result = await approveFunding(id, reviewerId);
-		if (result) count++;
-	}
-	return count;
+	if (saved) await notifyDecision(current, 'rejected');
+	return saved;
 }
 
 export async function bulkRejectFunding(

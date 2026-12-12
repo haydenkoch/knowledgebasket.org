@@ -1,4 +1,4 @@
-import type { Handle, HandleServerError } from '@sveltejs/kit';
+import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
 import * as Sentry from '@sentry/sveltekit';
 import { building, dev } from '$app/environment';
@@ -7,6 +7,8 @@ import { env as publicEnv } from '$env/dynamic/public';
 import { auth, googleAuthEnabled } from '$lib/server/auth';
 import { guardAdminRequest } from '$lib/server/access-control';
 import { captureServerError } from '$lib/server/observability';
+import { contentExpiryEnabled, startContentExpirySweep } from '$lib/server/content-expiry';
+import { startReviewDigestSchedule } from '$lib/server/review-digest';
 import { assertProductionRuntimeConfig } from '$lib/server/runtime-config';
 import { getServerRobotsDirective } from '$lib/server/seo';
 import { POSTHOG_DEFAULT_HOST } from '$lib/insights/catalog';
@@ -44,6 +46,15 @@ function pushIfMissing(target: string[], value: string | null): void {
 if (!building && !dev) {
 	assertProductionRuntimeConfig();
 }
+
+export const init: ServerInit = () => {
+	if (building || dev) return;
+	// Close expired jobs and funding on a timer once CONTENT_EXPIRY_SWEEP=on.
+	// Dev keeps seeded data as-is.
+	if (contentExpiryEnabled()) startContentExpirySweep();
+	// Weekly reviewer email requires REVIEW_DIGEST=on.
+	startReviewDigestSchedule();
+};
 
 function allowsSameOriginEmbedding(pathname: string | undefined): boolean {
 	if (!pathname) return false;

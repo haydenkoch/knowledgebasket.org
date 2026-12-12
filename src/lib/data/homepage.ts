@@ -2,8 +2,10 @@
  * Homepage configuration types and constants.
  * Shared between server and client code.
  */
-import type { CoilKey } from '$lib/data/kb';
+import type { CoilKey, KBData } from '$lib/data/kb';
 import { coilPaths } from '$lib/data/kb';
+
+export type HomepageItem = KBData[CoilKey][number];
 
 /** A section can pull from any coil, be editor's picks, richtext, container, or image */
 export type SectionSource = CoilKey | 'featured' | 'richtext' | 'container' | 'image';
@@ -205,7 +207,7 @@ export function resolveSectionLayoutPreset(
 
 export function buildHomepageSectionMoreHref(
 	section: Pick<HomepageSectionConfig, 'source' | 'searchQuery'> & { futureOnly?: boolean }
-): string | null {
+) {
 	if (
 		section.source === 'featured' ||
 		section.source === 'richtext' ||
@@ -214,7 +216,7 @@ export function buildHomepageSectionMoreHref(
 	)
 		return null;
 
-	const path = `/${coilPaths[section.source] ?? section.source}`;
+	const path = `/${coilPaths[section.source]}` as const;
 	const params = new URLSearchParams();
 
 	if (section.searchQuery?.trim()) {
@@ -226,37 +228,11 @@ export function buildHomepageSectionMoreHref(
 	}
 
 	const query = params.toString();
-	return query ? `${path}?${query}` : path;
+	return query ? (`${path}?${query}` as const) : path;
 }
 
-type HomepageItemHrefTarget = {
-	id: string;
-	slug?: string;
-	coil?: CoilKey;
-};
-
-function buildCoilHref(coil: CoilKey): string {
-	return `/${coilPaths[coil] ?? coil}`;
-}
-
-export function buildHomepageItemHref(coil: CoilKey, item: HomepageItemHrefTarget): string;
-export function buildHomepageItemHref(
-	source: SectionSource,
-	item: HomepageItemHrefTarget
-): string | null;
-export function buildHomepageItemHref(
-	source: SectionSource,
-	item: HomepageItemHrefTarget
-): string | null {
-	if (source === 'featured') {
-		return item.coil ? `${buildCoilHref(item.coil)}/${item.slug ?? item.id}` : null;
-	}
-
-	if (source === 'richtext' || source === 'container' || source === 'image') {
-		return null;
-	}
-
-	return `${buildCoilHref(source)}/${item.slug ?? item.id}`;
+export function buildHomepageItemHref(item: Pick<HomepageItem, 'coil' | 'id' | 'slug'>) {
+	return `/${coilPaths[item.coil]}/${item.slug ?? item.id}` as const;
 }
 
 let _idCounter = 0;

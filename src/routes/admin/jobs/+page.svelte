@@ -16,6 +16,7 @@
 		{ value: 'draft', label: 'Draft' },
 		{ value: 'pending', label: 'Pending' },
 		{ value: 'published', label: 'Published' },
+		{ value: 'closed', label: 'Closed' },
 		{ value: 'rejected', label: 'Rejected' },
 		...(data.statusCounts?.cancelled ? [{ value: 'cancelled', label: 'Cancelled' }] : [])
 	]);
@@ -41,13 +42,11 @@
 	currentOrder={data.currentOrder}
 	{sortOptions}
 	searchPlaceholder="Search jobs…"
-	addHref="/admin/jobs/new"
+	section="jobs"
 	addLabel="Add job"
 	emptyTitle="No jobs yet"
 	emptyDescription="Create your first job listing to get started."
-	sectionTitle="Jobs"
 	tableAriaLabel="Jobs review queue"
-	columnCount={8}
 	itemLabelSingular="job"
 	itemLabelPlural="jobs"
 	selectionLabel={(item) => `Select ${item.title}`}

@@ -12,8 +12,8 @@
 		description="Create a new resource, guide, hosted page, or external link for the public toolbox."
 	/>
 	<ToolboxForm
+		choices={data.choices}
 		mode="create"
-		action="?/default"
 		submitLabel="Create resource"
 		organizations={data.organizations}
 	/>

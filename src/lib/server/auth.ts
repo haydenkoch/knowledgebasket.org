@@ -19,10 +19,25 @@ export const auth = betterAuth({
 	baseURL: runtimeOrigin,
 	trustedOrigins: [runtimeOrigin],
 	secret: env.BETTER_AUTH_SECRET,
-	database: drizzleAdapter(db, { provider: 'pg' }),
+	// Transactions keep multi-step writes atomic, e.g. a password reset consumes its
+	// token and writes the new password together, so a failed write keeps the link valid.
+	database: drizzleAdapter(db, { provider: 'pg', transaction: true }),
+	advanced: {
+		ipAddress: {
+			// Railway's edge sets X-Real-IP to the client address. better-auth 1.7 skips
+			// multi-address X-Forwarded-For chains without trustedProxies, which would put
+			// every client in one shared rate-limit bucket.
+			ipAddressHeaders: ['x-real-ip', 'x-forwarded-for']
+		}
+	},
 	account: {
 		accountLinking: {
 			enabled: true,
+			// Never attach Google to an existing account by matching email. Otherwise
+			// someone who pre-registers a victim's address with a password keeps access
+			// once the victim signs in with Google (GHSA-g38m-r43w-p2q7). Signed-in users
+			// can still link Google explicitly from account settings.
+			disableImplicitLinking: true,
 			trustedProviders: ['google'],
 			allowDifferentEmails: false
 		}
@@ -72,7 +87,7 @@ export const auth = betterAuth({
 	user: {
 		changeEmail: {
 			enabled: true,
-			sendChangeEmailVerification: async ({ user, newEmail, url }) => {
+			sendChangeEmailConfirmation: async ({ user, newEmail, url }) => {
 				await sendMail({
 					to: user.email,
 					subject: 'Confirm your new Knowledge Basket email',

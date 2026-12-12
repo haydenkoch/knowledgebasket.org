@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { ListingChoices } from '$lib/server/taxonomy';
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { onMount, tick } from 'svelte';
@@ -13,12 +14,7 @@
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
 	import RichTextEditor from '$lib/components/molecules/RichTextEditor.svelte';
-	import {
-		fundingTypeOptions,
-		fundingStatusOptions,
-		fundingFocusOptions,
-		geographyOptions
-	} from '$lib/data/formSchema';
+	import { fundingStatusOptions, fundingFocusOptions } from '$lib/data/formSchema';
 	import {
 		buildChangeLine,
 		getFormValue,
@@ -37,9 +33,9 @@
 	};
 
 	interface Props {
+		choices: ListingChoices;
 		funding?: FundingItem;
 		organizations?: { id: string; name: string }[];
-		action?: string;
 		mode?: 'create' | 'edit';
 		submitLabel?: string;
 		previewHref?: string | null;
@@ -48,9 +44,9 @@
 	}
 
 	let {
+		choices,
 		funding,
 		organizations = [],
-		action = '?/update',
 		mode = 'edit',
 		submitLabel = mode === 'create' ? 'Create funding' : 'Save funding',
 		previewHref = null,
@@ -259,7 +255,7 @@
 <form
 	bind:this={formEl}
 	method="POST"
-	{action}
+	action={mode === 'create' ? undefined : '?/update'}
 	use:enhance={formEnhance()}
 	oninput={recomputeEditorState}
 	onchange={recomputeEditorState}
@@ -267,6 +263,8 @@
 >
 	{#if mode === 'create'}
 		<input type="hidden" name="status" value="draft" />
+	{:else}
+		<input type="hidden" name="loadedStatus" value={funding?.status ?? ''} />
 	{/if}
 
 	<AdminEditorShell
@@ -338,7 +336,7 @@
 							class={selectCls}
 							value={funding?.fundingType ?? ''}
 						>
-							{#each fundingTypeOptions as option}
+							{#each choices.classifications as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -374,7 +372,7 @@
 					<div class="space-y-1.5">
 						<Label for="region">Region *</Label>
 						<select id="region" name="region" class={selectCls} value={funding?.region ?? ''}>
-							{#each geographyOptions as option}
+							{#each choices.regions as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -408,7 +406,7 @@
 							value={funding?.organizationId ?? ''}
 						>
 							<option value="">— None —</option>
-							{#each organizations as org}
+							{#each organizations as org (org.id)}
 								<option value={org.id}>{org.name}</option>
 							{/each}
 						</select>
@@ -428,7 +426,7 @@
 					<AdminOptionChipsField
 						name="fundingTypes"
 						label="Additional funding types"
-						options={fundingTypeOptions.filter((option) => option.value)}
+						options={choices.classifications.filter((option) => option.value)}
 						selected={funding?.fundingTypes ?? []}
 						placeholder="Add extra funding tags"
 					/>
@@ -481,7 +479,7 @@
 							class={selectCls}
 							value={funding?.applicationStatus ?? ''}
 						>
-							{#each fundingStatusOptions as option}
+							{#each fundingStatusOptions as option (option.value)}
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
@@ -692,6 +690,7 @@
 								<option value="draft">Draft</option>
 								<option value="pending">Pending</option>
 								<option value="published">Published</option>
+								<option value="closed">Closed</option>
 								<option value="rejected">Rejected</option>
 								<option value="cancelled">Cancelled</option>
 							</select>

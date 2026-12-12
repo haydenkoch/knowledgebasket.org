@@ -1,7 +1,8 @@
+import { approveSelection } from '$lib/server/publication';
 import type { Actions, PageServerLoad } from './$types';
 import { requirePrivilegedApiUser } from '$lib/server/access-control';
 import {
-	bulkApproveFunding,
+	approveFunding,
 	bulkDeleteFunding,
 	bulkRejectFunding,
 	getFundingForAdmin,
@@ -45,8 +46,7 @@ export const actions: Actions = {
 		const formData = await request.formData();
 		const ids = formData.getAll('ids') as string[];
 		if (ids.length === 0) return { success: false };
-		const count = await bulkApproveFunding(ids, user.id);
-		return { success: true, count };
+		return approveSelection(ids, user.id, approveFunding);
 	},
 	bulkReject: async ({ request, locals }) => {
 		const user = requirePrivilegedApiUser(locals);

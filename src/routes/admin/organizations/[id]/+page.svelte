@@ -23,9 +23,11 @@
 	>
 		{#snippet actions()}
 			<AlertDialog.Root>
-				<AlertDialog.Trigger>
-					<Button variant="destructive" type="button">Delete</Button>
-				</AlertDialog.Trigger>
+				<AlertDialog.Trigger
+					>{#snippet child({ props })}<Button {...props} variant="destructive" type="button"
+							>Delete</Button
+						>{/snippet}</AlertDialog.Trigger
+				>
 				<AlertDialog.Content>
 					<AlertDialog.Header>
 						<AlertDialog.Title>Delete organization</AlertDialog.Title>
@@ -193,8 +195,11 @@
 				{#if data.claimRequests.length === 0}
 					<p class="text-sm text-muted-foreground">No claim requests yet.</p>
 				{:else}
-					{#each data.claimRequests as claim}
-						<div class="rounded-xl border border-[color:var(--rule)] p-4">
+					{#each data.claimRequests as claim (claim.id)}
+						<div
+							id="claim-{claim.id}"
+							class="scroll-mt-28 rounded-xl border border-[color:var(--rule)] p-4"
+						>
 							<div class="flex flex-wrap items-start justify-between gap-4">
 								<div class="space-y-1">
 									<p class="font-medium text-[var(--dark)]">{claim.requesterName}</p>
@@ -238,7 +243,7 @@
 				</Card.Header>
 				<Card.Content class="space-y-4">
 					<form method="POST" action="?/mergeOrganizations" use:enhance class="space-y-4">
-						{#each data.suggestedMatches as match}
+						{#each data.suggestedMatches as match (match.organization.id)}
 							<label
 								class="flex items-start gap-3 rounded-xl border border-[color:var(--rule)] p-4"
 							>

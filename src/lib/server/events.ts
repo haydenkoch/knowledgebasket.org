@@ -1,3 +1,5 @@
+import { requirePublishable } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 /**
  * Events data layer: single source of truth for reviewed event content.
  */
@@ -7,6 +9,7 @@ import {
 	desc,
 	asc,
 	gte,
+	lte,
 	ilike,
 	or,
 	and,
@@ -23,13 +26,15 @@ import {
 	venues,
 	user as userTable
 } from '$lib/server/db/schema';
-import { indexEvent, removeDocument } from '$lib/server/meilisearch';
+import { indexEvent, removeDocument, removeDocuments } from '$lib/server/meilisearch';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
+import { SITE_TIME_ZONE } from '$lib/utils/deadline';
 import { stripHtml } from '$lib/utils/format';
 import type { EventItem, PricingTier } from '$lib/data/kb';
 import { buildModerationFields } from '$lib/server/admin-content';
+import { toPublicItem } from '$lib/server/public-item';
 
 export type EventRow = typeof eventsTable.$inferSelect;
 export type EventInsert = typeof eventsTable.$inferInsert;
@@ -130,41 +135,59 @@ function rowToEventItem(
 	};
 }
 
-/**
- * Get all published events from DB.
- * By default excludes unlisted; pass includeUnlisted: true for export/feed surfaces.
- */
+/** Item shape safe to send to public pages: moderation and submitter fields removed. */
+function publicRowToEventItem(
+	...args: Parameters<typeof rowToEventItem>
+): ReturnType<typeof rowToEventItem> {
+	const item = toPublicItem(rowToEventItem(...args));
+	if (item.isAllDay) {
+		// Preserve dates stored at UTC midnight. A time from the staff form belongs to its Pacific day.
+		const calendarDate = (value?: string) =>
+			value?.endsWith('T00:00:00.000Z')
+				? value.slice(0, 10)
+				: value && new Date(value).toLocaleDateString('sv-SE', { timeZone: SITE_TIME_ZONE });
+		item.startDate = calendarDate(item.startDate);
+		item.endDate = calendarDate(item.endDate);
+	}
+	return item;
+}
+
+// All-day dates are inclusive. Timed events end at the actual instant.
+const lastInstant = sql`greatest(${eventsTable.startDate}, ${eventsTable.endDate})`;
+const upcomingEvent = sql`case when ${eventsTable.isAllDay} then
+	(case when ${lastInstant} = date_trunc('day', ${lastInstant}, 'UTC')
+		then (${lastInstant} at time zone 'UTC')::date
+		else (${lastInstant} at time zone ${SITE_TIME_ZONE})::date end)
+		>= (now() at time zone ${SITE_TIME_ZONE})::date
+	else ${lastInstant} >= now() end`;
+
+/** Excludes unlisted events unless requested by an admin surface. */
 export async function getEvents(options?: {
 	includeIcal?: boolean;
 	includeUnlisted?: boolean;
+	futureOnly?: boolean;
+	ids?: string[];
+	ranges?: { start: Date; end: Date }[];
 }): Promise<EventItem[]> {
-	const includeUnlisted = options?.includeUnlisted ?? false;
-	let rows: EventRow[] = [];
-	try {
-		const whereClause = includeUnlisted
-			? eq(eventsTable.status, 'published')
-			: and(
-					eq(eventsTable.status, 'published'),
-					or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
-				);
-		rows = await db
-			.select()
-			.from(eventsTable)
-			.where(whereClause)
-			.orderBy(desc(eventsTable.startDate));
-	} catch (err) {
-		console.warn(
-			'[events] DB query failed (run pnpm run db:push if the events table is missing):',
-			err
-		);
-	}
-	const fromDb = rows.map((r) => rowToEventItem(r));
-	fromDb.sort((a, b) => {
-		const aStart = a.startDate ? new Date(a.startDate).getTime() : 0;
-		const bStart = b.startDate ? new Date(b.startDate).getTime() : 0;
-		return aStart - bStart;
-	});
-	return fromDb;
+	const rows = await db
+		.select()
+		.from(eventsTable)
+		.where(
+			and(
+				eq(eventsTable.status, 'published'),
+				options?.includeUnlisted ? undefined : sql`${eventsTable.unlisted} is not true`,
+				options?.futureOnly ? upcomingEvent : undefined,
+				options?.ids && inArray(eventsTable.id, options.ids),
+				options?.ranges &&
+					or(
+						...options.ranges.map(({ start, end }) =>
+							and(lte(eventsTable.startDate, end), gte(lastInstant, start.toISOString()))
+						)
+					)
+			)
+		)
+		.orderBy(asc(eventsTable.startDate));
+	return rows.map((row) => publicRowToEventItem(row));
 }
 
 /**
@@ -225,7 +248,7 @@ export async function getEventBySlug(slug: string): Promise<EventItem | null> {
 			.limit(1);
 		const r = rows[0];
 		if (!r) return null;
-		const item = rowToEventItem(r.event, {
+		const item = publicRowToEventItem(r.event, {
 			organizationName: r.orgName ?? undefined,
 			venueName: r.venueName ?? undefined,
 			organizationSlug: r.orgSlug ?? undefined,
@@ -269,13 +292,13 @@ export async function getUpcomingEventsByOrganizationId(
 			and(
 				eq(eventsTable.organizationId, organizationId),
 				eq(eventsTable.status, 'published'),
-				gte(eventsTable.startDate, new Date()),
+				upcomingEvent,
 				or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
 			)
 		)
 		.orderBy(asc(eventsTable.startDate))
 		.limit(20);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 export async function getEventsByOrganizationIdForWorkspace(
@@ -286,7 +309,8 @@ export async function getEventsByOrganizationIdForWorkspace(
 		.from(eventsTable)
 		.where(eq(eventsTable.organizationId, organizationId))
 		.orderBy(desc(eventsTable.updatedAt));
-	return rows.map((row) => rowToEventItem(row));
+	// Organization editors are not site moderators, so moderation fields stay out.
+	return rows.map((row) => publicRowToEventItem(row));
 }
 
 /**
@@ -299,13 +323,13 @@ export async function getUpcomingEvents(limit: number): Promise<EventItem[]> {
 		.where(
 			and(
 				eq(eventsTable.status, 'published'),
-				gte(eventsTable.startDate, new Date()),
+				upcomingEvent,
 				or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
 			)
 		)
 		.orderBy(asc(eventsTable.startDate))
 		.limit(limit);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 /**
@@ -323,7 +347,7 @@ export async function getRecentEvents(limit: number): Promise<EventItem[]> {
 		)
 		.orderBy(desc(eventsTable.publishedAt))
 		.limit(limit);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 export interface HomepageQueryOpts {
@@ -340,7 +364,7 @@ export async function queryEventsForHomepage(opts: HomepageQueryOpts): Promise<E
 		eq(eventsTable.status, 'published'),
 		or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
 	];
-	if (opts.futureOnly) conditions.push(gte(eventsTable.startDate, new Date()));
+	if (opts.futureOnly) conditions.push(upcomingEvent);
 	if (opts.excludedIds?.length) conditions.push(notInArray(eventsTable.id, opts.excludedIds));
 	if (opts.searchQuery?.trim()) {
 		const query = `%${opts.searchQuery.trim()}%`;
@@ -370,7 +394,7 @@ export async function queryEventsForHomepage(opts: HomepageQueryOpts): Promise<E
 		.where(and(...conditions))
 		.orderBy(orderFn(sortCol))
 		.limit(opts.limit);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 /**
@@ -384,13 +408,13 @@ export async function getUpcomingEventsByVenueId(venueId: string): Promise<Event
 			and(
 				eq(eventsTable.venueId, venueId),
 				eq(eventsTable.status, 'published'),
-				gte(eventsTable.startDate, new Date()),
+				upcomingEvent,
 				or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
 			)
 		)
 		.orderBy(asc(eventsTable.startDate))
 		.limit(20);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 /**
@@ -404,7 +428,7 @@ export async function getRelatedEvents(
 	const conditions = [
 		ne(eventsTable.id, eventId),
 		eq(eventsTable.status, 'published'),
-		gte(eventsTable.startDate, new Date()),
+		upcomingEvent,
 		or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
 	];
 	const sameOrgOrVenue =
@@ -422,7 +446,7 @@ export async function getRelatedEvents(
 		.where(and(...conditions, sameOrgOrVenue))
 		.orderBy(asc(eventsTable.startDate))
 		.limit(6);
-	return rows.map((r) => rowToEventItem(r));
+	return rows.map((r) => publicRowToEventItem(r));
 }
 
 /** Get submission info (createdAt, submitter) for admin display. */
@@ -531,7 +555,8 @@ export async function getEventsForAdmin(opts: {
 		.leftJoin(venues, eq(eventsTable.venueId, venues.id))
 		.leftJoin(userTable, eq(eventsTable.submittedById, userTable.id))
 		.where(where)
-		.orderBy(orderByClause)
+		// The id tiebreaker keeps rows with equal sort values on one page each.
+		.orderBy(orderByClause, order === 'asc' ? asc(eventsTable.id) : desc(eventsTable.id))
 		.limit(limit)
 		.offset(offset);
 
@@ -691,7 +716,8 @@ export async function createEvent(
 export async function updateEvent(
 	id: string,
 	data: Partial<Omit<EventInsert, 'id' | 'createdAt'>>,
-	database: DbExecutor = db
+	database: DbExecutor = db,
+	expectedStatus?: string
 ): Promise<EventItem | null> {
 	const nextData = { ...data };
 	if ('description' in nextData) {
@@ -714,7 +740,12 @@ export async function updateEvent(
 	const [row] = await database
 		.update(eventsTable)
 		.set(nextData)
-		.where(eq(eventsTable.id, id))
+		.where(
+			and(
+				eq(eventsTable.id, id),
+				expectedStatus ? eq(eventsTable.status, expectedStatus) : undefined
+			)
+		)
 		.returning();
 	if (!row) return null;
 	return rowToEventItem(row);
@@ -762,7 +793,8 @@ export async function cloneEvent(sourceId: string): Promise<EventItem | null> {
 
 export async function approveEvent(id: string, reviewerId: string): Promise<EventItem | null> {
 	const current = await getEventById(id);
-	if (!current) return null;
+	if (!current?.status) return null;
+	requirePublishable({ ...current, kind: 'events' });
 	const [row] = await db
 		.update(eventsTable)
 		.set(
@@ -771,9 +803,10 @@ export async function approveEvent(id: string, reviewerId: string): Promise<Even
 				reviewerId
 			})
 		)
-		.where(eq(eventsTable.id, id))
+		.where(and(eq(eventsTable.id, id), eq(eventsTable.status, current.status)))
 		.returning();
 	if (!row) return null;
+	await notifyDecision(current, 'published');
 	const item = rowToEventItem(row);
 	await indexEvent(item);
 	return item;
@@ -785,7 +818,7 @@ export async function rejectEvent(
 	reason?: string
 ): Promise<EventItem | null> {
 	const current = await getEventById(id);
-	if (!current) return null;
+	if (!current?.status) return null;
 	const [row] = await db
 		.update(eventsTable)
 		.set(
@@ -795,9 +828,10 @@ export async function rejectEvent(
 				rejectionReason: reason ?? null
 			})
 		)
-		.where(eq(eventsTable.id, id))
+		.where(and(eq(eventsTable.id, id), eq(eventsTable.status, current.status)))
 		.returning();
 	if (!row) return null;
+	await notifyDecision(current, 'rejected');
 	await removeDocument('events', row.id);
 	return rowToEventItem(row);
 }
@@ -828,15 +862,6 @@ export async function deleteEvent(id: string): Promise<boolean> {
 }
 
 // ── Bulk actions ───────────────────────────────────────────
-
-export async function bulkApproveEvents(ids: string[], reviewerId: string): Promise<number> {
-	let count = 0;
-	for (const id of ids) {
-		const item = await approveEvent(id, reviewerId);
-		if (item) count++;
-	}
-	return count;
-}
 
 export async function bulkRejectEvents(
 	ids: string[],
@@ -891,53 +916,52 @@ function levenshtein(a: string, b: string): number {
 	return dp[m][n];
 }
 
-export async function findDuplicates(
-	threshold = 0.3
-): Promise<{ group: EventItem[]; similarity: number }[]> {
+export async function findDuplicates(threshold = 0.3) {
 	const rows = await db
-		.select()
+		.select({
+			id: eventsTable.id,
+			title: eventsTable.title,
+			status: eventsTable.status,
+			startDate: eventsTable.startDate
+		})
 		.from(eventsTable)
-		.where(or(eq(eventsTable.status, 'published'), eq(eventsTable.status, 'pending'))!)
+		.where(inArray(eventsTable.status, ['published', 'pending']))
 		.orderBy(eventsTable.startDate);
 
-	const items = rows.map((r) => rowToEventItem(r));
-	const groups: { group: EventItem[]; similarity: number }[] = [];
+	const groups: { group: typeof rows }[] = [];
 	const used = new Set<string>();
+	const titles = rows.map((row) => row.title.toLowerCase());
+	const firstUndated = rows.findIndex((row) => !row.startDate);
 
-	for (let i = 0; i < items.length; i++) {
-		if (used.has(items[i].id)) continue;
-		const group: EventItem[] = [items[i]];
-
-		for (let j = i + 1; j < items.length; j++) {
-			if (used.has(items[j].id)) continue;
-			const titleA = items[i].title.toLowerCase();
-			const titleB = items[j].title.toLowerCase();
-			const maxLen = Math.max(titleA.length, titleB.length);
-			if (maxLen === 0) continue;
-			const dist = levenshtein(titleA, titleB);
-			const similarity = 1 - dist / maxLen;
-
-			if (similarity < 1 - threshold) continue;
-
-			const dateA = items[i].startDate ? new Date(items[i].startDate!).getTime() : 0;
-			const dateB = items[j].startDate ? new Date(items[j].startDate!).getTime() : 0;
-			const daysDiff = Math.abs(dateA - dateB) / (1000 * 60 * 60 * 24);
-			if (dateA && dateB && daysDiff > 3) continue;
-
-			group.push(items[j]);
-			used.add(items[j].id);
+	for (const [i, event] of rows.entries()) {
+		if (used.has(event.id)) continue;
+		const group = [event];
+		const latest = event.startDate ? event.startDate.getTime() + 3 * 86_400_000 : Infinity;
+		for (let j = i + 1; j < rows.length; j++) {
+			// Sorted dates let us jump straight to undated records, which still need a title check.
+			const next = rows[j].startDate;
+			if (next && next.getTime() > latest) {
+				if (firstUndated < 0) break;
+				j = firstUndated;
+			}
+			if (used.has(rows[j].id)) continue;
+			const a = titles[i];
+			const b = titles[j];
+			const size = Math.max(a.length, b.length);
+			if (!size || Math.abs(a.length - b.length) / size > threshold) continue;
+			if (a !== b && 1 - levenshtein(a, b) / size < 1 - threshold) continue;
+			group.push(rows[j]);
+			used.add(rows[j].id);
 		}
-
-		if (group.length > 1) {
-			used.add(items[i].id);
-			groups.push({ group, similarity: 1 });
-		}
+		if (group.length > 1) groups.push({ group });
 	}
-
 	return groups;
 }
 
-export async function mergeEvents(keeperId: string, mergeIds: string[]): Promise<EventItem | null> {
+export async function mergeEvents(
+	keeperId: string,
+	mergeIds: string[]
+): Promise<{ event: EventItem; searchSynced: boolean } | null> {
 	const [keeper] = await db.select().from(eventsTable).where(eq(eventsTable.id, keeperId)).limit(1);
 	if (!keeper) return null;
 
@@ -974,7 +998,25 @@ export async function mergeEvents(keeperId: string, mergeIds: string[]): Promise
 		.from(eventsTable)
 		.where(eq(eventsTable.id, keeperId))
 		.limit(1);
-	return updated ? rowToEventItem(updated) : null;
+	if (!updated) return null;
+	const event = rowToEventItem(updated);
+
+	// The merge is already committed, so a search outage must not turn it into an
+	// error. Try every sync step, log failures, and let the caller point to a reindex.
+	let searchSynced = true;
+	const syncSteps = [
+		() => removeDocuments('events', mergeIds),
+		() => indexEvent(event, { strict: true })
+	];
+	for (const step of syncSteps) {
+		try {
+			await step();
+		} catch (error) {
+			searchSynced = false;
+			console.error('[events] Search sync failed after merging duplicates', error);
+		}
+	}
+	return { event, searchSynced };
 }
 
 /**

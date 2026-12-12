@@ -56,9 +56,6 @@ const sentryPlugins = await sentrySvelteKit({
 
 export default defineConfig({
 	plugins: [...sentryPlugins, tailwindcss(), sveltekit(), tinymceSelfHosted()],
-	ssr: {
-		external: ['sharp']
-	},
 	resolve: {
 		dedupe: ['svelte', 'bits-ui']
 	},
@@ -118,7 +115,6 @@ export default defineConfig({
 					if (id.includes('node_modules/@internationalized')) return 'intl';
 					if (id.includes('node_modules/temporal')) return 'temporal';
 					if (id.includes('node_modules/@lucide')) return 'lucide';
-					if (id.includes('node_modules/tinymce')) return 'tinymce';
 				}
 			}
 		},

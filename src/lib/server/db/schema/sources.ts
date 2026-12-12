@@ -263,7 +263,10 @@ export const sources = pgTable(
 		quarantined: boolean('quarantined').notNull().default(false),
 		quarantineReason: text('quarantine_reason'),
 		adapterVersion: text('adapter_version'),
-		qaNotes: jsonb('qa_notes').notNull().default([])
+		qaNotes: jsonb('qa_notes').notNull().default([]),
+		// Added after the baseline. Listed last to match the column order migrations produce.
+		/** With autoApprove, also publish changes to items this source already published. */
+		autoApplyUpdates: boolean('auto_apply_updates').notNull().default(false)
 	},
 	(t) => [
 		check(
@@ -500,16 +503,26 @@ export const importedCandidates = pgTable(
 			.defaultNow()
 			.$onUpdate(() => new Date())
 			.notNull(),
-		expiresAt: timestamp('expires_at', { withTimezone: true })
+		expiresAt: timestamp('expires_at', { withTimezone: true }),
+		// Added after the baseline. Listed last to match the column order migrations produce.
+		/**
+		 * Fingerprint of the item as the source listed it, before AI enrichment.
+		 * Stable between runs, so it shows whether the source changed the item.
+		 */
+		sourceContentHash: text('source_content_hash')
 	},
 	(t) => [
-		uniqueIndex('imported_candidates_source_item_active_unique')
+		// One open review item per source item and per content. Approved rows are
+		// history: a later change from the source becomes a new open row.
+		uniqueIndex('imported_candidates_source_item_open_unique')
 			.on(t.sourceId, t.sourceItemId)
-			.where(sql`${t.sourceItemId} is not null and ${t.status} not in ('rejected', 'archived')`),
-		uniqueIndex('imported_candidates_fingerprint_active_unique')
+			.where(
+				sql`${t.sourceItemId} is not null and ${t.status} in ('pending_review', 'needs_info')`
+			),
+		uniqueIndex('imported_candidates_fingerprint_open_unique')
 			.on(t.coil, t.contentFingerprint)
 			.where(
-				sql`${t.contentFingerprint} is not null and ${t.status} not in ('rejected', 'archived')`
+				sql`${t.contentFingerprint} is not null and ${t.status} in ('pending_review', 'needs_info')`
 			),
 		index('imported_candidates_review_queue_idx')
 			.on(t.coil, t.priority.desc(), t.importedAt)
@@ -546,7 +559,10 @@ export const sourceRecordLinks = pgTable(
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.defaultNow()
 			.$onUpdate(() => new Date())
-			.notNull()
+			.notNull(),
+		// Added after the baseline. Listed last to match the column order migrations produce.
+		/** sourceContentHash of the version last published from this source. */
+		contentHash: text('content_hash')
 	},
 	(t) => [
 		uniqueIndex('source_record_links_source_canonical_unique').on(t.sourceId, t.canonicalRecordId),

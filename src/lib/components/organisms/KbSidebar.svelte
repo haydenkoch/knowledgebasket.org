@@ -1,7 +1,12 @@
 <script lang="ts">
 	import { Search, Sparkles, X } from '@lucide/svelte';
 	import Input from '$lib/components/ui/input/input.svelte';
-	import type { Snippet } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
+
+	let ready = $state(false);
+	onMount(() => {
+		ready = true;
+	});
 
 	interface Props {
 		/** Placeholder text for the search input */
@@ -18,8 +23,6 @@
 		toolbar?: Snippet;
 		/** Filter sections — the main content area for facets, sliders, etc. */
 		children?: Snippet;
-		/** Current result summary shown under search */
-		resultsLabel?: string;
 		/** Number of active refinements, including search when present */
 		activeFilterCount?: number;
 		/** Whether to render the header eyebrow */
@@ -43,7 +46,6 @@
 		onClear,
 		toolbar,
 		children,
-		resultsLabel = '',
 		activeFilterCount = 0,
 		showEyebrow = true,
 		showToolbar = true,
@@ -54,7 +56,7 @@
 	}: Props = $props();
 </script>
 
-<div class="kb-sidebar">
+<div class="kb-sidebar" inert={!ready}>
 	<div class="kb-sidebar__panel">
 		<div class="kb-sidebar__header">
 			{#if showEyebrow}
@@ -99,16 +101,9 @@
 					</div>
 				{/if}
 			</div>
-			{#if showSummary && (resultsLabel || activeFilterCount > 0)}
+			{#if showSummary && activeFilterCount > 0}
 				<div class="kb-sidebar__summary">
-					<div class="kb-sidebar__summary-text">
-						{#if resultsLabel}
-							<span class="kb-sidebar__results">{resultsLabel}</span>
-						{/if}
-						{#if activeFilterCount > 0}
-							<span class="kb-sidebar__badge">{activeFilterCount} active</span>
-						{/if}
-					</div>
+					<span class="kb-sidebar__badge">{activeFilterCount} active</span>
 				</div>
 			{/if}
 		</div>
@@ -250,19 +245,6 @@
 		flex-wrap: wrap;
 		padding-bottom: 0.25rem;
 		border-bottom: 1px solid color-mix(in srgb, var(--rule, #e5e5e5) 60%, transparent);
-	}
-	.kb-sidebar__summary-text {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		flex-wrap: wrap;
-		min-width: 0;
-	}
-	.kb-sidebar__results {
-		font-family: var(--font-sans);
-		font-size: 0.83rem;
-		font-weight: 600;
-		color: var(--foreground);
 	}
 	.kb-sidebar__badge {
 		display: inline-flex;

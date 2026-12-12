@@ -243,7 +243,7 @@
 
 				{#if currentResult.candidates?.length}
 					<div class="space-y-3">
-						{#each currentResult.candidates.slice(0, 6) as candidate}
+						{#each currentResult.candidates.slice(0, 6) as candidate (candidate)}
 							<div class="rounded-xl border border-[color:var(--rule)] p-4">
 								<div class="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
 									<div>
@@ -280,7 +280,7 @@
 		</Card.Root>
 	{/if}
 
-	<div class="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
+	<div class="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
 		<Card.Root>
 			<Card.Header>
 				<Card.Title>Recent runs</Card.Title>
@@ -298,7 +298,7 @@
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
-						{#each data.sourceRuns as run}
+						{#each data.sourceRuns as run (run.id)}
 							<Table.Row>
 								<Table.Cell class="text-sm text-[var(--mid)]"
 									>{run.startedAt ? timeAgo(run.startedAt) : 'Unknown'}</Table.Cell
@@ -330,7 +330,7 @@
 				<Card.Description>Latest fetch outcomes for this source.</Card.Description>
 			</Card.Header>
 			<Card.Content class="space-y-3">
-				{#each data.fetchLogs as log}
+				{#each data.fetchLogs as log (log.id)}
 					<div class="rounded-lg border border-[color:var(--rule)] p-3 text-sm">
 						<div class="flex items-center justify-between gap-3">
 							<div class="font-medium text-[var(--dark)]">{log.status}</div>
@@ -358,7 +358,7 @@
 			<Card.Description>The latest normalized rows linked to this source.</Card.Description>
 		</Card.Header>
 		<Card.Content class="space-y-3">
-			{#each data.candidates as candidate}
+			{#each data.candidates as candidate (candidate.id)}
 				<div class="rounded-lg border border-[color:var(--rule)] p-3">
 					<div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
 						<div>

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import type { Pathname } from '$app/types';
+	import { resolve } from '$app/paths';
 	import * as Avatar from '$lib/components/ui/avatar/index.js';
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
@@ -14,7 +16,7 @@
 	let { data, children } = $props();
 
 	type NavItem = {
-		href: string;
+		href: Extract<Pathname, `/account${string}`>;
 		label: string;
 		icon: typeof LayoutDashboard;
 		desc: string;
@@ -110,6 +112,7 @@
 </script>
 
 <svelte:head>
+	<title>{currentLink.label} | Knowledge Basket</title>
 	<meta name="robots" content="noindex,nofollow" />
 </svelte:head>
 
@@ -138,7 +141,10 @@
 					{role}
 				</Badge>
 				{#if isStaff}
-					<a href="/admin" class="ml-1 text-sm font-medium text-foreground hover:underline">
+					<a
+						href={resolve('/admin')}
+						class="ml-1 text-sm font-medium text-foreground hover:underline"
+					>
 						Admin console
 					</a>
 				{/if}
@@ -148,9 +154,9 @@
 
 	<nav class="lg:hidden" aria-label="Account navigation">
 		<div class="flex w-full gap-2 overflow-x-auto pb-1">
-			{#each flatLinks as link}
+			{#each flatLinks as link (link.href)}
 				<a
-					href={link.href}
+					href={resolve(link.href)}
 					class={`inline-flex shrink-0 items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition-colors ${
 						isActive(link.href)
 							? 'border-foreground bg-foreground text-background'
@@ -168,7 +174,7 @@
 	<div class="grid gap-10 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-14">
 		<aside class="hidden lg:sticky lg:top-20 lg:block lg:self-start" aria-label="Account sections">
 			<nav class="flex flex-col gap-6">
-				{#each navGroups as group}
+				{#each navGroups as group (group.label)}
 					<div>
 						<p
 							class="px-3 pb-2 text-[11px] font-semibold tracking-[0.18em] text-muted-foreground uppercase"
@@ -176,10 +182,10 @@
 							{group.label}
 						</p>
 						<ul class="flex flex-col gap-0.5">
-							{#each group.items as link}
+							{#each group.items as link (link.href)}
 								<li>
 									<a
-										href={link.href}
+										href={resolve(link.href)}
 										class={`flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
 											isActive(link.href)
 												? 'bg-muted text-foreground'

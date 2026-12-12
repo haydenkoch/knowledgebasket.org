@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { EventItem, FundingItem } from '$lib/data/kb';
 import type { SearchRequest, SearchResult } from '$lib/server/search-contracts';
 
 vi.mock('$env/dynamic/public', () => ({
@@ -23,8 +24,10 @@ const searchSemanticMock = vi.hoisted(() => ({
 	}
 }));
 
-const eventsMock = vi.hoisted(() => ({ getEvents: vi.fn(async () => []) }));
-const fundingMock = vi.hoisted(() => ({ getPublishedFunding: vi.fn(async () => []) }));
+const eventsMock = vi.hoisted(() => ({ getEvents: vi.fn(async (): Promise<EventItem[]> => []) }));
+const fundingMock = vi.hoisted(() => ({
+	getPublishedFunding: vi.fn(async (): Promise<FundingItem[]> => [])
+}));
 const jobsMock = vi.hoisted(() => ({ getPublishedJobs: vi.fn(async () => []) }));
 const businessesMock = vi.hoisted(() => ({ getPublishedBusinesses: vi.fn(async () => []) }));
 const resourcesMock = vi.hoisted(() => ({ getPublishedResources: vi.fn(async () => []) }));
@@ -62,7 +65,7 @@ describe('runUnifiedSearch', () => {
 				location: 'Reno',
 				region: 'Sierra'
 			}
-		] as never);
+		]);
 		meilisearchMock.getSearchReadiness.mockResolvedValue({
 			state: 'partial',
 			detail: 'missing-indexes',
@@ -94,6 +97,7 @@ describe('runUnifiedSearch', () => {
 			filters: {}
 		});
 
+		expect(meilisearchMock.getSearchReadiness).toHaveBeenCalledTimes(1);
 		expect(response.resultSource).toBe('database');
 		expect(response.fallbackReason).toBe('missing-index');
 		expect(response.experience.degraded).toBe(true);
@@ -123,6 +127,14 @@ describe('runUnifiedSearch', () => {
 			mismatchedScopes: [],
 			issues: []
 		});
+		eventsMock.getEvents.mockResolvedValue([
+			{
+				id: 'evt-1',
+				title: 'Tribal Climate Gathering',
+				coil: 'events',
+				organizationName: 'Indigenous Futures'
+			}
+		]);
 		meilisearchMock.searchScopesWithStatus.mockResolvedValue({
 			ok: true,
 			results: {
@@ -165,7 +177,51 @@ describe('runUnifiedSearch', () => {
 		expect(response.groups[0]?.results[0]?.presentation.destinationLabel).toBe('Open result');
 	});
 
-	it('normalizes legacy local funding image URLs from indexed browse results', async () => {
+	it('preserves quotes and backslashes in a filter value', async () => {
+		const sector = 'Art "A" \\ Design';
+		meilisearchMock.getSearchReadiness.mockResolvedValue({ state: 'ready', detail: 'ready' });
+		meilisearchMock.searchIndex.mockResolvedValue({ hits: [], estimatedTotalHits: 0 });
+		jobsMock.getPublishedJobs.mockResolvedValue([]);
+		const { runUnifiedSearch } = await import('$lib/server/search-service');
+		await runUnifiedSearch({
+			q: 'design',
+			surface: 'browse',
+			scope: 'jobs',
+			page: 1,
+			limit: 6,
+			sort: 'recent',
+			filters: { sector: [sector] }
+		});
+		expect(meilisearchMock.searchIndex).toHaveBeenCalledWith(
+			'jobs',
+			'design',
+			expect.objectContaining({ filter: ['sector = ' + JSON.stringify(sector)] })
+		);
+	});
+
+	it('does not resurrect a closed job from an out-of-date index', async () => {
+		meilisearchMock.getSearchReadiness.mockResolvedValue({ state: 'ready', detail: 'ready' });
+		meilisearchMock.searchIndex.mockResolvedValue({
+			hits: [{ id: 'old', title: 'Past job', scope: 'jobs', coil: 'jobs' }],
+			estimatedTotalHits: 1
+		});
+		jobsMock.getPublishedJobs.mockResolvedValue([]);
+		const { runUnifiedSearch } = await import('$lib/server/search-service');
+		const response = await runUnifiedSearch({
+			q: 'past',
+			surface: 'browse',
+			scope: 'jobs',
+			page: 1,
+			limit: 6,
+			sort: 'recent',
+			filters: {}
+		});
+		expect(response.results).toEqual([]);
+		expect(response.pagination.total).toBe(0);
+		expect(jobsMock.getPublishedJobs).toHaveBeenCalledTimes(1);
+	});
+
+	it('shows current public details even when the index holds old titles, links and images', async () => {
 		meilisearchMock.getSearchReadiness.mockResolvedValue({
 			state: 'ready',
 			detail: 'ready',
@@ -186,46 +242,123 @@ describe('runUnifiedSearch', () => {
 			mismatchedScopes: [],
 			issues: []
 		});
-		fundingMock.getPublishedFunding.mockResolvedValue([]);
-		meilisearchMock.searchIndex.mockResolvedValue({
-			hits: [
-				{
-					id: 'funding-1',
-					slug: 'native-cultures-fund-grants',
-					title: 'Native Cultures Fund Grants',
-					scope: 'funding',
-					coil: 'funding',
-					description: 'Support for Native-led cultural projects.',
-					funderName: 'Native Cultures Fund',
-					applicationStatus: 'open',
-					fundingType: 'grant',
-					imageUrl: 'http://localhost:9000/kb-uploads/logos/funding/native-cultures-fund.png'
-				}
-			],
-			estimatedTotalHits: 1,
-			facetDistribution: {
-				fundingType: { grant: 1 },
-				applicationStatus: { open: 1 }
+		fundingMock.getPublishedFunding.mockResolvedValue([
+			{
+				id: 'funding-1',
+				slug: 'arts-grants',
+				title: 'Current arts grants',
+				coil: 'funding',
+				applicationStatus: 'rolling',
+				imageUrl: 'https://assets.example.com/kb-uploads/logos/funding/current.png'
+			}
+		]);
+		meilisearchMock.searchScopesWithStatus.mockResolvedValue({
+			ok: true,
+			results: {
+				events: [],
+				redpages: [],
+				toolbox: [],
+				jobs: [{ id: 'old', title: 'Closed job', scope: 'jobs', coil: 'jobs' }],
+				funding: [
+					{
+						id: 'funding-1',
+						slug: 'native-cultures-fund-grants',
+						title: 'Native Cultures Fund Grants',
+						scope: 'funding',
+						coil: 'funding',
+						description: 'Support for Native-led cultural projects.',
+						funderName: 'Native Cultures Fund',
+						applicationStatus: 'open',
+						fundingType: 'grant',
+						imageUrl: 'http://localhost:9000/kb-uploads/logos/funding/native-cultures-fund.png'
+					}
+				]
 			}
 		});
 
 		const { runUnifiedSearch } = await import('$lib/server/search-service');
 		const response = await runUnifiedSearch({
-			q: '',
-			surface: 'browse',
-			scope: 'funding',
+			q: 'native',
+			surface: 'global',
+			scope: 'all',
 			page: 1,
 			limit: 6,
-			sort: 'date',
+			sort: 'relevance',
 			filters: {}
 		});
-
+		expect(response.pagination.total).toBe(1);
+		expect(response.results[0]).toMatchObject({
+			id: 'funding-1',
+			title: 'Current arts grants',
+			href: '/funding/arts-grants',
+			fields: { applicationStatus: 'rolling' }
+		});
 		expect(response.resultSource).toBe('meilisearch');
 		expect(response.results[0]?.imageUrl).toBe(
-			'https://assets.example.com/kb-uploads/logos/funding/native-cultures-fund.png'
+			'https://assets.example.com/kb-uploads/logos/funding/current.png'
 		);
 		expect((response.results[0]?.fields as { imageUrl?: string } | undefined)?.imageUrl).toBe(
-			'https://assets.example.com/kb-uploads/logos/funding/native-cultures-fund.png'
+			'https://assets.example.com/kb-uploads/logos/funding/current.png'
 		);
+	});
+});
+
+describe('search scope access', () => {
+	const offlineReadiness = {
+		state: 'offline',
+		detail: 'host-unavailable',
+		configured: true,
+		available: false,
+		settingsVersion: 'test',
+		indexedScopes: [],
+		missingScopes: [],
+		mismatchedScopes: [],
+		issues: []
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		meilisearchMock.getSearchReadiness.mockResolvedValue(offlineReadiness);
+	});
+
+	it('does not let a URL choose the admin surface', async () => {
+		const { parseSearchRequestFromUrl } = await import('$lib/server/search-service');
+		const request = parseSearchRequestFromUrl(
+			new URL('http://localhost/search?q=feed&surface=admin&scope=sources')
+		);
+		expect(request.surface).toBe('global');
+	});
+
+	it.each(['global', 'autocomplete', 'browse'] as const)(
+		'serves public scopes instead of sources on the %s surface',
+		async (surface) => {
+			const { runUnifiedSearch } = await import('$lib/server/search-service');
+			const response = await runUnifiedSearch({
+				q: 'feed',
+				surface,
+				scope: 'sources',
+				page: 1,
+				limit: 5,
+				sort: 'relevance',
+				filters: {}
+			});
+			expect(sourcesMock.getSourcesForAdmin).not.toHaveBeenCalled();
+			expect(response.request.scope).toBe('all');
+			expect(response.groups.map((group) => group.key)).not.toContain('sources');
+		}
+	);
+
+	it('still searches sources on the admin surface', async () => {
+		const { runUnifiedSearch } = await import('$lib/server/search-service');
+		await runUnifiedSearch({
+			q: 'feed',
+			surface: 'admin',
+			scope: 'sources',
+			page: 1,
+			limit: 5,
+			sort: 'relevance',
+			filters: {}
+		});
+		expect(sourcesMock.getSourcesForAdmin).toHaveBeenCalled();
 	});
 });

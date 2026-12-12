@@ -12,44 +12,14 @@
 
 	const preferenceSections = [
 		{
-			label: 'Email',
-			desc: 'Updates delivered to your inbox.',
+			label: 'Submission decisions',
+			desc: 'When staff publish or decline something you submitted.',
 			fields: [
-				[
-					'emailSubmissionUpdates',
-					'Submission updates',
-					'When your submitted content is reviewed.'
-				],
-				[
-					'emailOrgActivity',
-					'Organization activity',
-					'When organizations you manage receive activity.'
-				],
-				[
-					'emailFollowedOrgs',
-					'Followed organizations',
-					'When organizations you follow publish new items.'
-				],
-				[
-					'emailBookmarkReminders',
-					'Bookmark reminders',
-					'Deadline and date reminders for saved items.'
-				],
-				['emailNewsletter', 'Newsletter', 'Periodic digests from Knowledge Basket.']
-			]
-		},
-		{
-			label: 'In-app',
-			desc: 'Alerts in your notification center.',
-			fields: [
-				['inAppSubmissionUpdates', 'Submission updates', 'Status changes on your submissions.'],
-				['inAppOrgActivity', 'Organization activity', 'Events inside organizations you manage.'],
-				['inAppFollowedOrgs', 'Followed organizations', 'Updates from orgs you follow.'],
-				['inAppBookmarkReminders', 'Bookmark reminders', 'Upcoming deadlines for saved items.']
+				['emailSubmissionUpdates', 'Email', 'Sent to your verified account email.'],
+				['inAppSubmissionUpdates', 'In your account', 'Shown here under Recent notifications.']
 			]
 		}
 	] as const;
-
 	type PreferenceKey = (typeof preferenceSections)[number]['fields'][number][0];
 	type NotificationPreferenceState = Record<PreferenceKey, boolean>;
 
@@ -58,14 +28,7 @@
 	): NotificationPreferenceState {
 		return {
 			emailSubmissionUpdates: Boolean(source.emailSubmissionUpdates),
-			emailOrgActivity: Boolean(source.emailOrgActivity),
-			emailFollowedOrgs: Boolean(source.emailFollowedOrgs),
-			emailBookmarkReminders: Boolean(source.emailBookmarkReminders),
-			emailNewsletter: Boolean(source.emailNewsletter),
-			inAppSubmissionUpdates: Boolean(source.inAppSubmissionUpdates),
-			inAppOrgActivity: Boolean(source.inAppOrgActivity),
-			inAppFollowedOrgs: Boolean(source.inAppFollowedOrgs),
-			inAppBookmarkReminders: Boolean(source.inAppBookmarkReminders)
+			inAppSubmissionUpdates: Boolean(source.inAppSubmissionUpdates)
 		};
 	}
 
@@ -78,14 +41,7 @@
 	function notificationPreferencesSnapshot(formData: FormData) {
 		return {
 			emailSubmissionUpdates: formData.has('emailSubmissionUpdates'),
-			emailOrgActivity: formData.has('emailOrgActivity'),
-			emailFollowedOrgs: formData.has('emailFollowedOrgs'),
-			emailBookmarkReminders: formData.has('emailBookmarkReminders'),
-			emailNewsletter: formData.has('emailNewsletter'),
-			inAppSubmissionUpdates: formData.has('inAppSubmissionUpdates'),
-			inAppOrgActivity: formData.has('inAppOrgActivity'),
-			inAppFollowedOrgs: formData.has('inAppFollowedOrgs'),
-			inAppBookmarkReminders: formData.has('inAppBookmarkReminders')
+			inAppSubmissionUpdates: formData.has('inAppSubmissionUpdates')
 		};
 	}
 </script>
@@ -108,21 +64,14 @@
 							trackNotificationPreferencesSaved(nextPreferences);
 							updateAnalyticsPersonProperties({
 								email_submission_updates: nextPreferences.emailSubmissionUpdates,
-								email_org_activity: nextPreferences.emailOrgActivity,
-								email_followed_orgs: nextPreferences.emailFollowedOrgs,
-								email_bookmark_reminders: nextPreferences.emailBookmarkReminders,
-								email_newsletter: nextPreferences.emailNewsletter,
-								in_app_submission_updates: nextPreferences.inAppSubmissionUpdates,
-								in_app_org_activity: nextPreferences.inAppOrgActivity,
-								in_app_followed_orgs: nextPreferences.inAppFollowedOrgs,
-								in_app_bookmark_reminders: nextPreferences.inAppBookmarkReminders
+								in_app_submission_updates: nextPreferences.inAppSubmissionUpdates
 							});
 						}
 						await update();
 					};
 				}}
 			>
-				{#each preferenceSections as section, si}
+				{#each preferenceSections as section, si (section.label)}
 					{#if si > 0}
 						<Separator />
 					{/if}
@@ -133,7 +82,7 @@
 						<p class="text-xs text-muted-foreground">{section.desc}</p>
 					</div>
 					<div class="divide-y divide-border/60">
-						{#each section.fields as [key, title, hint]}
+						{#each section.fields as [key, title, hint] (key)}
 							<label
 								class="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0"
 								for={`pref-${key}`}
@@ -193,7 +142,7 @@
 				</p>
 			{:else}
 				<ul class="divide-y divide-border/60">
-					{#each data.notifications as notification}
+					{#each data.notifications as notification (notification.id)}
 						<li class="flex gap-3 py-4 first:pt-0 last:pb-0">
 							<div class="pt-1.5">
 								{#if !notification.read}

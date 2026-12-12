@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import { toast } from 'svelte-sonner';
 	import * as Card from '$lib/components/ui/card/index.js';
@@ -38,15 +39,19 @@
 					use:enhance={() =>
 						({ result, update }) => {
 							if (result.type === 'success') toast.success('Event approved');
+							else if (result.type === 'failure')
+								toast.error(String(result.data?.error ?? 'Review failed.'));
 							update();
 						}}
 				>
 					<Button type="submit" class="bg-green-600 hover:bg-green-700">Approve</Button>
 				</form>
 				<AlertDialog.Root>
-					<AlertDialog.Trigger>
-						<Button type="button" variant="destructive">Reject</Button>
-					</AlertDialog.Trigger>
+					<AlertDialog.Trigger
+						>{#snippet child({ props })}<Button {...props} type="button" variant="destructive"
+								>Reject</Button
+							>{/snippet}</AlertDialog.Trigger
+					>
 					<AlertDialog.Content>
 						<AlertDialog.Header>
 							<AlertDialog.Title>Reject event</AlertDialog.Title>
@@ -60,6 +65,8 @@
 							use:enhance={() =>
 								({ result, update }) => {
 									if (result.type === 'success') toast.success('Event rejected');
+									else if (result.type === 'failure')
+										toast.error(String(result.data?.error ?? 'Review failed.'));
 									update();
 								}}
 							class="space-y-3"
@@ -98,9 +105,11 @@
 				</form>
 			{/if}
 			<AlertDialog.Root>
-				<AlertDialog.Trigger>
-					<Button type="button" variant="destructive">Delete</Button>
-				</AlertDialog.Trigger>
+				<AlertDialog.Trigger
+					>{#snippet child({ props })}<Button {...props} type="button" variant="destructive"
+							>Delete</Button
+						>{/snippet}</AlertDialog.Trigger
+				>
 				<AlertDialog.Content>
 					<AlertDialog.Header>
 						<AlertDialog.Title>Delete event</AlertDialog.Title>
@@ -140,10 +149,11 @@
 			</Card.Header>
 			<Card.Content>
 				<ul class="space-y-1 text-sm">
-					{#each data.children as child}
+					{#each data.children as child (child.id)}
 						<li class="flex items-center gap-2">
-							<a href="/admin/events/{child.id}" class="font-medium text-primary hover:underline"
-								>{child.title}</a
+							<a
+								href={resolve('/admin/events/[id]', { id: child.id })}
+								class="font-medium text-primary hover:underline">{child.title}</a
 							>
 							<span class="text-muted-foreground">
 								— {formatDisplayDateTime(child.startDate, undefined, 'No date')}
@@ -159,8 +169,7 @@
 		event={data.event}
 		organizations={data.organizations}
 		venues={data.venues}
-		action="?/update"
-		taxonomyTags={data.taxonomyTags ?? []}
+		eventTypes={data.eventTypes}
 		regionOptions={data.regionOptions ?? []}
 		audienceOptions={data.audienceOptions ?? []}
 		costOptions={data.costOptions ?? []}

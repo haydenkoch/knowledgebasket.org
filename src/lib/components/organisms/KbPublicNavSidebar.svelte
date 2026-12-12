@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/stores';
-	import logoFallback from '$lib/assets/favicon.svg';
+	import logoFallback from '$lib/assets/logo.png';
 	import * as Sidebar from '$lib/components/ui/sidebar/index.js';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import HandCoins from '@lucide/svelte/icons/hand-coins';

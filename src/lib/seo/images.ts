@@ -45,17 +45,12 @@ export function resolveSeoSocialImage(input: ResolveSeoSocialImageInput): string
 		baseUrl: input.baseUrl ?? undefined
 	});
 
-	if (resolvedImage) {
-		return resolvedImage;
-	}
-
 	return (
-		getSeoFallbackLandscapeImage(input.seed, {
-			baseUrl: input.baseUrl ?? undefined
-		}) ??
+		resolvedImage ??
 		resolveAbsoluteUrl(input.fallbackOgImage, {
 			origin: input.origin,
 			baseUrl: input.baseUrl ?? undefined
-		})
+		}) ??
+		getSeoFallbackLandscapeImage(input.seed, { baseUrl: input.baseUrl ?? undefined })
 	);
 }

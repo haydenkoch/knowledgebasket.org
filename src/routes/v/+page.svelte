@@ -255,7 +255,7 @@
 	ogImage={buildOgImagePath({
 		title: 'Venues',
 		eyebrow: 'Knowledge Basket',
-		theme: 'events',
+		theme: 'venue',
 		meta: 'Places where Knowledge Basket events happen'
 	})}
 	ogImageAlt="Knowledge Basket venues social preview"

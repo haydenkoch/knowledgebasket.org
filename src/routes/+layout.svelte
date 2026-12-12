@@ -4,7 +4,6 @@
 	import { coilPaths } from '$lib/data/kb';
 	import * as Sentry from '@sentry/sveltekit';
 	import { browser } from '$app/environment';
-	import favicon from '$lib/assets/favicon.svg';
 	import { page } from '$app/stores';
 	import { identifyAnalyticsUser, resetAnalyticsUser } from '$lib/insights/provider.client';
 	import KbHeader from '$lib/components/organisms/KbHeader.svelte';
@@ -33,7 +32,6 @@
 		if (!item?.id || !section) return null;
 		return { status: item.status, href: `/admin/${section}/${item.id}` as const };
 	});
-	const faviconHref = $derived(data.brandFaviconUrl ?? favicon);
 
 	function openGlobalSearch() {
 		if (isHome) {
@@ -69,11 +67,14 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href={faviconHref} />
-	<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-	<link rel="icon" type="image/x-icon" href="/favicon.ico" />
-	<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
-	<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
+	{#if data.brandFaviconUrl}
+		<link rel="icon" href={data.brandFaviconUrl} />
+	{:else}
+		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<link rel="icon" type="image/x-icon" href="/favicon.ico" />
+		<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+		<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
+	{/if}
 	<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 	<link rel="manifest" href="/manifest.webmanifest" />
 	<meta name="theme-color" content="#132533" />

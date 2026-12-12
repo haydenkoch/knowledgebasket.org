@@ -1,9 +1,9 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { getPlaceholderImage } from '$lib/data/placeholders';
+	import { heroes } from '$lib/assets/heroes';
 
 	interface Props {
-		coil?: 'home' | 'events' | 'funding' | 'redpages' | 'jobs' | 'toolbox';
+		coil?: keyof typeof heroes;
 		eyebrow?: string;
 		title?: string;
 		description?: string;
@@ -12,33 +12,23 @@
 
 	let { coil = 'home', eyebrow, title, description, stats }: Props = $props();
 
-	const gradients = {
-		home: 'linear-gradient(135deg, var(--color-lakebed-950), var(--color-lakebed-800))',
-		events: 'linear-gradient(135deg, var(--color-lakebed-950), var(--color-lakebed-800))',
-		funding: 'linear-gradient(135deg, var(--color-flicker-900), var(--color-flicker-800))',
-		redpages: 'linear-gradient(135deg, var(--color-salmonberry-900), var(--color-salmonberry-800))',
-		jobs: 'linear-gradient(135deg, var(--color-pinyon-800), var(--color-pinyon-700))',
-		toolbox: 'linear-gradient(135deg, var(--color-glacier-600), var(--color-lakebed-800))'
-	};
-
-	const coilLandscapeIndex = {
-		home: 7,
-		events: 3,
-		funding: 4,
-		jobs: 2,
-		redpages: 6,
-		toolbox: 9
-	};
+	const photo = $derived(heroes[coil]);
 </script>
 
 <section
-	class="relative flex flex-col justify-end overflow-hidden bg-cover bg-center px-4 py-6 sm:px-6 sm:py-8 lg:px-10"
-	style:background-image={`url("${getPlaceholderImage(coilLandscapeIndex[coil])}")`}
+	class="hero relative flex flex-col justify-end overflow-hidden px-4 py-7 sm:px-6 sm:py-9 lg:px-10"
+	style:--shade={photo.shade}
+	style:--tint={photo.tint}
 >
-	<div
-		class="pointer-events-none absolute inset-0 opacity-[0.82]"
-		style="background: {gradients[coil]}"
-	></div>
+	<img
+		src={photo.src}
+		srcset={`${photo.small} 640w, ${photo.src} 1280w`}
+		sizes="100vw"
+		alt=""
+		class="absolute inset-0 h-full w-full object-cover"
+		style:object-position={`center ${photo.position}%`}
+		fetchpriority="high"
+	/>
 
 	<div class="relative z-[1] max-w-[680px]">
 		{#if eyebrow}
@@ -65,3 +55,34 @@
 		{/if}
 	</div>
 </section>
+
+<style>
+	.hero {
+		background: var(--shade);
+	}
+
+	.hero::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background: linear-gradient(
+			to right,
+			color-mix(in srgb, var(--shade) 96%, transparent),
+			color-mix(in srgb, var(--shade) 82%, transparent) 31rem,
+			color-mix(in srgb, var(--tint) 24%, transparent) max(55rem, 90%)
+		);
+	}
+
+	@media (max-width: 48rem) {
+		.hero {
+			padding-top: 4.5rem;
+		}
+		.hero::after {
+			background: linear-gradient(
+				color-mix(in srgb, var(--tint) 12%, transparent),
+				color-mix(in srgb, var(--shade) 76%, transparent) 4.5rem,
+				color-mix(in srgb, var(--shade) 96%, transparent)
+			);
+		}
+	}
+</style>

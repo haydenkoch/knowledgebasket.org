@@ -16,6 +16,7 @@
 		{ value: 'draft', label: 'Draft' },
 		{ value: 'pending', label: 'Pending' },
 		{ value: 'published', label: 'Published' },
+		{ value: 'closed', label: 'Closed' },
 		{ value: 'rejected', label: 'Rejected' },
 		...(data.statusCounts?.cancelled ? [{ value: 'cancelled', label: 'Cancelled' }] : [])
 	]);

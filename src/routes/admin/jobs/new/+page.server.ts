@@ -82,6 +82,7 @@ export const actions: Actions = {
 			benefits: nullableString(formData, 'benefits'),
 			applyUrl: nullableString(formData, 'applyUrl'),
 			applicationDeadline: parseDateValue(formData, 'applicationDeadline'),
+			openUntilFilled: formData.has('openUntilFilled'),
 			applicationInstructions: nullableString(formData, 'applicationInstructions'),
 			indigenousPriority: formData.has('indigenousPriority'),
 			tribalPreference: nullableString(formData, 'tribalPreference'),

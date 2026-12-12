@@ -33,10 +33,10 @@ export function toPublicOrganization<T extends object>(organization: T): T {
 
 /**
  * Statuses a signed-out visitor may open at a public detail URL once the item
- * has been published. A cancelled item that was never published (a draft or
- * pending submission cancelled by staff) stays private.
+ * has been published. A cancelled or closed item that was never published (a
+ * draft or pending submission cancelled by staff) stays private.
  */
-const PUBLIC_AFTER_PUBLISH_STATUSES = new Set(['cancelled']);
+const PUBLIC_AFTER_PUBLISH_STATUSES = new Set(['cancelled', 'closed']);
 
 /**
  * Drafts, pending and rejected items stay reachable by slug only for moderators

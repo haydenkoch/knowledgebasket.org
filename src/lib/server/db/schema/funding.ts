@@ -75,7 +75,12 @@ export const funding = pgTable(
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.defaultNow()
 			.$onUpdate(() => new Date())
-			.notNull()
+			.notNull(),
+
+		// Added after the baseline. Listed last to match the column order migrations produce.
+		closedAt: timestamp('closed_at', { withTimezone: true }),
+		// Last time ingestion saw this listing still live at its source.
+		lastConfirmedAt: timestamp('last_confirmed_at', { withTimezone: true })
 	},
 	(t) => [
 		index('funding_status_idx').on(t.status),

@@ -1,3 +1,4 @@
+import { isDeadlinePast } from '../../../utils/deadline';
 import { load, type CheerioAPI } from 'cheerio';
 import { normalizeUrl } from '../dedupe';
 import {
@@ -283,7 +284,7 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 		application_url: normalizeUrl(readString(item.fields.url)),
 		opportunity_number: item.sourceItemId,
 		cfda_number: null,
-		status: deadline && new Date(deadline).getTime() < Date.now() ? 'closed' : 'open'
+		status: isDeadlinePast(deadline) ? 'closed' : 'open'
 	};
 }
 

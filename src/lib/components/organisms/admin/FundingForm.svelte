@@ -267,6 +267,8 @@
 >
 	{#if mode === 'create'}
 		<input type="hidden" name="status" value="draft" />
+	{:else}
+		<input type="hidden" name="loadedStatus" value={funding?.status ?? ''} />
 	{/if}
 
 	<AdminEditorShell
@@ -692,6 +694,7 @@
 								<option value="draft">Draft</option>
 								<option value="pending">Pending</option>
 								<option value="published">Published</option>
+								<option value="closed">Closed</option>
 								<option value="rejected">Rejected</option>
 								<option value="cancelled">Cancelled</option>
 							</select>

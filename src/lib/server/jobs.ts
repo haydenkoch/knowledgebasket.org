@@ -1,7 +1,7 @@
 /**
  * Jobs data layer: CRUD, moderation, interest tracking, search indexing.
  */
-import { eq, desc, asc, ilike, or, and, sql, notInArray } from 'drizzle-orm';
+import { eq, desc, asc, ilike, or, and, sql, notInArray, inArray } from 'drizzle-orm';
 import { db, type DbExecutor } from '$lib/server/db';
 import {
 	jobs as jobsTable,
@@ -19,6 +19,7 @@ import type { JobSearchDoc } from '$lib/server/meilisearch';
 import { stripHtml } from '$lib/utils/format';
 import { buildModerationFields } from '$lib/server/admin-content';
 import { toPublicItem } from '$lib/server/public-item';
+import { statusLifecycleFields } from '$lib/server/content-expiry';
 
 export type JobRow = typeof jobsTable.$inferSelect;
 export type JobInsert = typeof jobsTable.$inferInsert;
@@ -99,6 +100,7 @@ function rowToItem(
 		benefits: sanitizeRichTextHtml(row.benefits ?? undefined),
 		applyUrl: row.applyUrl ?? undefined,
 		applicationDeadline: row.applicationDeadline?.toISOString() ?? undefined,
+		openUntilFilled: row.openUntilFilled,
 		applicationInstructions: sanitizeRichTextHtml(row.applicationInstructions ?? undefined),
 		indigenousPriority: row.indigenousPriority ?? undefined,
 		tribalPreference: row.tribalPreference ?? undefined,
@@ -448,13 +450,20 @@ export async function createJob(
 export async function updateJob(
 	id: string,
 	data: Partial<Omit<JobInsert, 'id' | 'createdAt'>>,
-	database: DbExecutor = db
+	database: DbExecutor = db,
+	/** Save only if the row still has this status, so a stale form cannot overwrite a newer close. */
+	expectedStatus?: string
 ): Promise<JobRow | null> {
-	const nextData = sanitizeJobRichTextFields(data);
+	const nextData = {
+		...sanitizeJobRichTextFields(data),
+		...statusLifecycleFields(jobsTable, data.status, data.publishedAt)
+	};
 	const [row] = await database
 		.update(jobsTable)
 		.set(nextData)
-		.where(eq(jobsTable.id, id))
+		.where(
+			and(eq(jobsTable.id, id), expectedStatus ? eq(jobsTable.status, expectedStatus) : undefined)
+		)
 		.returning();
 	if (!row) return null;
 	if (isPublicSearchItem(row)) {
@@ -463,6 +472,44 @@ export async function updateJob(
 		await removeDocument('jobs', row.id);
 	}
 	return row;
+}
+
+/**
+ * Re-add listings to search if they are published and listed. Used after a bulk search removal.
+ * Returns the ids of listings unpublished, unlisted or deleted while this ran, which the
+ * caller must remove from search again, and the first add that failed, if any.
+ */
+export async function reindexPublishedJobs(
+	ids: string[],
+	database: DbExecutor = db
+): Promise<{ stale: string[]; error: unknown }> {
+	if (ids.length === 0) return { stale: [], error: null };
+	// Unlisted listings stay out of search, like drafts.
+	const rows = (
+		await database
+			.select()
+			.from(jobsTable)
+			.where(and(inArray(jobsTable.id, ids), eq(jobsTable.status, 'published')))
+	).filter(isPublicSearchItem);
+	if (rows.length === 0) return { stale: [], error: null };
+	// Keep going past a failed add so every listing still gets its add and recheck.
+	let error: unknown = null;
+	for (const row of rows) {
+		try {
+			await indexDocument('jobs', itemToSearchDoc(rowToItem(row)), { strict: true });
+		} catch (caught) {
+			error ??= caught;
+		}
+	}
+	const indexed = rows.map((row) => row.id);
+	const stillPublic = (
+		await database
+			.select({ id: jobsTable.id, status: jobsTable.status, unlisted: jobsTable.unlisted })
+			.from(jobsTable)
+			.where(and(inArray(jobsTable.id, indexed), eq(jobsTable.status, 'published')))
+	).filter(isPublicSearchItem);
+	const live = new Set(stillPublic.map((row) => row.id));
+	return { stale: indexed.filter((id) => !live.has(id)), error };
 }
 
 export async function deleteJob(id: string): Promise<boolean> {

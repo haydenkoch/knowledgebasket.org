@@ -165,7 +165,8 @@
 		if (!getFormValue(formData, 'jobType')) next.push('Job type');
 		if (!getFormValue(formData, 'workArrangement')) next.push('Work arrangement');
 		if (!getFormValue(formData, 'location')) next.push('Location');
-		if (!getFormValue(formData, 'applicationDeadline')) next.push('Application deadline');
+		if (!getFormValue(formData, 'applicationDeadline') && !formData.has('openUntilFilled'))
+			next.push('Application deadline');
 		if (!getFormValue(formData, 'applyUrl')) next.push('Apply URL');
 		if (!descriptionHtml.trim()) next.push('Description');
 		return next;
@@ -270,6 +271,8 @@
 >
 	{#if mode === 'create'}
 		<input type="hidden" name="status" value="draft" />
+	{:else}
+		<input type="hidden" name="loadedStatus" value={job?.status ?? ''} />
 	{/if}
 
 	<AdminEditorShell
@@ -371,6 +374,20 @@
 							type="date"
 							value={job?.applicationDeadline ? job.applicationDeadline.slice(0, 10) : ''}
 						/>
+						<label class="flex cursor-pointer items-center gap-2 pt-1 text-sm">
+							<input
+								type="checkbox"
+								name="openUntilFilled"
+								value="true"
+								checked={job?.openUntilFilled ?? false}
+								class="h-4 w-4 rounded border-input"
+							/>
+							Open until filled
+						</label>
+						<p class="text-xs text-muted-foreground">
+							Jobs with a deadline close after it passes. Without one they close 60 days after
+							posting, unless they are open until filled.
+						</p>
 					</div>
 					<div class="space-y-1.5">
 						<Label for="applyUrl">Apply URL *</Label>
@@ -635,6 +652,7 @@
 								<option value="draft">Draft</option>
 								<option value="pending">Pending</option>
 								<option value="published">Published</option>
+								<option value="closed">Closed</option>
 								<option value="rejected">Rejected</option>
 							</select>
 						</div>

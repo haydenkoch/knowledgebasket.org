@@ -349,6 +349,56 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('content expiry (database)', (
 		});
 	});
 
+	it('keeps a listing republished as unlisted out of search', async () => {
+		await inRollback(async (tx) => {
+			const id = await insertJob(
+				'Republished unlisted mid-sweep',
+				{ applicationDeadline: ts('1990-01-10T00:00:00Z') },
+				tx
+			);
+			removeDocuments.mockClear();
+			indexDocument.mockClear();
+			removeDocuments.mockImplementationOnce(async () => {
+				await tx
+					.update(schema.jobs)
+					.set({ status: 'published', applicationDeadline: null, unlisted: true })
+					.where(inArray(schema.jobs.id, [id]));
+			});
+			await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			expect(indexDocument).not.toHaveBeenCalledWith('jobs', expect.objectContaining({ id }), {
+				strict: true
+			});
+		});
+	});
+
+	it('removes a re-added listing again if it was unlisted during the re-add', async () => {
+		await inRollback(async (tx) => {
+			const id = await insertJob(
+				'Unlisted during re-add',
+				{ applicationDeadline: ts('1990-01-10T00:00:00Z') },
+				tx
+			);
+			removeDocuments.mockClear();
+			removeDocuments.mockImplementationOnce(async () => {
+				await tx
+					.update(schema.jobs)
+					.set({ status: 'published', applicationDeadline: null, openUntilFilled: true })
+					.where(inArray(schema.jobs.id, [id]));
+			});
+			indexDocument.mockImplementationOnce(async () => {
+				await tx
+					.update(schema.jobs)
+					.set({ unlisted: true })
+					.where(inArray(schema.jobs.id, [id]));
+			});
+			await expiry.sweepExpiredListings({ now: NOW, database: tx });
+			const removals = removeDocuments.mock.calls.filter(
+				(call) => call[0] === 'jobs' && call[1].includes(id)
+			);
+			expect(removals).toHaveLength(2);
+		});
+	});
+
 	it('retries a failed re-add on the next sweep', async () => {
 		await inRollback(async (tx) => {
 			const id = await insertJob(

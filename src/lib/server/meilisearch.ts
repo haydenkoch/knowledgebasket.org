@@ -890,9 +890,12 @@ function eventToDoc(item: EventItem & { id: string }): EventSearchDoc {
 	};
 }
 
-export async function indexEvent(event: EventItem & { id: string }): Promise<void> {
+export async function indexEvent(
+	event: EventItem & { id: string },
+	options: { strict?: boolean } = {}
+): Promise<void> {
 	if (event.status !== 'published' || event.unlisted) return;
-	await indexDocument('events', eventToDoc(event));
+	await indexDocument('events', eventToDoc(event), options);
 }
 
 export async function searchEvents(q: string): Promise<EventItem[]> {

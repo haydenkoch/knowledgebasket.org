@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { grantsGovApiAdapter } from '../src/lib/server/ingestion/adapters/grants-gov-api';
 import { htmlSelectorAdapter } from '../src/lib/server/ingestion/adapters/html-selector';
+import { stripHtml } from '../src/lib/utils/format';
 import { parseIcalEvents } from '../src/lib/server/ingestion/adapters/ical-shared';
 import type { NormalizedFunding, NormalizedJob } from '../src/lib/server/ingestion/types';
 
@@ -106,6 +107,13 @@ describe('html_selector adapter', () => {
 });
 
 describe('parseIcalEvents', () => {
+	it('decodes text once, including numeric entities, and tolerates an invalid character', () => {
+		expect(stripHtml('<b>Arts</b> &amp;lt; &#38;gt; &#x26;quot; &lt; &#x1F333;')).toBe(
+			'Arts &lt; &gt; &quot; < 🌳'
+		);
+		expect(stripHtml('Curator&#99999999;s Tour')).toBe('Curator�s Tour');
+	});
+
 	it('decodes HTML entities in event titles', () => {
 		const ics = [
 			'BEGIN:VCALENDAR',

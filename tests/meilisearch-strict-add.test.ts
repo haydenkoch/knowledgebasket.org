@@ -29,6 +29,17 @@ describe('indexDocument', () => {
 		await expect(indexDocument('jobs', { id: 'job-1', title: 'Job' })).resolves.toBeUndefined();
 	});
 
+	it('reports a rejected event update to the duplicate merge caller', async () => {
+		const { indexEvent } = await import('../src/lib/server/meilisearch');
+		taskStatus = 'failed';
+		await expect(
+			indexEvent(
+				{ id: 'kept', title: 'Gathering', coil: 'events', status: 'published' },
+				{ strict: true }
+			)
+		).rejects.toThrow('events add document task failed');
+	});
+
 	it('resolves in strict mode when the add succeeds', async () => {
 		const { indexDocument } = await import('../src/lib/server/meilisearch');
 		await expect(

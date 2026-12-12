@@ -1,16 +1,25 @@
+const namedEntities: Record<string, string> = {
+	nbsp: ' ',
+	amp: '&',
+	lt: '<',
+	gt: '>',
+	quot: '"',
+	apos: "'"
+};
+
 /** Remove HTML tags AND decode common HTML entities for plain-text display (e.g. in list cards). */
 export function stripHtml(html: string): string {
 	if (!html) return '';
 	return html
 		.replace(/<[^>]+>/g, ' ')
-		.replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-		.replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-		.replace(/&nbsp;/g, ' ')
-		.replace(/&amp;/g, '&')
-		.replace(/&lt;/g, '<')
-		.replace(/&gt;/g, '>')
-		.replace(/&quot;/g, '"')
-		.replace(/&apos;/g, "'")
+		.replace(/&(\w+|#\d+|#x[\da-fA-F]+);/g, (entity: string, name: string) => {
+			if (!name.startsWith('#'))
+				return Object.hasOwn(namedEntities, name) ? namedEntities[name] : entity;
+			const code = Number(name.slice(1).replace(/^x/, '0x'));
+			return code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)
+				? '\uFFFD'
+				: String.fromCodePoint(code);
+		})
 		.replace(/\s+/g, ' ')
 		.trim();
 }

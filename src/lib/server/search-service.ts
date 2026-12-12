@@ -458,7 +458,7 @@ function buildFilterExpression(
 	>) {
 		const values = requestFilters[filterKey] ?? [];
 		if (!values.length) continue;
-		const clauses = values.map((value) => `${field} = "${String(value).replace(/"/g, '\\"')}"`);
+		const clauses = values.map((value) => `${field} = ${JSON.stringify(value)}`);
 		expressions.push(clauses.length === 1 ? clauses[0] : `(${clauses.join(' OR ')})`);
 	}
 	return expressions;

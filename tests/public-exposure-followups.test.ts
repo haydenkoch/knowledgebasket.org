@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	selectResults: [] as unknown[][],
 	indexDocument: vi.fn(),
 	removeDocument: vi.fn(),
+	removeDocuments: vi.fn(),
 	indexEvent: vi.fn(),
 	reindexScope: vi.fn(),
 	reindexAllEvents: vi.fn()
@@ -42,6 +43,7 @@ vi.mock('$lib/server/db', () => ({
 vi.mock('$lib/server/meilisearch', () => ({
 	indexDocument: mocks.indexDocument,
 	removeDocument: mocks.removeDocument,
+	removeDocuments: mocks.removeDocuments,
 	indexEvent: mocks.indexEvent,
 	reindexScope: mocks.reindexScope,
 	reindexAllEvents: mocks.reindexAllEvents,
@@ -133,15 +135,16 @@ describe('search index drops content that is no longer public', () => {
 		const result = await mergeEvents('keeper', ['dupe-1', 'dupe-2']);
 
 		expect(result).toMatchObject({ event: { id: 'keeper' }, searchSynced: true });
-		expect(mocks.removeDocument).toHaveBeenCalledWith('events', 'dupe-1');
-		expect(mocks.removeDocument).toHaveBeenCalledWith('events', 'dupe-2');
-		expect(mocks.indexEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 'keeper' }));
+		expect(mocks.removeDocuments).toHaveBeenCalledWith('events', ['dupe-1', 'dupe-2']);
+		expect(mocks.indexEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 'keeper' }), {
+			strict: true
+		});
 	});
 
 	it('reports a committed merge as successful when search sync fails', async () => {
 		const keeper = { id: 'keeper', title: 'Keeper', status: 'published', unlisted: false };
 		mocks.selectResults = [[keeper], [{ id: 'dupe-1' }, { id: 'dupe-2' }], [keeper]];
-		mocks.removeDocument.mockRejectedValueOnce(new Error('Meilisearch unavailable'));
+		mocks.removeDocuments.mockRejectedValueOnce(new Error('Meilisearch unavailable'));
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 		vi.doMock('$lib/server/events', async (importOriginal) => importOriginal());
 
@@ -157,8 +160,10 @@ describe('search index drops content that is no longer public', () => {
 
 		expect(result).toMatchObject({ success: true, warning: expect.stringContaining('Reindex') });
 		// A failed step does not stop the remaining sync steps.
-		expect(mocks.removeDocument).toHaveBeenCalledWith('events', 'dupe-2');
-		expect(mocks.indexEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 'keeper' }));
+		expect(mocks.removeDocuments).toHaveBeenCalledWith('events', ['dupe-1', 'dupe-2']);
+		expect(mocks.indexEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 'keeper' }), {
+			strict: true
+		});
 		expect(consoleError).toHaveBeenCalledWith(
 			'[events] Search sync failed after merging duplicates',
 			expect.any(Error)

@@ -18,17 +18,12 @@
 	}: Props = $props();
 
 	let handle: HTMLButtonElement;
-	let content: HTMLElement;
 	let panelHeight = $state(0);
 
 	let dragging = $state(false);
 	let dragStartY = 0;
 	let dragStartTranslate = 0;
 	let dragTranslate = $state(0);
-
-	$effect(() => {
-		if (!expanded) content.scrollTop = 0;
-	});
 
 	// Lock body scroll when expanded or dragging
 	$effect(() => {
@@ -104,11 +99,14 @@
 	<button
 		type="button"
 		class="mobile-peek-panel__drag-zone"
+		disabled={!panelHeight}
 		onpointerdown={handlePointerDown}
 		onpointermove={handlePointerMove}
 		onpointerup={finishDrag}
 		onpointercancel={finishDrag}
-		bind:this={handle}
+		{@attach (button) => {
+			handle = button;
+		}}
 		onclick={(event) => {
 			if (!dragMoved || event.detail === 0) expanded = !expanded;
 		}}
@@ -121,7 +119,9 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
 		class="mobile-peek-panel__content"
-		bind:this={content}
+		{@attach (content) => {
+			if (!expanded) content.scrollTop = 0;
+		}}
 		role="region"
 		aria-label="Listing filters"
 		tabindex={expanded ? 0 : undefined}
@@ -142,12 +142,15 @@
 	.mobile-peek-panel {
 		position: fixed;
 		right: 0;
-		bottom: 0;
+		bottom: var(--kb-consent-banner-offset, 0px);
 		left: 0;
 		z-index: 45;
 		display: flex;
 		flex-direction: column;
-		max-height: var(--mobile-peek-max-height);
+		max-height: min(
+			var(--mobile-peek-max-height),
+			calc(100dvh - 4rem - var(--kb-consent-banner-offset, 0px))
+		);
 		padding-bottom: max(env(safe-area-inset-bottom), 0.75rem);
 		border-top-left-radius: 1.5rem;
 		border-top-right-radius: 1.5rem;

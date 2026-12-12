@@ -26,7 +26,7 @@ import {
 	venues,
 	user as userTable
 } from '$lib/server/db/schema';
-import { indexEvent, removeDocument } from '$lib/server/meilisearch';
+import { indexEvent, removeDocument, removeDocuments } from '$lib/server/meilisearch';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -1005,8 +1005,8 @@ export async function mergeEvents(
 	// error. Try every sync step, log failures, and let the caller point to a reindex.
 	let searchSynced = true;
 	const syncSteps = [
-		...mergeIds.map((id) => () => removeDocument('events', id)),
-		() => indexEvent(event)
+		() => removeDocuments('events', mergeIds),
+		() => indexEvent(event, { strict: true })
 	];
 	for (const step of syncSteps) {
 		try {

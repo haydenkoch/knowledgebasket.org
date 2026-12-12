@@ -177,6 +177,28 @@ describe('runUnifiedSearch', () => {
 		expect(response.groups[0]?.results[0]?.presentation.destinationLabel).toBe('Open result');
 	});
 
+	it('preserves quotes and backslashes in a filter value', async () => {
+		const sector = 'Art "A" \\ Design';
+		meilisearchMock.getSearchReadiness.mockResolvedValue({ state: 'ready', detail: 'ready' });
+		meilisearchMock.searchIndex.mockResolvedValue({ hits: [], estimatedTotalHits: 0 });
+		jobsMock.getPublishedJobs.mockResolvedValue([]);
+		const { runUnifiedSearch } = await import('$lib/server/search-service');
+		await runUnifiedSearch({
+			q: 'design',
+			surface: 'browse',
+			scope: 'jobs',
+			page: 1,
+			limit: 6,
+			sort: 'recent',
+			filters: { sector: [sector] }
+		});
+		expect(meilisearchMock.searchIndex).toHaveBeenCalledWith(
+			'jobs',
+			'design',
+			expect.objectContaining({ filter: ['sector = ' + JSON.stringify(sector)] })
+		);
+	});
+
 	it('does not resurrect a closed job from an out-of-date index', async () => {
 		meilisearchMock.getSearchReadiness.mockResolvedValue({ state: 'ready', detail: 'ready' });
 		meilisearchMock.searchIndex.mockResolvedValue({

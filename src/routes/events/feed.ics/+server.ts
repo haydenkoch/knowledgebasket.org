@@ -3,9 +3,10 @@ import { getEvents } from '$lib/server/events';
 import { escapeIcalText, toIcalDate } from '$lib/server/ical';
 
 export const GET: RequestHandler = async ({ url }) => {
-	const events = await getEvents({ includeIcal: false, includeUnlisted: true });
+	const events = await getEvents({ includeIcal: false });
 	const listSlug = url.searchParams.get('list') ?? null;
-	let filtered = events.filter((e) => e.status === 'published');
+	// Unlisted events are reachable by direct link only; a public feed would list them.
+	let filtered = events.filter((e) => e.status === 'published' && !e.unlisted);
 
 	if (listSlug) {
 		const { getListBySlug, getPublicListEventIds } = await import('$lib/server/event-lists');

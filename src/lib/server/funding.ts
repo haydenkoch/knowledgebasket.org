@@ -5,6 +5,7 @@ import { eq, desc, asc, ilike, or, and, sql, isNull, notInArray, inArray } from 
 import { db, type DbExecutor } from '$lib/server/db';
 import { funding as fundingTable, organizations, user as userTable } from '$lib/server/db/schema';
 import { indexDocument, removeDocument } from '$lib/server/meilisearch';
+import { isPublicSearchItem } from '$lib/server/search-visibility';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -388,7 +389,7 @@ export async function createFunding(
 		})
 		.returning();
 	if (!row) throw new Error('Insert did not return row');
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('funding', itemToSearchDoc(rowToItem(row)));
 	}
 	return row;
@@ -401,7 +402,10 @@ export async function updateFunding(
 	/** Save only if the row still has this status, so a stale form cannot overwrite a newer close. */
 	expectedStatus?: string
 ): Promise<FundingRow | null> {
-	const nextData = { ...data, ...statusLifecycleFields(fundingTable, data.status) };
+	const nextData = {
+		...data,
+		...statusLifecycleFields(fundingTable, data.status, data.publishedAt)
+	};
 	if (nextData.applicationStatus !== undefined) {
 		nextData.applicationStatus = normalizeFundingApplicationStatus(nextData.applicationStatus);
 	}
@@ -420,7 +424,7 @@ export async function updateFunding(
 		)
 		.returning();
 	if (!row) return null;
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('funding', itemToSearchDoc(rowToItem(row)));
 	} else {
 		await removeDocument('funding', row.id);
@@ -429,8 +433,8 @@ export async function updateFunding(
 }
 
 /**
- * Re-add listings to search if they are published. Used after a bulk search removal.
- * Returns the ids of listings unpublished or deleted while this ran, which the
+ * Re-add listings to search if they are published and listed. Used after a bulk search removal.
+ * Returns the ids of listings unpublished, unlisted or deleted while this ran, which the
  * caller must remove from search again, and the first add that failed, if any.
  */
 export async function reindexPublishedFunding(
@@ -438,10 +442,13 @@ export async function reindexPublishedFunding(
 	database: DbExecutor = db
 ): Promise<{ stale: string[]; error: unknown }> {
 	if (ids.length === 0) return { stale: [], error: null };
-	const rows = await database
-		.select()
-		.from(fundingTable)
-		.where(and(inArray(fundingTable.id, ids), eq(fundingTable.status, 'published')));
+	// Unlisted listings stay out of search, like drafts.
+	const rows = (
+		await database
+			.select()
+			.from(fundingTable)
+			.where(and(inArray(fundingTable.id, ids), eq(fundingTable.status, 'published')))
+	).filter(isPublicSearchItem);
 	if (rows.length === 0) return { stale: [], error: null };
 	// Keep going past a failed add so every listing still gets its add and recheck.
 	let error: unknown = null;
@@ -453,11 +460,13 @@ export async function reindexPublishedFunding(
 		}
 	}
 	const indexed = rows.map((row) => row.id);
-	const stillPublished = await database
-		.select({ id: fundingTable.id })
-		.from(fundingTable)
-		.where(and(inArray(fundingTable.id, indexed), eq(fundingTable.status, 'published')));
-	const live = new Set(stillPublished.map((row) => row.id));
+	const stillPublic = (
+		await database
+			.select({ id: fundingTable.id, status: fundingTable.status, unlisted: fundingTable.unlisted })
+			.from(fundingTable)
+			.where(and(inArray(fundingTable.id, indexed), eq(fundingTable.status, 'published')))
+	).filter(isPublicSearchItem);
+	const live = new Set(stillPublic.map((row) => row.id));
 	return { stale: indexed.filter((id) => !live.has(id)), error };
 }
 

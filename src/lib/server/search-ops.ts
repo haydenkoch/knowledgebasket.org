@@ -11,6 +11,7 @@ import {
 } from '$lib/server/meilisearch';
 import { getPublishedBusinesses } from '$lib/server/red-pages';
 import { runUnifiedSearch } from '$lib/server/search-service';
+import { isPublicSearchItem } from '$lib/server/search-visibility';
 import { getSourcesForAdmin } from '$lib/server/sources';
 import { getPublishedResources } from '$lib/server/toolbox';
 import type {
@@ -54,7 +55,7 @@ async function reindexPublicScope(coil: CoilKey): Promise<number> {
 			return items.length;
 		}
 		case 'funding': {
-			const items = await getPublishedFunding();
+			const items = (await getPublishedFunding()).filter(isPublicSearchItem);
 			await reindexScope(
 				'funding',
 				items.map((item) => ({
@@ -83,7 +84,7 @@ async function reindexPublicScope(coil: CoilKey): Promise<number> {
 			return items.length;
 		}
 		case 'redpages': {
-			const items = await getPublishedBusinesses();
+			const items = (await getPublishedBusinesses()).filter(isPublicSearchItem);
 			await reindexScope(
 				'redpages',
 				items.map((item) => ({
@@ -111,7 +112,7 @@ async function reindexPublicScope(coil: CoilKey): Promise<number> {
 			return items.length;
 		}
 		case 'jobs': {
-			const items = await getPublishedJobs();
+			const items = (await getPublishedJobs()).filter(isPublicSearchItem);
 			await reindexScope(
 				'jobs',
 				items.map((item) => ({
@@ -140,7 +141,7 @@ async function reindexPublicScope(coil: CoilKey): Promise<number> {
 			return items.length;
 		}
 		case 'toolbox': {
-			const items = await getPublishedResources();
+			const items = (await getPublishedResources()).filter(isPublicSearchItem);
 			await reindexScope(
 				'toolbox',
 				items.map((item) => ({

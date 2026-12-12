@@ -186,7 +186,13 @@ async function runSweep(options: { now?: Date; database?: DbExecutor }): Promise
 			pending.clear();
 		} catch (error) {
 			result.searchErrors += 1;
-			for (const id of toReindex) pending.add(id);
+			// Their final status is unknown, and an add may have landed for one that is no
+			// longer public. Remove them all next sweep; the re-add after it restores the
+			// ones still published.
+			for (const id of toReindex) {
+				pending.add(id);
+				pendingRemoval[scope].add(id);
+			}
 			console.error(`[content-expiry] could not re-add republished ${scope} to search`, error);
 		}
 		if (stale.length === 0) return;
@@ -319,12 +325,15 @@ export function startContentExpirySweep(): void {
 /**
  * Extra columns to write when a job or funding listing changes status:
  * publishing (or republishing) restarts the no-deadline clock and clears the
- * close stamp; closing by hand stamps when it closed.
+ * close stamp; closing by hand stamps when it closed. A closed listing's page
+ * stays public only with a publish date, so closing a published row that lacks
+ * one fills it from createdAt, as the sweep does. Never-published rows stay private.
  */
 export function statusLifecycleFields(
 	table: typeof jobsTable | typeof fundingTable,
-	status: string | null | undefined
-): { closedAt?: SQL | null; lastConfirmedAt?: SQL } {
+	status: string | null | undefined,
+	publishedAt?: Date | null
+): { closedAt?: SQL | null; lastConfirmedAt?: SQL; publishedAt?: Date | SQL } {
 	if (status === 'published') {
 		return {
 			closedAt: null,
@@ -332,7 +341,12 @@ export function statusLifecycleFields(
 		};
 	}
 	if (status === 'closed') {
-		return { closedAt: sql`coalesce(${table.closedAt}, now())` };
+		return {
+			closedAt: sql`coalesce(${table.closedAt}, now())`,
+			publishedAt:
+				publishedAt ??
+				sql`coalesce(${table.publishedAt}, case when ${table.status} = 'published' then ${table.createdAt} end)`
+		};
 	}
 	return {};
 }

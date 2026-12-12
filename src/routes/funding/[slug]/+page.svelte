@@ -8,7 +8,7 @@
 	import { buildOgImagePath } from '$lib/seo/metadata';
 	import { formatDisplayValue } from '$lib/utils/display.js';
 	import { stripHtml } from '$lib/utils/format';
-	import { deadlineCutoff } from '$lib/utils/deadline';
+	import { deadlineDaysLeft } from '$lib/utils/deadline';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import CoilDetailActionRail from '$lib/components/organisms/CoilDetailActionRail.svelte';
 	import CoilDetailHero from '$lib/components/organisms/CoilDetailHero.svelte';
@@ -121,9 +121,8 @@
 		if (!item?.deadline) return null;
 		const parsed = new Date(item.deadline);
 		if (Number.isNaN(parsed.getTime())) return null;
-		const ms = deadlineCutoff(parsed).getTime() - Date.now();
-		if (ms <= 0) return { label: 'Closed', urgent: false, closed: true };
-		const days = Math.floor(ms / (1000 * 60 * 60 * 24));
+		const days = deadlineDaysLeft(parsed);
+		if (days === null) return { label: 'Closed', urgent: false, closed: true };
 		if (days === 0) return { label: 'Closes today', urgent: true, closed: false };
 		if (days === 1) return { label: '1 day left', urgent: true, closed: false };
 		if (days <= 14) return { label: `${days} days left`, urgent: true, closed: false };

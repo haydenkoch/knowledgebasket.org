@@ -5,7 +5,10 @@
 - **Add-ons**: prettier, eslint, tailwindcss, mcp
 
 Ship schema changes as [reviewed migrations](docs/DATABASE_MIGRATIONS.md).
+Production Postgres is Neon (`DATABASE_URL`, pooled). Railway hosts the web service, Meilisearch and MinIO;
+Railway Postgres is a rollback copy only, so never migrate or write to it.
 Railway runs `pnpm db:migrate` before starting the web service. Use `pnpm db:push` only on disposable local databases.
+Releases are deployed by hand after `main`'s `checks` pass: follow the [release and rollback runbook](docs/RELEASE_AND_ROLLBACK.md).
 
 ---
 

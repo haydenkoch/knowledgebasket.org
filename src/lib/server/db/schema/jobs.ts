@@ -83,7 +83,13 @@ export const jobs = pgTable(
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.defaultNow()
 			.$onUpdate(() => new Date())
-			.notNull()
+			.notNull(),
+
+		// Added after the baseline. Listed last to match the column order migrations produce.
+		// No deadline and no 60-day expiry: the listing stays open until an editor closes it.
+		openUntilFilled: boolean('open_until_filled').notNull().default(false),
+		// Last time ingestion saw this listing still live at its source.
+		lastConfirmedAt: timestamp('last_confirmed_at', { withTimezone: true })
 	},
 	(t) => [
 		index('jobs_status_idx').on(t.status),

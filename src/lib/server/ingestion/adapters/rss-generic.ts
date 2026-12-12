@@ -1,3 +1,4 @@
+import { isDeadlinePast } from '../../../utils/deadline';
 import { XMLParser } from 'fast-xml-parser';
 import { normalizeUrl } from '../dedupe';
 import {
@@ -323,7 +324,7 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 		application_url: url,
 		opportunity_number: readString(item.fields.guid),
 		cfda_number: null,
-		status: deadline && new Date(deadline).getTime() < Date.now() ? 'closed' : 'open'
+		status: isDeadlinePast(deadline) ? 'closed' : 'open'
 	};
 }
 

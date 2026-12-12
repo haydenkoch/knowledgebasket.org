@@ -6,6 +6,7 @@ import { suggestOrganizationMatches } from '$lib/server/organizations';
 import { getSourceById } from '$lib/server/sources';
 import { suggestVenueMatches } from '$lib/server/venues';
 import { approveCandidate } from '$lib/server/import-candidates';
+import { markListingsConfirmed } from '$lib/server/content-expiry';
 import {
 	applyBestImage,
 	computeConfidence,
@@ -28,6 +29,7 @@ import { computeCandidatePriority, computeHealthStatus, computeNextCheckAt } fro
 import { buildAdapterConfig } from './validation';
 import type {
 	CandidateConfidence,
+	DedupeLookup,
 	DedupeResult,
 	EntityMatchSuggestion,
 	FieldProvenanceMap,
@@ -62,6 +64,50 @@ type CandidateArtifacts = {
 	confidence: CandidateConfidence[];
 	diagnostics: Array<Record<string, unknown>>;
 };
+
+/** Dedupe strategies that identify the exact published listing a source still shows. */
+const CONFIRMING_STRATEGIES: ReadonlySet<string> = new Set([
+	'external_id',
+	'url_match',
+	'content_hash'
+]);
+
+/**
+ * Published jobs and funding that this run saw still listed at the source.
+ * Only exact identity counts: a fuzzy title or a composite key (title,
+ * employer, state) can point at a different listing. Because dedupe stops at
+ * the first strategy that matches, the source item id, URL and content
+ * fingerprint are checked directly when dedupe settled on a looser match.
+ */
+export async function findConfirmedListings(
+	sourceId: string,
+	candidates: Pick<PreviewCandidate, 'normalizedData' | 'dedupe' | 'sourceItemId'>[],
+	lookup: Pick<DedupeLookup, 'byExternalId' | 'byUrl' | 'byFingerprint'> = createDedupeLookup()
+): Promise<{ jobs: string[]; funding: string[] }> {
+	const confirmed = { jobs: new Set<string>(), funding: new Set<string>() };
+	for (const candidate of candidates) {
+		const coil = candidate.normalizedData.coil;
+		if (coil !== 'jobs' && coil !== 'funding') continue;
+		const { match } = candidate.dedupe;
+		let publishedRecordId =
+			match && CONFIRMING_STRATEGIES.has(match.strategy) ? match.publishedRecordId : null;
+		if (!publishedRecordId && candidate.sourceItemId) {
+			publishedRecordId =
+				(await lookup.byExternalId(sourceId, candidate.sourceItemId))?.publishedRecordId ?? null;
+		}
+		const url = normalizeUrl(candidate.normalizedData.url);
+		if (!publishedRecordId && url) {
+			publishedRecordId = (await lookup.byUrl(coil, url))?.publishedRecordId ?? null;
+		}
+		if (!publishedRecordId) {
+			publishedRecordId =
+				(await lookup.byFingerprint(coil, contentFingerprint(candidate.normalizedData)))
+					?.publishedRecordId ?? null;
+		}
+		if (publishedRecordId) confirmed[coil].add(publishedRecordId);
+	}
+	return { jobs: [...confirmed.jobs], funding: [...confirmed.funding] };
+}
 
 const ACTIVE_IMPORTED_CANDIDATE_STATUSES = [
 	'pending_review',
@@ -238,6 +284,15 @@ export async function ingestSource(
 				})
 				.returning({ id: importBatches.id });
 			batchId = batch?.id ?? null;
+
+			// Listings the source still shows are still live; restart their expiry clock.
+			try {
+				const confirmed = await findConfirmedListings(source.id, preview.candidates);
+				await markListingsConfirmed('jobs', confirmed.jobs);
+				await markListingsConfirmed('funding', confirmed.funding);
+			} catch (error) {
+				console.error('[ingestion] could not record confirmed listings', error);
+			}
 
 			let candidatesCreated = 0;
 			let updatesQueued = 0;

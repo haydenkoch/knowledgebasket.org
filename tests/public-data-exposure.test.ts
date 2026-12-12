@@ -70,11 +70,9 @@ describe('canViewItemDetail', () => {
 		expect(canViewItemDetail({ status }, null)).toBe(true);
 	});
 
-	it('shows a cancelled item only if it was published first', () => {
-		expect(
-			canViewItemDetail({ status: 'cancelled', publishedAt: '2026-01-01T00:00:00.000Z' }, null)
-		).toBe(true);
-		expect(canViewItemDetail({ status: 'cancelled', publishedAt: null }, null)).toBe(false);
+	it.each(['cancelled', 'closed'])('shows a %s item only if it was published first', (status) => {
+		expect(canViewItemDetail({ status, publishedAt: '2026-01-01T00:00:00.000Z' }, null)).toBe(true);
+		expect(canViewItemDetail({ status, publishedAt: null }, null)).toBe(false);
 		expect(
 			canViewItemDetail({ status: 'cancelled' }, { id: 'u1', role: 'moderator' } as never)
 		).toBe(true);
@@ -108,6 +106,16 @@ describe('funding detail route', () => {
 	it('returns 404 for a pending item to a signed-out visitor', async () => {
 		getFundingBySlug.mockResolvedValue({ ...moderatedItem, status: 'pending' });
 		await expect(loadFor(null)).rejects.toMatchObject({ status: 404 });
+	});
+
+	it('keeps a closed listing reachable so old links explain it closed', async () => {
+		getFundingBySlug.mockResolvedValue({
+			...moderatedItem,
+			status: 'closed',
+			publishedAt: '2026-01-01T00:00:00.000Z'
+		});
+		const result = await loadFor(null);
+		expect(result.item).toMatchObject({ slug: 'water-grant', status: 'closed' });
 	});
 
 	it('still renders a pending item for an admin preview', async () => {

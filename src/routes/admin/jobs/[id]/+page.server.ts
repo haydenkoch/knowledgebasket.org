@@ -12,7 +12,8 @@ import {
 	validateRequired,
 	validateHttpUrl,
 	validateNumberOrder,
-	buildModerationFields
+	buildModerationFields,
+	resolveEditedStatus
 } from '$lib/server/admin-content';
 import { extractSubmissionContactFromNotes } from '$lib/server/submission-notes';
 
@@ -73,10 +74,14 @@ export const actions: Actions = {
 		const current = await getJobById(params.id);
 		if (!current) return fail(404, { error: 'Job not found' });
 
-		const status = normalizeStatus(
-			formData.get('status'),
-			['draft', 'pending', 'published', 'rejected'] as const,
-			'draft'
+		const status = resolveEditedStatus(
+			normalizeStatus(
+				formData.get('status'),
+				['draft', 'pending', 'published', 'closed', 'rejected'] as const,
+				'draft'
+			),
+			current.status,
+			nullableString(formData, 'loadedStatus')
 		);
 		const moderationFields = buildModerationFields(current, {
 			status,
@@ -84,43 +89,51 @@ export const actions: Actions = {
 			rejectionReason: nullableString(formData, 'rejectionReason')
 		});
 
-		await updateJob(params.id, {
-			title,
-			slug: nullableString(formData, 'slug') ?? current.slug ?? undefined,
-			description: nullableString(formData, 'description'),
-			qualifications: nullableString(formData, 'qualifications'),
-			employerName,
-			organizationId: nullableString(formData, 'organizationId'),
-			jobType: nullableString(formData, 'jobType'),
-			seniority: nullableString(formData, 'seniority'),
-			sector: nullableString(formData, 'sector'),
-			sectors: parseList(formData, 'sectors') ?? current.sectors ?? null,
-			department: nullableString(formData, 'department'),
-			tags: parseList(formData, 'tags'),
-			workArrangement: nullableString(formData, 'workArrangement'),
-			location: nullableString(formData, 'location'),
-			address: nullableString(formData, 'address'),
-			city: nullableString(formData, 'city'),
-			state: nullableString(formData, 'state'),
-			zip: nullableString(formData, 'zip'),
-			region: nullableString(formData, 'region'),
-			compensationType: nullableString(formData, 'compensationType'),
-			compensationMin: parseNumberValue(formData, 'compensationMin'),
-			compensationMax: parseNumberValue(formData, 'compensationMax'),
-			compensationDescription: nullableString(formData, 'compensationDescription'),
-			benefits: nullableString(formData, 'benefits'),
-			applyUrl: nullableString(formData, 'applyUrl'),
-			applicationDeadline: parseDateValue(formData, 'applicationDeadline'),
-			applicationInstructions: nullableString(formData, 'applicationInstructions'),
-			indigenousPriority: formData.has('indigenousPriority'),
-			tribalPreference: nullableString(formData, 'tribalPreference'),
-			imageUrl: nullableString(formData, 'imageUrl'),
-			imageUrls: imageUrls.length > 0 ? imageUrls : null,
-			adminNotes: nullableString(formData, 'adminNotes'),
-			featured: formData.has('featured'),
-			unlisted: formData.has('unlisted'),
-			...moderationFields
-		});
+		const saved = await updateJob(
+			params.id,
+			{
+				title,
+				slug: nullableString(formData, 'slug') ?? current.slug ?? undefined,
+				description: nullableString(formData, 'description'),
+				qualifications: nullableString(formData, 'qualifications'),
+				employerName,
+				organizationId: nullableString(formData, 'organizationId'),
+				jobType: nullableString(formData, 'jobType'),
+				seniority: nullableString(formData, 'seniority'),
+				sector: nullableString(formData, 'sector'),
+				sectors: parseList(formData, 'sectors') ?? current.sectors ?? null,
+				department: nullableString(formData, 'department'),
+				tags: parseList(formData, 'tags'),
+				workArrangement: nullableString(formData, 'workArrangement'),
+				location: nullableString(formData, 'location'),
+				address: nullableString(formData, 'address'),
+				city: nullableString(formData, 'city'),
+				state: nullableString(formData, 'state'),
+				zip: nullableString(formData, 'zip'),
+				region: nullableString(formData, 'region'),
+				compensationType: nullableString(formData, 'compensationType'),
+				compensationMin: parseNumberValue(formData, 'compensationMin'),
+				compensationMax: parseNumberValue(formData, 'compensationMax'),
+				compensationDescription: nullableString(formData, 'compensationDescription'),
+				benefits: nullableString(formData, 'benefits'),
+				applyUrl: nullableString(formData, 'applyUrl'),
+				applicationDeadline: parseDateValue(formData, 'applicationDeadline'),
+				openUntilFilled: formData.has('openUntilFilled'),
+				applicationInstructions: nullableString(formData, 'applicationInstructions'),
+				indigenousPriority: formData.has('indigenousPriority'),
+				tribalPreference: nullableString(formData, 'tribalPreference'),
+				imageUrl: nullableString(formData, 'imageUrl'),
+				imageUrls: imageUrls.length > 0 ? imageUrls : null,
+				adminNotes: nullableString(formData, 'adminNotes'),
+				featured: formData.has('featured'),
+				unlisted: formData.has('unlisted'),
+				...moderationFields
+			},
+			undefined,
+			current.status
+		);
+		if (!saved)
+			return fail(409, { error: 'This job changed while you were editing. Reload and try again.' });
 
 		return { success: true };
 	},

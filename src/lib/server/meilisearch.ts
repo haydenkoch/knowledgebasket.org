@@ -422,8 +422,8 @@ async function waitForTask(client: MeiliSearch, task: EnqueuedTaskLike, label: s
 			: typeof task.uid === 'number'
 				? task.uid
 				: null;
-	if (taskUid === null) return;
-	await withTimeout(client.tasks.waitForTask(taskUid), `${label} task`);
+	if (taskUid === null) return null;
+	return await withTimeout(client.tasks.waitForTask(taskUid), `${label} task`);
 }
 
 export type SearchDoc = {
@@ -681,7 +681,12 @@ async function hasSettingsMismatch(scope: SearchIndexScope): Promise<boolean> {
 	return normalizeSettingsPayload(currentSubset) !== normalizeSettingsPayload(expected);
 }
 
-export async function indexDocument(scope: SearchIndexScope, doc: SearchDoc): Promise<void> {
+/** With strict, a task that Meilisearch accepted but did not apply throws. */
+export async function indexDocument(
+	scope: SearchIndexScope,
+	doc: SearchDoc,
+	options: { strict?: boolean } = {}
+): Promise<void> {
 	const client = getClient();
 	if (!client) return;
 	await ensureIndex(scope);
@@ -690,7 +695,10 @@ export async function indexDocument(scope: SearchIndexScope, doc: SearchDoc): Pr
 		index.addDocuments([normalizeDocument(scope, doc)]),
 		`${scope} add document`
 	);
-	await waitForTask(client, task, `${scope} add document`);
+	const done = await waitForTask(client, task, `${scope} add document`);
+	if (options.strict && done && done.status !== 'succeeded') {
+		throw new Error(`${scope} add document task ${done.status}`);
+	}
 }
 
 export async function removeDocument(scope: SearchIndexScope, docId: string): Promise<void> {
@@ -699,6 +707,18 @@ export async function removeDocument(scope: SearchIndexScope, docId: string): Pr
 	const index = client.index(INDEXES[scope]);
 	const task = await withTimeout(index.deleteDocument(docId), `${scope} delete document`);
 	await waitForTask(client, task, `${scope} delete document`);
+}
+
+export async function removeDocuments(scope: SearchIndexScope, docIds: string[]): Promise<void> {
+	if (docIds.length === 0) return;
+	const client = getClient();
+	if (!client) return;
+	const index = client.index(INDEXES[scope]);
+	const task = await withTimeout(index.deleteDocuments(docIds), `${scope} delete documents`);
+	const done = await waitForTask(client, task, `${scope} delete documents`);
+	if (done && done.status !== 'succeeded') {
+		throw new Error(`${scope} delete documents task ${done.status}`);
+	}
 }
 
 export async function searchIndex(

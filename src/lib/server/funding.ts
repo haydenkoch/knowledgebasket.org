@@ -5,6 +5,7 @@ import { eq, desc, asc, gte, ilike, or, and, sql, isNull, notInArray } from 'dri
 import { db, type DbExecutor } from '$lib/server/db';
 import { funding as fundingTable, organizations, user as userTable } from '$lib/server/db/schema';
 import { indexDocument, removeDocument } from '$lib/server/meilisearch';
+import { isPublicSearchItem } from '$lib/server/search-visibility';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -376,7 +377,7 @@ export async function createFunding(
 		.values({ ...data, slug, description })
 		.returning();
 	if (!row) throw new Error('Insert did not return row');
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('funding', itemToSearchDoc(rowToItem(row)));
 	}
 	return row;
@@ -398,7 +399,7 @@ export async function updateFunding(
 		.where(eq(fundingTable.id, id))
 		.returning();
 	if (!row) return null;
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('funding', itemToSearchDoc(rowToItem(row)));
 	} else {
 		await removeDocument('funding', row.id);

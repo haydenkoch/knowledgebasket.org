@@ -16,7 +16,7 @@ Treat the following as canonical:
 - server modules under `src/lib/server/**`
 - schema definitions under `src/lib/server/db/schema/**`
 - shared theme tokens under `src/lib/theme/theme.css`
-- the root project spec at `/Users/hayden/Desktop/kb/spec.md` only when it matches implementation truth
+- the [migration guide](DATABASE_MIGRATIONS.md) and [Railway configuration](../railway.toml) for schema delivery
 - design-direction docs when deciding what should happen next, not what already exists
 
 Docs are supporting artifacts. If a doc conflicts with the implementation, the implementation wins for current-state behavior until the doc is updated.

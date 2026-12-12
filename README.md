@@ -81,10 +81,14 @@ steady-state environments should restore the bucket from snapshots or replicatio
 
 Useful scripts:
 
+Schema changes ship as committed migrations; see [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md).
+
 ```sh
-pnpm db:push
-pnpm db:generate
-pnpm db:migrate
+pnpm db:generate --name <change>   # write a migration from schema changes, then review and commit it
+pnpm db:migrate                    # apply committed migrations (what Railway runs before deploy)
+pnpm db:check-migrations           # fail if the schema has changes with no migration (CI runs this)
+pnpm db:push                       # local disposable databases only; refused for non-local hosts
+pnpm db:baseline                   # dry run for the one-time cutover in the migrations guide
 pnpm db:studio
 pnpm db:seed
 pnpm db:seed:events
@@ -96,6 +100,7 @@ pnpm auth:schema
 Notes:
 
 - `pnpm db:seed` now runs the launch-data seed: events, non-event coils, and source registry seeds when the shared source seed file is available.
+- `pnpm auth:schema` writes better-auth's generated tables to `.svelte-kit/auth.schema.generated.ts` for comparison. Copy any changes into `src/lib/server/db/auth.schema.ts` by hand: that file also holds app-owned profile columns the generator does not know about.
 - `pnpm db:seed:events` runs the legacy events CSV seed only.
 - `pnpm db:seed:coils` seeds Funding, Red Pages, Jobs, and Toolbox sample content.
 - `pnpm db:seed:sources` seeds the source registry from shared `seed-sources.json` data when that file is present in the linked data repo.

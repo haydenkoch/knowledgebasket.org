@@ -10,6 +10,7 @@ import {
 	user as userTable
 } from '$lib/server/db/schema';
 import { indexDocument, removeDocument } from '$lib/server/meilisearch';
+import { isPublicSearchItem } from '$lib/server/search-visibility';
 import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
@@ -345,7 +346,7 @@ export async function createResource(
 		.values({ ...data, slug, description, body })
 		.returning();
 	if (!row) throw new Error('Insert did not return row');
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('toolbox', itemToSearchDoc(rowToItem(row)));
 	}
 	return row;
@@ -366,7 +367,7 @@ export async function updateResource(
 
 	const [row] = await database.update(tbTable).set(nextData).where(eq(tbTable.id, id)).returning();
 	if (!row) return null;
-	if (row.status === 'published') {
+	if (isPublicSearchItem(row)) {
 		await indexDocument('toolbox', itemToSearchDoc(rowToItem(row)));
 	} else {
 		await removeDocument('toolbox', row.id);

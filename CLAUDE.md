@@ -1,6 +1,6 @@
 # Project Notes
 
-No project-specific Claude instructions are required here.
+Follow the [repository instructions](AGENTS.md) and [database migration guide](docs/DATABASE_MIGRATIONS.md).
 
 <!-- gitnexus:start -->
 

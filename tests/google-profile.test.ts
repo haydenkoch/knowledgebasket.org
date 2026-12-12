@@ -8,7 +8,7 @@ describe('backfillGoogleProfile', () => {
 		const updateUserProfile = vi.fn(async () => {});
 
 		const result = await backfillGoogleProfile('user-1', headers, {
-			findLinkedGoogleAccount: async () => ({ accountId: 'google-account-1' }),
+			findLinkedGoogleAccount: async () => ({ id: 'account-row-1' }),
 			getUserProfile: async () => ({ name: 'Existing Name', image: null }),
 			getGoogleAccountInfo: async () => ({
 				user: {
@@ -29,7 +29,7 @@ describe('backfillGoogleProfile', () => {
 		const updateUserProfile = vi.fn(async () => {});
 
 		const result = await backfillGoogleProfile('user-1', headers, {
-			findLinkedGoogleAccount: async () => ({ accountId: 'google-account-1' }),
+			findLinkedGoogleAccount: async () => ({ id: 'account-row-1' }),
 			getUserProfile: async () => ({
 				name: 'Local Name',
 				image: 'https://example.com/local-avatar.png'
@@ -64,5 +64,20 @@ describe('backfillGoogleProfile', () => {
 
 		expect(result).toEqual({ linked: false, updated: false });
 		expect(updateUserProfile).not.toHaveBeenCalled();
+	});
+});
+
+describe('backfillGoogleProfile account lookup', () => {
+	it('passes the local account row id to accountInfo', async () => {
+		const getGoogleAccountInfo = vi.fn(async () => ({ user: { name: 'Google Name' } }));
+
+		await backfillGoogleProfile('user-1', headers, {
+			findLinkedGoogleAccount: async () => ({ id: 'account-row-1' }),
+			getUserProfile: async () => ({ name: 'Local Name', image: null }),
+			getGoogleAccountInfo,
+			updateUserProfile: async () => {}
+		});
+
+		expect(getGoogleAccountInfo).toHaveBeenCalledWith('account-row-1', headers);
 	});
 });

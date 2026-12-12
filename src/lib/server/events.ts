@@ -140,7 +140,7 @@ function publicRowToEventItem(
 
 /**
  * Get all published events from DB.
- * By default excludes unlisted; pass includeUnlisted: true for export/feed surfaces.
+ * By default excludes unlisted; pass includeUnlisted: true only for admin surfaces.
  */
 export async function getEvents(options?: {
 	includeIcal?: boolean;
@@ -946,7 +946,10 @@ export async function findDuplicates(
 	return groups;
 }
 
-export async function mergeEvents(keeperId: string, mergeIds: string[]): Promise<EventItem | null> {
+export async function mergeEvents(
+	keeperId: string,
+	mergeIds: string[]
+): Promise<{ event: EventItem; searchSynced: boolean } | null> {
 	const [keeper] = await db.select().from(eventsTable).where(eq(eventsTable.id, keeperId)).limit(1);
 	if (!keeper) return null;
 
@@ -983,7 +986,25 @@ export async function mergeEvents(keeperId: string, mergeIds: string[]): Promise
 		.from(eventsTable)
 		.where(eq(eventsTable.id, keeperId))
 		.limit(1);
-	return updated ? rowToEventItem(updated) : null;
+	if (!updated) return null;
+	const event = rowToEventItem(updated);
+
+	// The merge is already committed, so a search outage must not turn it into an
+	// error. Try every sync step, log failures, and let the caller point to a reindex.
+	let searchSynced = true;
+	const syncSteps = [
+		...mergeIds.map((id) => () => removeDocument('events', id)),
+		() => indexEvent(event)
+	];
+	for (const step of syncSteps) {
+		try {
+			await step();
+		} catch (error) {
+			searchSynced = false;
+			console.error('[events] Search sync failed after merging duplicates', error);
+		}
+	}
+	return { event, searchSynced };
 }
 
 /**

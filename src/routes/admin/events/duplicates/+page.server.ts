@@ -19,6 +19,13 @@ export const actions: Actions = {
 
 		const result = await mergeEvents(keeperId, mergeIds);
 		if (!result) return fail(400, { error: 'Merge failed' });
+		if (!result.searchSynced) {
+			return {
+				success: true,
+				warning:
+					'Search could not be updated. Reindex events from Settings → Search to refresh results.'
+			};
+		}
 
 		return { success: true };
 	}

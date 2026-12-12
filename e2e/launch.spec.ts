@@ -31,7 +31,7 @@ async function createVerifiedCredentialUser(role: 'contributor' | 'admin' = 'adm
 	await sql`insert into "user" (id, name, email, email_verified, role, created_at, updated_at)
 		values (${userId}, 'Playwright Admin', ${email}, true, ${role}, now(), now())`;
 	await sql`insert into account (id, account_id, provider_id, user_id, password, created_at, updated_at)
-		values (${accountId}, ${email}, 'credential', ${userId}, ${passwordHash}, now(), now())`;
+		values (${accountId}, ${userId}, 'credential', ${userId}, ${passwordHash}, now(), now())`;
 
 	return {
 		email,

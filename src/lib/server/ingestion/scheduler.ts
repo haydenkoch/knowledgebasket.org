@@ -1,10 +1,18 @@
 import * as Sentry from '@sentry/sveltekit';
-import { and, asc, eq, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
-import { importBatches, sources } from '$lib/server/db/schema';
+import { withAdvisoryLock } from '$lib/server/db/advisory-lock';
+import { importBatches, sourceRuns, sources } from '$lib/server/db/schema';
+import { logServerEvent } from '$lib/server/observability';
 import { ingestSource } from './pipeline';
 import { randomRunId } from './shared';
-import type { SchedulerRunResult, SchedulerSourceRunResult, SourceRecord } from './types';
+import type {
+	IngestionExecutionOptions,
+	IngestionResult,
+	SchedulerRunResult,
+	SchedulerSourceRunResult,
+	SourceRecord
+} from './types';
 
 const DEFAULT_LIMIT = 10;
 
@@ -46,11 +54,45 @@ export async function countDueSources(now = new Date()): Promise<number> {
 	return row?.count ?? 0;
 }
 
+/** How long a scheduled pass may keep starting new sources. */
+export const DEFAULT_RUN_BUDGET_MS = 10 * 60 * 1000;
+
+/**
+ * A run still marked `running` after this long was abandoned by a crashed or
+ * redeployed process. The per-source sweep closes abandoned runs sooner, but
+ * only for sources it is about to ingest.
+ */
+export const STALE_RUN_AGE_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * A source's own `running` rows are closed when its lock is next taken, but
+ * only once they are this old. During a deploy, an old instance that predates
+ * the per-source lock may still be importing; the grace keeps us from closing
+ * its live rows.
+ */
+export const LOCKED_STALE_RUN_AGE_MS = 30 * 60 * 1000;
+
+export const RUN_DUE_LOCK_KEY = 'source-ops:run-due';
+export const SOURCE_BUSY_MESSAGE = 'Source is already being ingested by another runner.';
+
+export function sourceLockKey(sourceId: string) {
+	return `source-ops:source:${sourceId}`;
+}
+
+export class SourceBusyError extends Error {
+	constructor() {
+		super(SOURCE_BUSY_MESSAGE);
+		this.name = 'SourceBusyError';
+	}
+}
+
 export async function runDueSources(options?: {
 	now?: Date;
 	limit?: number;
 	trigger?: string;
 	triggeredBy?: string | null;
+	/** Stop starting new sources once this many ms have passed. */
+	budgetMs?: number;
 }): Promise<SchedulerRunResult> {
 	return Sentry.startSpan(
 		{
@@ -65,42 +107,26 @@ export async function runDueSources(options?: {
 			const now = options?.now ?? new Date();
 			const limit = options?.limit ?? DEFAULT_LIMIT;
 			const trigger = options?.trigger ?? 'scheduler';
+			const budgetMs = options?.budgetMs ?? DEFAULT_RUN_BUDGET_MS;
 			const triggerRunId = randomRunId();
 			const startedAt = new Date();
 
-			const hasLock = await tryAdvisoryLock('source-ops:run-due');
-			if (!hasLock) {
-				return {
-					trigger,
-					triggerRunId,
-					startedAt: startedAt.toISOString(),
-					completedAt: new Date().toISOString(),
-					totalSelected: 0,
-					totalProcessed: 0,
-					totalSucceeded: 0,
-					totalFailed: 1,
-					totalCandidatesCreated: 0,
-					totalAutoApproved: 0,
-					results: [
-						{
-							sourceId: 'scheduler-lock',
-							sourceName: 'Scheduler lock',
-							success: false,
-							batchId: null,
-							fetchLogId: null,
-							candidatesCreated: 0,
-							autoApprovedCount: 0,
-							error: 'A scheduled source-op run is already in progress.'
-						}
-					]
-				};
-			}
-
-			try {
+			const locked = await withAdvisoryLock(RUN_DUE_LOCK_KEY, async (passLock) => {
+				const staleRunsClosed = await sweepStaleRuns(
+					new Date(startedAt.getTime() - STALE_RUN_AGE_MS)
+				);
 				const dueSources = await selectDueSources(now, limit);
 				const results: SchedulerSourceRunResult[] = [];
+				let deferredForBudget = 0;
 
 				for (const source of dueSources) {
+					if (Date.now() - startedAt.getTime() >= budgetMs) {
+						deferredForBudget = dueSources.length - results.length;
+						break;
+					}
+					// Without the pass lock a second pass may already be running, so
+					// stop instead of racing it through the same selection.
+					await passLock.assertHeld();
 					results.push(
 						await runSourceNow(source.id, trigger, {
 							triggerRunId,
@@ -109,27 +135,61 @@ export async function runDueSources(options?: {
 					);
 				}
 
+				return { dueSources, results, deferredForBudget, staleRunsClosed };
+			});
+
+			if (!locked.acquired) {
 				return {
 					trigger,
 					triggerRunId,
 					startedAt: startedAt.toISOString(),
 					completedAt: new Date().toISOString(),
-					totalSelected: dueSources.length,
-					totalProcessed: results.length,
-					totalSucceeded: results.filter((result) => result.success).length,
-					totalFailed: results.filter((result) => !result.success).length,
-					totalCandidatesCreated: results.reduce(
-						(sum, result) => sum + result.candidatesCreated,
-						0
-					),
-					totalAutoApproved: results.reduce((sum, result) => sum + result.autoApprovedCount, 0),
-					results
+					totalSelected: 0,
+					totalProcessed: 0,
+					totalSucceeded: 0,
+					totalFailed: 0,
+					totalCandidatesCreated: 0,
+					totalAutoApproved: 0,
+					lockRefused: true,
+					results: []
 				};
-			} finally {
-				await releaseAdvisoryLock('source-ops:run-due');
 			}
+
+			const { dueSources, results, deferredForBudget, staleRunsClosed } = locked.value;
+			return {
+				trigger,
+				triggerRunId,
+				startedAt: startedAt.toISOString(),
+				completedAt: new Date().toISOString(),
+				totalSelected: dueSources.length,
+				totalProcessed: results.length,
+				totalSucceeded: results.filter((result) => result.success).length,
+				totalFailed: results.filter((result) => !result.success).length,
+				totalCandidatesCreated: results.reduce((sum, result) => sum + result.candidatesCreated, 0),
+				totalAutoApproved: results.reduce((sum, result) => sum + result.autoApprovedCount, 0),
+				deferredForBudget,
+				staleRunsClosed,
+				results
+			};
 		}
 	);
+}
+
+/**
+ * Ingest one source while holding its lock, so a manual import and a
+ * scheduled run never ingest the same source at once. Throws
+ * `SourceBusyError` when another runner holds the lock.
+ */
+export async function ingestSourceExclusive(
+	sourceId: string,
+	options: IngestionExecutionOptions = {}
+): Promise<IngestionResult> {
+	const locked = await withAdvisoryLock(sourceLockKey(sourceId), async (lock) => {
+		await closeStaleRuns(sourceId, new Date(Date.now() - LOCKED_STALE_RUN_AGE_MS));
+		return ingestSource(sourceId, { ...options, assertLockHeld: lock.assertHeld });
+	});
+	if (!locked.acquired) throw new SourceBusyError();
+	return locked.value;
 }
 
 export async function runSourceNow(
@@ -148,36 +208,20 @@ export async function runSourceNow(
 		},
 		async () => {
 			const [source] = await db.select().from(sources).where(eq(sources.id, sourceId)).limit(1);
-			if (!source) {
-				return {
-					sourceId,
-					sourceName: 'Unknown source',
-					success: false,
-					batchId: null,
-					fetchLogId: null,
-					candidatesCreated: 0,
-					autoApprovedCount: 0,
-					error: 'Source not found'
-				};
-			}
-
-			const lockKey = `source-ops:source:${sourceId}`;
-			const hasLock = await tryAdvisoryLock(lockKey);
-			if (!hasLock) {
-				return {
-					sourceId,
-					sourceName: source.name,
-					success: false,
-					batchId: null,
-					fetchLogId: null,
-					candidatesCreated: 0,
-					autoApprovedCount: 0,
-					error: 'Source is already being ingested by another runner.'
-				};
-			}
+			const failure = (sourceName: string, error: string): SchedulerSourceRunResult => ({
+				sourceId,
+				sourceName,
+				success: false,
+				batchId: null,
+				fetchLogId: null,
+				candidatesCreated: 0,
+				autoApprovedCount: 0,
+				error
+			});
+			if (!source) return failure('Unknown source', 'Source not found');
 
 			try {
-				const result = await ingestSource(sourceId, {
+				const result = await ingestSourceExclusive(sourceId, {
 					trigger,
 					triggerRunId: options?.triggerRunId ?? null,
 					triggeredBy: options?.triggeredBy ?? null,
@@ -194,22 +238,89 @@ export async function runSourceNow(
 					error: result.errors[0] ?? null
 				};
 			} catch (error) {
-				return {
-					sourceId,
-					sourceName: source.name,
-					success: false,
-					batchId: null,
-					fetchLogId: null,
-					candidatesCreated: 0,
-					autoApprovedCount: 0,
-					error: error instanceof Error ? error.message : 'Source run failed'
-				};
-			} finally {
-				await releaseAdvisoryLock(lockKey);
+				return failure(source.name, error instanceof Error ? error.message : 'Source run failed');
 			}
 		}
 	);
 }
+
+/**
+ * Close abandoned runs across all sources. Each source's rows are closed only
+ * while holding that source's lock, so a long import that is still running
+ * keeps its rows; busy sources are skipped until the next pass.
+ */
+export async function sweepStaleRuns(olderThan: Date): Promise<number> {
+	const staleSources = await db
+		.selectDistinct({ sourceId: sourceRuns.sourceId })
+		.from(sourceRuns)
+		.where(and(eq(sourceRuns.status, 'running'), lt(sourceRuns.startedAt, olderThan)))
+		.unionAll(
+			db
+				.selectDistinct({ sourceId: importBatches.sourceId })
+				.from(importBatches)
+				.where(and(eq(importBatches.status, 'running'), lt(importBatches.startedAt, olderThan)))
+		);
+
+	let closed = 0;
+	for (const sourceId of new Set(staleSources.map((row) => row.sourceId))) {
+		const locked = await withAdvisoryLock(sourceLockKey(sourceId), () =>
+			closeStaleRuns(sourceId, olderThan)
+		);
+		if (locked.acquired) closed += locked.value;
+	}
+	return closed;
+}
+
+/**
+ * Mark a source's `running` source runs and import batches started before
+ * `olderThan` as failed. The caller must hold the source's lock, so no runner
+ * that takes the lock can own these rows.
+ */
+export async function closeStaleRuns(sourceId: string, olderThan: Date): Promise<number> {
+	const completedAt = new Date();
+	const closedRuns = await db
+		.update(sourceRuns)
+		.set({
+			status: 'failed',
+			completedAt,
+			errors: sql`${sourceRuns.errors} || ${JSON.stringify([STALE_RUN_MESSAGE])}::jsonb`
+		})
+		.where(
+			and(
+				eq(sourceRuns.status, 'running'),
+				eq(sourceRuns.sourceId, sourceId),
+				lt(sourceRuns.startedAt, olderThan)
+			)
+		)
+		.returning({ id: sourceRuns.id });
+
+	await db
+		.update(importBatches)
+		.set({
+			status: 'failed',
+			completedAt,
+			errors: sql`${importBatches.errors} || ${JSON.stringify([
+				{ stage: 'scheduler', error: STALE_RUN_MESSAGE }
+			])}::jsonb`
+		})
+		.where(
+			and(
+				eq(importBatches.status, 'running'),
+				eq(importBatches.sourceId, sourceId),
+				lt(importBatches.startedAt, olderThan)
+			)
+		);
+
+	if (closedRuns.length > 0) {
+		logServerEvent('ingestion.stale_runs_closed', { count: closedRuns.length, sourceId }, 'warn');
+	}
+	return closedRuns.length;
+}
+
+const STALE_RUN_MESSAGE = 'Run was abandoned before it finished and was closed by the scheduler.';
+
+/** Triggers that belong to scheduled passes rather than one-off imports. */
+const SCHEDULED_TRIGGERS = new Set(['scheduler', 'api', 'cron']);
 
 export async function getLatestSchedulerRunSummary() {
 	const batches = await db
@@ -232,7 +343,7 @@ export async function getLatestSchedulerRunSummary() {
 	const runs = new Map<string, typeof batches>();
 	for (const batch of batches) {
 		const meta = getBatchMeta(batch.errors);
-		if (!meta?.trigger_run_id || meta.trigger !== 'scheduler') continue;
+		if (!meta?.trigger_run_id || !SCHEDULED_TRIGGERS.has(meta.trigger ?? '')) continue;
 		const existing = runs.get(meta.trigger_run_id) ?? [];
 		existing.push(batch);
 		runs.set(meta.trigger_run_id, existing);
@@ -271,15 +382,4 @@ function getBatchMeta(value: unknown) {
 		(entry): entry is { stage?: string; trigger?: string; trigger_run_id?: string } =>
 			Boolean(entry) && typeof entry === 'object' && (entry as { stage?: string }).stage === 'meta'
 	);
-}
-
-async function tryAdvisoryLock(lockKey: string) {
-	const [row] = await db.execute(
-		sql<{ locked: boolean }[]>`select pg_try_advisory_lock(hashtext(${lockKey})) as locked`
-	);
-	return row?.locked ?? false;
-}
-
-async function releaseAdvisoryLock(lockKey: string) {
-	await db.execute(sql`select pg_advisory_unlock(hashtext(${lockKey}))`);
 }

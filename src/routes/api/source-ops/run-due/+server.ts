@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { env } from '$env/dynamic/private';
 import { json } from '@sveltejs/kit';
 import { runDueSources } from '$lib/server/ingestion/scheduler';
@@ -27,7 +28,8 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress, 
 
 	const sourceOpsSecret = env.SOURCE_OPS_SECRET?.trim();
 	const headerSecret = request.headers.get('x-source-ops-secret')?.trim();
-	const hasValidSecret = !!sourceOpsSecret && headerSecret === sourceOpsSecret;
+	const hasValidSecret =
+		!!sourceOpsSecret && !!headerSecret && secretsMatch(headerSecret, sourceOpsSecret);
 
 	if (!hasValidSecret) {
 		requirePrivilegedApiUser(locals);
@@ -38,6 +40,14 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress, 
 			trigger: 'api',
 			triggeredBy: locals.user?.id ?? null
 		});
+
+		if (result.lockRefused) {
+			logServerEvent('source_ops.run_due_skipped', { reason: 'already_running' }, 'warn');
+			return json(
+				{ ok: false, error: 'Another source-ops run is already in progress', ...result },
+				{ status: 409, headers: buildRateLimitHeaders(rateLimit) }
+			);
+		}
 
 		// Close expired listings after ingestion has refreshed what is still live.
 		let expiry:
@@ -61,6 +71,8 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress, 
 			totalProcessed: result.totalProcessed,
 			totalCandidatesCreated: result.totalCandidatesCreated,
 			totalAutoApproved: result.totalAutoApproved,
+			deferredForBudget: result.deferredForBudget ?? 0,
+			staleRunsClosed: result.staleRunsClosed ?? 0,
 			triggeredBy: locals.user?.id ?? 'secret'
 		});
 
@@ -72,3 +84,9 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress, 
 		throw cause;
 	}
 };
+
+/** Compare digests so neither the length nor the content leaks through timing. */
+function secretsMatch(provided: string, expected: string) {
+	const digest = (value: string) => createHash('sha256').update(value).digest();
+	return timingSafeEqual(digest(provided), digest(expected));
+}

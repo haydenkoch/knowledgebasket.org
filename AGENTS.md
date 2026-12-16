@@ -7,6 +7,10 @@
 Ship schema changes as [reviewed migrations](docs/DATABASE_MIGRATIONS.md).
 Railway runs `pnpm db:migrate` before starting the web service. Use `pnpm db:push` only on disposable local databases.
 
+## Merging
+
+`main` needs green checks but no review, so owner PRs can merge with `gh pr merge --auto --squash`. Use `--auto` only on a PR that Hayden's account opened from a branch in this repository and that changes none of `drizzle/`, migration files, `railway.toml` or `.github/workflows/`. A PR that touches any of those can change production data or deploys: report it as ready and leave the merge to Hayden. Never use `--admin`.
+
 ---
 
 You are able to use the Svelte MCP server, where you have access to comprehensive Svelte 5 and SvelteKit documentation. Here's how to use the available tools effectively:

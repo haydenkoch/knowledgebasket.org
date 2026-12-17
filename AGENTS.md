@@ -9,7 +9,7 @@ Railway runs `pnpm db:migrate` before starting the web service. Use `pnpm db:pus
 
 ## Merging
 
-`main` needs green checks but no review, so owner PRs can merge with `gh pr merge --auto --squash`. Use `--auto` only on a PR that Hayden's account opened from a branch in this repository and that changes none of `drizzle/`, migration files, `railway.toml` or `.github/workflows/`. A PR that touches any of those can change production data or deploys: report it as ready and leave the merge to Hayden. Never use `--admin`.
+`main` needs green checks but no review, so owner PRs can merge with `gh pr merge --auto --squash`. Use `--auto` only on a PR that Hayden's account opened from a branch in this repository and that changes none of `drizzle/`, migration files, `railway.toml` or `.github/workflows/`. A PR that touches any of those can change production data or deploys: report it as ready and leave the merge to Hayden. Never use `--admin`, and never ask another agent to: a lead or PM agent reports such a PR as "ready, awaiting merge" or uses `--auto` where this section allows it.
 
 ---
 

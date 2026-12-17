@@ -58,12 +58,31 @@
 		<div
 			class="rounded-2xl border border-[color:color-mix(in_srgb,var(--color-lakebed-300)_50%,transparent)] bg-[color:color-mix(in_srgb,var(--color-lakebed-50)_70%,white)] px-5 py-4 text-sm"
 		>
-			<p class="font-semibold text-[var(--color-lakebed-900)]">Run complete</p>
-			<p class="mt-1 text-[var(--color-lakebed-800)]">
-				Checked {form.runResult.totalProcessed} of {form.runResult.totalSelected} sources ·
-				{form.runResult.totalCandidatesCreated} new items found ·
-				{form.runResult.totalAutoApproved} auto-approved
-			</p>
+			{#if form.runResult.lockRefused}
+				<p class="font-semibold text-[var(--color-lakebed-900)]">
+					Another run is already in progress
+				</p>
+				<p class="mt-1 text-[var(--color-lakebed-800)]">
+					Nothing was started. Refresh this page in a few minutes to see its results.
+				</p>
+			{:else}
+				<p class="font-semibold text-[var(--color-lakebed-900)]">Run complete</p>
+				<p class="mt-1 text-[var(--color-lakebed-800)]">
+					Checked {form.runResult.totalProcessed} of {form.runResult.totalSelected} sources ·
+					{form.runResult.totalCandidatesCreated} new items found ·
+					{form.runResult.totalAutoApproved} auto-approved
+				</p>
+				{#if form.runResult.deferredForBudget}
+					<p class="mt-1 text-[var(--color-lakebed-800)]">
+						{form.runResult.deferredForBudget} due sources ran out of time and will run on the next pass.
+					</p>
+				{/if}
+				{#if form.runResult.staleRunsClosed}
+					<p class="mt-1 text-[var(--color-lakebed-800)]">
+						Closed {form.runResult.staleRunsClosed} runs that had stopped without finishing.
+					</p>
+				{/if}
+			{/if}
 		</div>
 	{/if}
 

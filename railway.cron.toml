@@ -1,0 +1,14 @@
+# Config for the source-ops cron service. Point that service's
+# Settings → Config-as-code path at /railway.cron.toml; otherwise it reads
+# railway.toml and would start the web app and run migrations.
+#
+# The trigger script uses only Node built-ins, so the app is not built.
+
+[build]
+builder = "RAILPACK"
+buildCommand = "echo 'source-ops cron: nothing to build'"
+
+[deploy]
+startCommand = "node scripts/trigger-run-due.mjs"
+cronSchedule = "*/15 * * * *"
+restartPolicyType = "NEVER"

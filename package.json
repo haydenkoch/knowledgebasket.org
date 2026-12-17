@@ -26,6 +26,7 @@
 		"db:studio": "drizzle-kit studio",
 		"auth:schema": "auth generate --config src/lib/server/auth.ts --output .svelte-kit/auth.schema.generated.ts --yes",
 		"db:seed": "node scripts/seed-launch.mjs",
+		"source-ops:run-due": "node scripts/trigger-run-due.mjs",
 		"db:seed:ci": "node scripts/seed-ci.mjs",
 		"funding:sync": "node scripts/sync-curated-funding.mjs",
 		"db:seed:events": "node scripts/seed-events.js",

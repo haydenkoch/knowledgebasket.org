@@ -45,6 +45,15 @@ describe('toPublicItem', () => {
 		expect(result).toMatchObject({ id: 'fund-1', slug: 'water-grant', status: 'published' });
 	});
 
+	it('hides event contacts, which the submission form promises not to publish', () => {
+		const contact = { contactEmail: 'pat@example.com', contactName: 'Pat', contactPhone: '555' };
+		expect(toPublicItem({ id: 'e1', coil: 'events', ...contact })).toEqual({
+			id: 'e1',
+			coil: 'events'
+		});
+		expect(toPublicItem({ id: 'f1', coil: 'funding', ...contact })).toMatchObject(contact);
+	});
+
 	it('does not mutate the item it was given', () => {
 		const input = { ...moderatedItem };
 		toPublicItem(input);
@@ -149,5 +158,25 @@ describe('event bookmark action', () => {
 			success: true
 		});
 		expect(toggleBookmark).toHaveBeenCalledWith('u1', 'event', 'event-1');
+	});
+});
+
+describe('organization overview page', () => {
+	it('sends counts, never invite tokens or member emails', async () => {
+		const none = vi.fn(async () => []);
+		vi.doMock('../src/lib/server/events', () => ({ getEventsByOrganizationIdForWorkspace: none }));
+		vi.doMock('../src/lib/server/jobs', () => ({ getJobsByOrganizationIdForWorkspace: none }));
+		vi.doMock('../src/lib/server/toolbox', () => ({
+			getResourcesByOrganizationIdForWorkspace: none
+		}));
+		vi.doMock('../src/lib/server/organization-access', () => ({
+			listOrganizationMembers: async () => [{ userEmail: 'owner@example.com' }],
+			listOrganizationInvites: async () => [{ token: 'secret-token', email: 'new@example.com' }]
+		}));
+		vi.resetModules();
+		const { load } = await import('../src/routes/orgs/[slug]/+page.server');
+		const result = await load({ parent: async () => ({ organization: { id: 'o1' } }) } as never);
+		expect(result).toMatchObject({ memberCount: 1, inviteCount: 1 });
+		expect(JSON.stringify(result)).not.toMatch(/secret-token|example\.com/);
 	});
 });

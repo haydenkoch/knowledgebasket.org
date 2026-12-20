@@ -4,7 +4,7 @@ export const PRIVILEGED_ROLES = ['moderator', 'admin'] as const;
 export type PrivilegedRole = (typeof PRIVILEGED_ROLES)[number];
 export type PrivilegedUser = NonNullable<App.Locals['user']> & { role: PrivilegedRole };
 
-type GuardableEvent = Pick<RequestEvent, 'locals' | 'request' | 'url'>;
+type GuardableEvent = Pick<RequestEvent, 'locals' | 'request' | 'route' | 'url'>;
 
 function isPrivilegedRole(role: string | undefined): role is PrivilegedRole {
 	return PRIVILEGED_ROLES.includes(role as PrivilegedRole);
@@ -52,7 +52,8 @@ export function requireAuthenticatedUser(locals: App.Locals): NonNullable<App.Lo
 }
 
 export function guardAdminRequest(event: GuardableEvent): Response | null {
-	if (!event.url.pathname.startsWith('/admin')) {
+	// Match the resolved route as well as the request path.
+	if (!event.route.id?.startsWith('/admin') && !event.url.pathname.startsWith('/admin')) {
 		return null;
 	}
 

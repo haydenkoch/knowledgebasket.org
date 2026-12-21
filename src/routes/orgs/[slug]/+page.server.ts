@@ -18,7 +18,8 @@ export const load: PageServerLoad = async ({ parent }) => {
 		events,
 		jobs,
 		resources,
-		members,
-		invites
+		// Counts only: every member can open this page, but only owners may see invites and emails.
+		memberCount: members.length,
+		inviteCount: invites.length
 	};
 };

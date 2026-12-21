@@ -60,10 +60,10 @@
 			</Card.Header>
 			<Card.Content class="space-y-3">
 				<p class="text-sm text-muted-foreground">
-					{data.members.length} active member{data.members.length === 1 ? '' : 's'}.
+					{data.memberCount} active member{data.memberCount === 1 ? '' : 's'}.
 				</p>
 				<p class="text-sm text-muted-foreground">
-					{data.invites.length} pending invite{data.invites.length === 1 ? '' : 's'}.
+					{data.inviteCount} pending invite{data.inviteCount === 1 ? '' : 's'}.
 				</p>
 				<Button href={`/orgs/${data.organization.slug}/team`} variant="outline"
 					>Open team settings</Button

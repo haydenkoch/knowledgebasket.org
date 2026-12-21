@@ -231,9 +231,15 @@ export const handleError: HandleServerError = Sentry.handleErrorWithSentry(
 	({ error, event, status, message }) => {
 		void captureServerError(
 			'request.unhandled',
-			error,
+			// Database and framework errors can carry invite codes or paths in their
+			// message and stack, so the log keeps only the error's name.
+			Object.assign(new Error(message), {
+				name: error instanceof Error ? error.name : 'Error',
+				stack: undefined
+			}),
 			{
-				path: event.url.pathname,
+				// The route ID, because some paths contain invite or feed tokens.
+				path: event.route.id ?? 'unmatched',
 				method: event.request.method,
 				status,
 				message

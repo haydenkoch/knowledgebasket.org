@@ -16,9 +16,16 @@ export const INTERNAL_ITEM_FIELDS = [
 	'submitterEmail'
 ] as const;
 
+/**
+ * Event contacts come from the submission form, which says they are not
+ * published. Funding contacts are shown on the public page, so they stay.
+ */
+export const PRIVATE_EVENT_FIELDS = ['contactEmail', 'contactName', 'contactPhone'] as const;
+
 export function toPublicItem<T extends object>(item: T): T {
 	const copy = { ...item } as Record<string, unknown>;
 	for (const key of INTERNAL_ITEM_FIELDS) delete copy[key];
+	if (copy.coil === 'events') for (const key of PRIVATE_EVENT_FIELDS) delete copy[key];
 	return copy as T;
 }
 

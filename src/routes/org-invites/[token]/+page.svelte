@@ -15,12 +15,12 @@
 		<Card.Header>
 			<Card.Title>Organization invite</Card.Title>
 			<Card.Description>
-				You were invited to join {data.organizationName} as an {data.invite.role}.
+				You were invited to join {data.organizationName} as an {data.role}.
 			</Card.Description>
 		</Card.Header>
 		<Card.Content class="space-y-4">
 			<p class="text-sm text-muted-foreground">
-				This invite is for {data.invite.email}. Accepting it will activate workspace access on this
+				This invite is for {data.email}. Accepting it will activate workspace access on this
 				account.
 			</p>
 			<form method="POST" action="?/accept">

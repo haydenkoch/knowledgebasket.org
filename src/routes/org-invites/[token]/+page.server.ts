@@ -13,9 +13,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
 	const [invite] = await db
 		.select({
-			invite: organizationInvites,
-			organizationName: organizations.name,
-			organizationSlug: organizations.slug
+			email: organizationInvites.email,
+			role: organizationInvites.role,
+			organizationName: organizations.name
 		})
 		.from(organizationInvites)
 		.innerJoin(organizations, eq(organizationInvites.organizationId, organizations.id))
@@ -23,6 +23,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		.limit(1);
 
 	if (!invite) throw error(404, 'Invite not found');
+	if (invite.email.toLowerCase() !== locals.user.email.toLowerCase()) {
+		throw error(
+			403,
+			'This invite is for a different account. Sign in with the email address it was sent to.'
+		);
+	}
 
 	return invite;
 };

@@ -76,6 +76,46 @@ async function getSession(cookie: string) {
 	} | null;
 }
 
+// Sign in through better-auth directly: the login form's app rate limit (8 per
+// window, shared by every request in this file) is spent by the earlier tests.
+function apiSignIn(email: string, password: string) {
+	return fetch(`${server.baseUrl}/api/auth/sign-in/email`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json', origin: server.baseUrl },
+		body: JSON.stringify({ email, password })
+	});
+}
+
+// Ask better-auth for a reset link directly (the forgot-password form allows 5 per
+// window) and read its code from the database, where the email would carry it.
+async function requestResetToken(user: { id: string; email: string }) {
+	const response = await fetch(`${server.baseUrl}/api/auth/request-password-reset`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json', origin: server.baseUrl },
+		body: JSON.stringify({ email: user.email, redirectTo: '/auth/reset-password' })
+	});
+	expect(response.status).toBe(200);
+	const [row] = await sql`select identifier from verification
+		where value = ${user.id} and identifier like 'reset-password:%'`;
+	return String(row.identifier).slice('reset-password:'.length);
+}
+
+// Submit the reset form the way the page does, and return the action's outcome:
+// a redirect to sign-in on success, a failure with its status otherwise.
+async function submitReset(token: string, newPassword: string, confirmPassword = newPassword) {
+	const response = await fetch(`${server.baseUrl}/auth/reset-password?/resetPassword`, {
+		method: 'POST',
+		headers: {
+			accept: 'application/json',
+			'x-sveltekit-action': 'true',
+			'content-type': 'application/x-www-form-urlencoded',
+			origin: server.baseUrl
+		},
+		body: new URLSearchParams({ token, newPassword, confirmPassword })
+	});
+	return (await response.json()) as { type: string; status?: number; location?: string };
+}
+
 describe('better-auth flows', () => {
 	beforeAll(async () => {
 		server = await startDevServer(4179, {
@@ -240,5 +280,81 @@ describe('better-auth flows', () => {
 
 		const rows = await sql`select identifier from verification where value = ${user.id}`;
 		expect(rows.some((row) => String(row.identifier).startsWith('reset-password:'))).toBe(true);
+	});
+
+	it('signs out existing sessions when the password is reset', async () => {
+		const user = await createCredentialUser('contributor');
+		const signInResponse = await apiSignIn(user.email, user.password);
+		expect(signInResponse.status).toBe(200);
+		const cookie = cookieHeaderFrom(signInResponse);
+		expect((await getSession(cookie))?.user.id).toBe(user.id);
+
+		const request = await postForm('/auth/forgot-password?/requestReset', { email: user.email });
+		expect(request.status).toBe(200);
+		const [row] = await sql`select identifier from verification
+			where value = ${user.id} and identifier like 'reset-password:%'`;
+		const token = String(row.identifier).slice('reset-password:'.length);
+
+		const reset = await postForm('/auth/reset-password?/resetPassword', {
+			token,
+			newPassword: 'brandnewpass456',
+			confirmPassword: 'brandnewpass456'
+		});
+		expect(reset.status).toBe(302);
+		expect(reset.headers.get('location')).toBe('/auth/login?message=password-reset');
+		// The reset itself signs nobody in.
+		expect(cookieHeaderFrom(reset)).not.toContain('session_token');
+
+		expect(await getSession(cookie)).toBeNull();
+		const [{ count }] =
+			await sql`select count(*)::int as count from session where user_id = ${user.id}`;
+		expect(count).toBe(0);
+
+		// The new password works and the old one does not.
+		expect((await apiSignIn(user.email, user.password)).status).toBe(401);
+		const fresh = await apiSignIn(user.email, 'brandnewpass456');
+		expect(fresh.status).toBe(200);
+		expect((await getSession(cookieHeaderFrom(fresh)))?.user.id).toBe(user.id);
+	});
+
+	it('signs nobody out when a reset fails', async () => {
+		const user = await createCredentialUser('contributor');
+		const cookie = cookieHeaderFrom(await apiSignIn(user.email, user.password));
+
+		const unknown = await submitReset('not-a-real-reset-code', 'brandnewpass456');
+		expect(unknown).toMatchObject({ type: 'failure', status: 400 });
+
+		const token = await requestResetToken(user);
+		await sql`update verification set expires_at = now() - interval '1 minute'
+			where identifier = ${`reset-password:${token}`}`;
+		const expired = await submitReset(token, 'brandnewpass456');
+		expect(expired).toMatchObject({ type: 'failure', status: 400 });
+
+		const mismatch = await submitReset(
+			await requestResetToken(user),
+			'brandnewpass456',
+			'somethingelse789'
+		);
+		expect(mismatch).toMatchObject({ type: 'failure', status: 400 });
+
+		expect((await getSession(cookie))?.user.id).toBe(user.id);
+		expect((await apiSignIn(user.email, 'brandnewpass456')).status).toBe(401);
+		expect((await apiSignIn(user.email, user.password)).status).toBe(200);
+	});
+
+	it("leaves another account's sessions alone when someone resets", async () => {
+		const owner = await createCredentialUser('contributor');
+		const other = await createCredentialUser('moderator');
+		const ownerCookie = cookieHeaderFrom(await apiSignIn(owner.email, owner.password));
+		const otherCookie = cookieHeaderFrom(await apiSignIn(other.email, other.password));
+
+		const reset = await submitReset(await requestResetToken(owner), 'brandnewpass456');
+		expect(reset).toMatchObject({
+			type: 'redirect',
+			location: '/auth/login?message=password-reset'
+		});
+
+		expect(await getSession(ownerCookie)).toBeNull();
+		expect((await getSession(otherCookie))?.user.id).toBe(other.id);
 	});
 });

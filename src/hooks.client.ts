@@ -7,6 +7,7 @@ import { syncAnalyticsConsent } from '$lib/insights/provider.client';
 import {
 	configuredBoolean,
 	configuredSampleRate,
+	scrubPrivatePathCodes,
 	SENTRY_CLIENT_IGNORED_ERRORS
 } from '$lib/shared/sentry';
 
@@ -70,6 +71,10 @@ function initializeSentry() {
 			? configuredSampleRate(env.PUBLIC_SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE, 1)
 			: 0,
 		ignoreErrors: [...SENTRY_CLIENT_IGNORED_ERRORS],
+		// An invite link carries a private code in the address bar.
+		beforeSend: scrubPrivatePathCodes,
+		beforeSendTransaction: scrubPrivatePathCodes,
+		beforeSendSpan: scrubPrivatePathCodes,
 		integrations
 	});
 

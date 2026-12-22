@@ -213,7 +213,9 @@
 								{#if notification.link || !notification.read}
 									<div class="flex items-center gap-2 pt-1">
 										{#if notification.link}
-											<Button href={notification.link} size="sm" variant="outline">Open</Button>
+											<Button href={notification.link} size="sm" variant="outline" data-sentry-block
+												>Open</Button
+											>
 										{/if}
 										{#if !notification.read}
 											<form method="POST" action="?/markRead">

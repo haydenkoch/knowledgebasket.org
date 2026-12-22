@@ -37,10 +37,7 @@
 			const email = user.email?.trim() || undefined;
 			const role = user.role?.trim() || undefined;
 
-			Sentry.setUser({
-				id: user.id,
-				email
-			});
+			Sentry.setUser({ id: user.id });
 			identifyAnalyticsUser(user.id, {
 				email: email ?? null,
 				role: role ?? null

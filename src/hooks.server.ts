@@ -162,11 +162,7 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 		event.locals.session = session.session;
 		event.locals.user = session.user;
 
-		Sentry.setUser({
-			id: session.user.id,
-			email: session.user.email ?? undefined,
-			username: session.user.name ?? undefined
-		});
+		Sentry.setUser({ id: session.user.id });
 	} else {
 		Sentry.setUser(null);
 	}

@@ -7,6 +7,7 @@ import { syncAnalyticsConsent } from '$lib/insights/provider.client';
 import {
 	configuredBoolean,
 	configuredSampleRate,
+	hasPrivatePathCode,
 	scrubPrivatePathCodes,
 	SENTRY_CLIENT_IGNORED_ERRORS
 } from '$lib/shared/sentry';
@@ -47,13 +48,20 @@ function initializeSentry() {
 		);
 	}
 
-	if (replayEnabled) {
+	// A recording stores the page address as it is, so none is made for an
+	// address that holds a private code.
+	if (replayEnabled && !hasPrivatePathCode(window.location.href)) {
 		integrations.push(
 			Sentry.replayIntegration({
 				maskAllText: true,
 				blockAllMedia: true,
-				// Covers the navigation and request entries a recording keeps.
-				beforeAddRecordingEvent: scrubPrivatePathCodes
+				// Cleans the navigation and request entries a recording keeps, and
+				// ends the recording once one of them shows such an address.
+				beforeAddRecordingEvent(entry) {
+					const scrubbed = scrubPrivatePathCodes(entry);
+					if (scrubbed !== entry) void Sentry.getReplay()?.stop();
+					return scrubbed;
+				}
 			})
 		);
 	}

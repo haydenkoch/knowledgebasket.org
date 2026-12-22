@@ -234,3 +234,8 @@ export function scrubPrivatePathCodes<T>(payload: T): T {
 	const codes = [...found].map((code) => new RegExp(anyEncodingOf(code), 'gi'));
 	return scrubbedCopy(payload, codes, new WeakMap()) as T;
 }
+
+/** True when the text holds a private path code, however it is encoded. */
+export function hasPrivatePathCode(text: string): boolean {
+	return scrubPrivatePathCodes(text) !== text;
+}

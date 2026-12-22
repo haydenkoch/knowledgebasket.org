@@ -46,7 +46,13 @@
 							Copy
 						{/if}
 					</Button>
-					<Button href={data.feedUrl} target="_blank" rel="noopener" variant="outline">
+					<Button
+						href={data.feedUrl}
+						target="_blank"
+						rel="noopener"
+						variant="outline"
+						data-sentry-block
+					>
 						<ExternalLink class="size-4" />
 						Open
 					</Button>

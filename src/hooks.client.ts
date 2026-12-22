@@ -51,7 +51,9 @@ function initializeSentry() {
 		integrations.push(
 			Sentry.replayIntegration({
 				maskAllText: true,
-				blockAllMedia: true
+				blockAllMedia: true,
+				// Covers the navigation and request entries a recording keeps.
+				beforeAddRecordingEvent: scrubPrivatePathCodes
 			})
 		);
 	}
@@ -77,6 +79,8 @@ function initializeSentry() {
 		beforeSendSpan: scrubPrivatePathCodes,
 		integrations
 	});
+	// Bug reports and replay summaries do not pass through the hooks above.
+	Sentry.addEventProcessor(scrubPrivatePathCodes);
 
 	sentryInitialized = true;
 }

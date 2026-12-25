@@ -44,7 +44,7 @@ before the baseline existed, or on a machine with a wrong clock) would be skippe
 
 ## CI checks
 
-The `checks` job in `.github/workflows/ci.yml`:
+The `database` job in `.github/workflows/ci.yml`:
 
 1. `pnpm db:check-migrations` checks that journal timestamps increase strictly, then runs
    `drizzle-kit generate` against a temporary copy of

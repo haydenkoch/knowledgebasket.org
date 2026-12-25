@@ -151,7 +151,8 @@ jobs:
         run: pnpm build
 
       - name: Install Playwright browsers
-        run: pnpm exec playwright install --with-deps chromium
+        # The runner image already has Chromium's system libraries, so this skips apt.
+        run: pnpm exec playwright install --only-shell chromium
 
       - name: E2E
         run: pnpm test:e2e

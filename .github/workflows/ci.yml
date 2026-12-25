@@ -42,10 +42,10 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U kb -d kb"
-          --health-interval 10s
+          --health-cmd "pg_isready -h 127.0.0.1 -U kb -d kb"
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 50
       meilisearch:
         image: getmeili/meilisearch:v1.15
         env:
@@ -54,9 +54,9 @@ jobs:
           - 7700:7700
         options: >-
           --health-cmd "curl -fsS http://127.0.0.1:7700/health || exit 1"
-          --health-interval 10s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 100
 
     steps:
       - &checkout

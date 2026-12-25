@@ -12,7 +12,7 @@
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-		"lint": "prettier --check . && eslint .",
+		"lint": "prettier --check . && eslint . --concurrency=auto",
 		"test": "vitest run --maxWorkers=1",
 		"test:search:indexed": "SEARCH_INDEXED_MODE_TEST=1 vitest run tests/search-indexed-mode.test.ts --maxWorkers=1",
 		"test:search:degraded": "SEARCH_DEGRADED_MODE_TEST=1 vitest run tests/search-degraded-mode.test.ts --maxWorkers=1",

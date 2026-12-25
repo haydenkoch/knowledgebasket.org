@@ -33,7 +33,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U kb -d kb"
+          --health-cmd "pg_isready -h 127.0.0.1 -U kb -d kb"
           --health-interval 1s
           --health-timeout 5s
           --health-retries 50

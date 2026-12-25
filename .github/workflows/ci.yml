@@ -8,10 +8,19 @@ on:
       - 'codex/**'
   pull_request:
 
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. Pushes to branches each get their own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# Every job here must be listed in the `needs` of `checks`, the required status.
 jobs:
-  checks:
+  database:
     runs-on: ubuntu-24.04 # Playwright 1.59 cannot install Chromium on 26.04
-    env:
+    env: &env
       DATABASE_URL: postgres://kb:kbdev@127.0.0.1:5432/kb
       BETTER_AUTH_SECRET: 12345678901234567890123456789012
       ORIGIN: http://127.0.0.1:4273
@@ -23,7 +32,7 @@ jobs:
       PUBLIC_ASSET_BASE_URL: https://assets.example.com/kb-uploads
       REINDEX_SECRET: ci-reindex-secret-1234567890123456
       SOURCE_OPS_SECRET: ci-source-ops-secret-1234567890
-    services:
+    services: &services
       postgres:
         image: postgres:16
         env:
@@ -50,27 +59,26 @@ jobs:
           --health-retries 10
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - &pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - &node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: pnpm
 
-      - name: Install
+      - &install
+        name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck
-        run: pnpm check
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Wait for services
+      - &wait
+        name: Wait for services
         run: |
           node <<'EOF'
           import net from 'node:net';
@@ -109,7 +117,8 @@ jobs:
       - name: Check migrations match schema
         run: pnpm db:check-migrations
 
-      - name: Apply migrations
+      - &migrate
+        name: Apply migrations
         run: pnpm db:migrate
 
       - name: Check schema parity and refuse an unknown ledger entry
@@ -132,11 +141,9 @@ jobs:
           printf '%s\n' "$output"
           grep -F 'Migration ledger differs from committed history' <<< "$output"
 
-      - name: Seed database
+      - &seed
+        name: Seed database
         run: pnpm db:seed:ci
-
-      - name: Test
-        run: pnpm test
 
       - name: Search contract (indexed)
         run: pnpm test:search:indexed
@@ -147,12 +154,100 @@ jobs:
           MEILISEARCH_API_KEY: ''
         run: pnpm test:search:degraded
 
+  typecheck:
+    runs-on: ubuntu-24.04
+    env: *env
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+
+      - name: Typecheck
+        run: pnpm check
+
+  lint:
+    runs-on: ubuntu-24.04
+    env: *env
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+
+      - name: Lint
+        run: pnpm lint
+
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # The two slowest files share a runner. Every other file, new ones included, runs in `rest`.
+        include:
+          - name: slow
+            args: tests/better-auth-flows.test.ts tests/smoke.test.ts
+          - name: rest
+            args: --exclude tests/better-auth-flows.test.ts --exclude tests/smoke.test.ts
+    name: test (${{ matrix.name }})
+    env: *env
+    services: *services
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - *wait
+      - *migrate
+      - *seed
+
+      - name: Test
+        run: pnpm test ${{ matrix.args }}
+
+  build:
+    runs-on: ubuntu-24.04
+    env: *env
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+
       - name: Build
         run: pnpm build
+
+  e2e:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env: *env
+    services: *services
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - *wait
+      - *migrate
+      - *seed
 
       - name: Install Playwright browsers
         # The runner image already has Chromium's system libraries, so this skips apt.
         run: pnpm exec playwright install --only-shell chromium
 
       - name: E2E
-        run: pnpm test:e2e
+        run: pnpm test:e2e --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  # The required status. `always()` matters: a skipped required job counts as passing.
+  checks:
+    if: always()
+    needs: [database, typecheck, lint, test, build, e2e]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require every job to succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS" || { echo "$NEEDS"; exit 1; }

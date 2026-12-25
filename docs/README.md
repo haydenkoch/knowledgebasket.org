@@ -28,6 +28,8 @@ For implementation truth, use:
   - source-of-truth rules for current-state behavior
 - `docs/ADR-002-curated-beta-coils.md`
   - product framing for non-event coils as curated beta surfaces
+- `docs/ADR-003-abandon-wordpress-migration.md`
+  - why Postgres and SvelteKit stay the stack and the WordPress work is archived
 - `docs/DESIGN_SYSTEM.md`
   - design direction and UI guidance
 - `docs/PERFORMANCE.md`

@@ -2,8 +2,12 @@ import { desc, eq } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { importBatches } from '$lib/server/db/schema';
-import { ingestSource, previewSource } from '$lib/server/ingestion/pipeline';
-import { runSourceNow } from '$lib/server/ingestion/scheduler';
+import { previewSource } from '$lib/server/ingestion/pipeline';
+import {
+	ingestSourceExclusive,
+	runSourceNow,
+	SourceBusyError
+} from '$lib/server/ingestion/scheduler';
 import { getRecentSourceRuns, getRunStages } from '$lib/server/ingestion/source-runs';
 import { validateSourceConfig } from '$lib/server/ingestion/validation';
 import { getRecentCandidatesForSource } from '$lib/server/import-candidates';
@@ -171,15 +175,22 @@ export async function loadSourceOpsDetail(sourceId: string) {
 	};
 }
 
+const defaultSourceDetailDeps = (): SourceDetailActionDeps => ({
+	updateSource,
+	previewSource,
+	ingestSource: ingestSourceExclusive,
+	runSourceNow
+});
+
 type SourceDetailActionDeps = {
 	updateSource: typeof updateSource;
 	previewSource: typeof previewSource;
-	ingestSource: typeof ingestSource;
+	ingestSource: typeof ingestSourceExclusive;
 	runSourceNow: typeof runSourceNow;
 };
 
 export function _createSourceConfigActions(
-	deps: SourceDetailActionDeps = { updateSource, previewSource, ingestSource, runSourceNow }
+	deps: SourceDetailActionDeps = defaultSourceDetailDeps()
 ) {
 	return {
 		updateSource: async ({ params, request }: { params: { id: string }; request: Request }) => {
@@ -346,9 +357,7 @@ export function _createSourceConfigActions(
 	};
 }
 
-export function _createSourceRunActions(
-	deps: SourceDetailActionDeps = { updateSource, previewSource, ingestSource, runSourceNow }
-) {
+export function _createSourceRunActions(deps: SourceDetailActionDeps = defaultSourceDetailDeps()) {
 	return {
 		testSource: async ({ params }: { params: { id: string } }) => {
 			try {
@@ -364,10 +373,11 @@ export function _createSourceRunActions(
 				});
 			}
 		},
-		runImport: async ({ params }: { params: { id: string } }) => {
+		runImport: async ({ params, locals }: { params: { id: string }; locals?: App.Locals }) => {
 			try {
 				const result = await deps.ingestSource(params.id, {
 					trigger: 'manual_import',
+					triggeredBy: locals?.user?.id ?? null,
 					enableAutoApprove: true
 				});
 				return {
@@ -376,6 +386,7 @@ export function _createSourceRunActions(
 					importResult: result
 				};
 			} catch (err) {
+				if (err instanceof SourceBusyError) return fail(409, { error: err.message });
 				return fail(400, {
 					error: err instanceof Error ? err.message : 'Failed to import source'
 				});
@@ -400,7 +411,7 @@ export function _createSourceRunActions(
 }
 
 export function _createSourceDetailActions(
-	deps: SourceDetailActionDeps = { updateSource, previewSource, ingestSource, runSourceNow }
+	deps: SourceDetailActionDeps = defaultSourceDetailDeps()
 ) {
 	return {
 		..._createSourceConfigActions(deps),

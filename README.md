@@ -175,6 +175,7 @@ As of the current takeover baseline:
 - `docs/TAKEOVER_AUDIT.md`
 - `docs/ADR-001-source-of-truth.md`
 - `docs/ADR-002-curated-beta-coils.md`
+- `docs/ADR-003-abandon-wordpress-migration.md`
 - `docs/DESIGN_SYSTEM.md`
 - `docs/PERFORMANCE.md`
 - `docs/ANALYTICS_AND_MARKETING.md`

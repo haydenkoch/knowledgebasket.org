@@ -44,13 +44,14 @@ before the baseline existed, or on a machine with a wrong clock) would be skippe
 
 ## CI checks
 
-The `checks` job in `.github/workflows/ci.yml`:
+The `database` job in `.github/workflows/ci.yml`:
 
 1. `pnpm db:check-migrations` checks that journal timestamps increase strictly, then runs
    `drizzle-kit generate` against a temporary copy of
    `drizzle/` and fails if the schema code has changes with no committed migration.
-2. `pnpm db:migrate` builds the CI database from the committed migrations. Tests, seed and
-   e2e then run against that database.
+2. `pnpm db:migrate` builds the CI database from the committed migrations. The seed and search
+   contract tests then run against it. The `test` and `e2e` jobs each migrate and seed their own
+   database the same way.
 3. A second database is built with `drizzle-kit push` straight from the schema code, and
    `scripts/db-schema-diff.sh` compares the two with `pg_dump --schema-only`. This catches
    hand-edited migration SQL whose result differs from the schema code.

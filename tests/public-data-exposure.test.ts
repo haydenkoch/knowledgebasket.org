@@ -51,7 +51,26 @@ describe('toPublicItem', () => {
 			id: 'e1',
 			coil: 'events'
 		});
-		expect(toPublicItem({ id: 'f1', coil: 'funding', ...contact })).toMatchObject(contact);
+	});
+
+	it('keeps only the funding contact email, the one the page shows', () => {
+		const contact = { contactEmail: 'pat@example.com', contactName: 'Pat', contactPhone: '555' };
+		expect(toPublicItem({ id: 'f1', coil: 'funding', ...contact })).toEqual({
+			id: 'f1',
+			coil: 'funding',
+			contactEmail: 'pat@example.com'
+		});
+	});
+
+	it('hides a job street address and ZIP but keeps a business address', () => {
+		const place = { address: '1 River Rd', city: 'Hoopa', state: 'CA', zip: '95546' };
+		expect(toPublicItem({ id: 'j1', coil: 'jobs', ...place })).toEqual({
+			id: 'j1',
+			coil: 'jobs',
+			city: 'Hoopa',
+			state: 'CA'
+		});
+		expect(toPublicItem({ id: 'r1', coil: 'redpages', ...place })).toMatchObject(place);
 	});
 
 	it('does not mutate the item it was given', () => {

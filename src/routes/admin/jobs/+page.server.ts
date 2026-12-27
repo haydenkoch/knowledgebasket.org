@@ -1,16 +1,19 @@
+import { approveSelection } from '$lib/server/publication';
 import type { Actions, PageServerLoad } from './$types';
 import {
-	bulkApproveJobs,
+	approveJob,
 	bulkDeleteJobs,
 	bulkRejectJobs,
 	getJobsForAdmin,
 	getJobStatusCounts
 } from '$lib/server/jobs';
+import { adminActions, adminLoad } from '$lib/server/access-control';
+import { pageNumber, stayOnList } from '$lib/server/paging';
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = adminLoad(async ({ url }) => {
 	const status = url.searchParams.get('status') ?? 'all';
 	const search = url.searchParams.get('search') ?? '';
-	const page = parseInt(url.searchParams.get('page') ?? '1', 10);
+	const page = pageNumber(url);
 	const sort = (url.searchParams.get('sort') ?? 'updated') as 'updated' | 'deadline' | 'title';
 	const order = (url.searchParams.get('order') ?? 'desc') as 'asc' | 'desc';
 
@@ -26,6 +29,7 @@ export const load: PageServerLoad = async ({ url }) => {
 		getJobStatusCounts()
 	]);
 
+	stayOnList(url, page, total, 25);
 	return {
 		jobs: items,
 		total,
@@ -36,15 +40,14 @@ export const load: PageServerLoad = async ({ url }) => {
 		currentSort: sort,
 		currentOrder: order
 	};
-};
+});
 
-export const actions: Actions = {
+export const actions: Actions = adminActions({
 	bulkApprove: async ({ request, locals }) => {
 		const formData = await request.formData();
 		const ids = formData.getAll('ids') as string[];
 		if (ids.length === 0) return { success: false };
-		const count = await bulkApproveJobs(ids, locals.user!.id);
-		return { success: true, count };
+		return approveSelection(ids, locals.user!.id, approveJob, formData.getAll('pending'));
 	},
 	bulkReject: async ({ request, locals }) => {
 		const formData = await request.formData();
@@ -61,4 +64,4 @@ export const actions: Actions = {
 		const count = await bulkDeleteJobs(ids);
 		return { success: true, count };
 	}
-};
+});

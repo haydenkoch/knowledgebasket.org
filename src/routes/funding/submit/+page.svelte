@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
 	import {
@@ -14,10 +15,8 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import {
-		fundingTypeOptions,
 		fundingStatusOptions,
 		fundingFocusOptions,
-		geographyOptions,
 		placeholders,
 		suggestedOrganizations
 	} from '$lib/data/formSchema';
@@ -28,7 +27,7 @@
 		error?: string;
 		values?: Record<string, string>;
 	} | null;
-	let { data } = $props();
+	let { data }: import('./$types').PageProps = $props();
 	let form = $derived(
 		($page as unknown as { form?: FormResult }).form ??
 			(data as { form?: FormResult })?.form ??
@@ -36,6 +35,8 @@
 	);
 	let descriptionHtml = $state('');
 	let submitting = $state(false);
+	// Set when the request itself fails; the form stays on screen with everything typed.
+	let sendError = $state('');
 
 	let fundingType = $state('');
 	let status = $state('');
@@ -70,6 +71,10 @@
 
 <svelte:head>
 	<title>Submit a funding opportunity | Funding | Knowledge Basket</title>
+	<meta
+		name="description"
+		content="Share grants, contracts, fellowships, or funding programs for Indigenous communities on Knowledge Basket."
+	/>
 	<meta name="robots" content="noindex,nofollow" />
 </svelte:head>
 
@@ -78,49 +83,58 @@
 	breadcrumbHref="/funding"
 	breadcrumbLabel="Funding"
 	pageTitle="Submit a funding opportunity"
-	pageDescription="Share grants, contracts, fellowships, or funding programs for IFS staff to review and list. All submissions are reviewed before publishing."
-	noticeLabel="Moderation"
-	noticeText="Listings are reviewed within 3–5 business days. You'll receive an email when your opportunity is approved or if we need more information."
+	pageDescription="Share grants, contracts, fellowships, or funding programs."
 	success={successData}
 >
 	{#snippet footerContent()}
-		Submissions are reviewed within 3–5 business days. Listings are free. By submitting you agree to
-		the <a href="/terms" class="underline underline-offset-2">Terms of Service</a> and
-		<a href="/privacy" class="underline underline-offset-2">Privacy Policy</a>.
+		Listings are free. By submitting you agree to the <a
+			href={resolve('/terms')}
+			class="kb-text-link">Terms of Service</a
+		>
+		and
+		<a href={resolve('/privacy')} class="kb-text-link">Privacy Policy</a>.
 	{/snippet}
 	<form
 		method="POST"
-		action="?/default"
-		use:enhance={() => {
+		use:enhance={({ cancel }) => {
+			if (submitting) return cancel();
 			trackSubmissionSubmitted('funding');
 			submitting = true;
+			sendError = '';
 			return async ({ result, update }) => {
 				try {
+					if (result.type === 'error') {
+						sendError =
+							'We could not send this. Check your connection and try again. Nothing you typed has been lost.';
+						return;
+					}
 					if (result.type === 'success') {
 						trackSubmissionCompleted('funding');
 						await update();
 						return;
 					}
-					if (result.type === 'failure') await update();
+					await update();
 				} finally {
 					submitting = false;
 				}
 			};
 		}}
 	>
-		{#if form?.error}
+		<!-- Lets the server refuse a submission whose session ended, instead of saving it without an owner. -->
+		{#if data.user}<input type="hidden" name="signed_in" value="1" />{/if}
+		{#if sendError || form?.error}
 			<div
 				role="alert"
 				aria-live="assertive"
 				class="mb-6 rounded-md border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive"
 			>
-				{form.error}
+				{sendError || form?.error}
 			</div>
 		{/if}
 
 		<!-- Opportunity Details -->
 		<div class="space-y-5 border-b border-[var(--border)] py-8">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Opportunity details</h3>
+			<h2 class="kb-detail-heading">Opportunity details</h2>
 
 			<Field.Field>
 				<Field.Label for="opportunity_name"
@@ -155,24 +169,25 @@
 						class="w-full"
 					/>
 					<datalist id="datalist-organizations">
-						{#each suggestedOrganizations as org}
+						{#each suggestedOrganizations as org (org)}
 							<option value={org}></option>
 						{/each}
 					</datalist>
 				</Field.Content>
 			</Field.Field>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="funding_type">Type</Field.Label>
 					<Field.Content>
 						<input type="hidden" name="funding_type" value={fundingType} />
 						<Select.Root type="single" bind:value={fundingType}>
 							<Select.Trigger class="w-full">
-								{fundingTypeOptions.find((o) => o.value === fundingType)?.label ?? 'Choose type'}
+								{data.choices.classifications.find((o) => o.value === fundingType)?.label ??
+									'Choose type'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each fundingTypeOptions as opt}
+								{#each data.choices.classifications as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -189,7 +204,7 @@
 								{fundingStatusOptions.find((o) => o.value === status)?.label ?? 'Choose status'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each fundingStatusOptions as opt}
+								{#each fundingStatusOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -198,7 +213,7 @@
 				</Field.Field>
 			</div>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="focus">Focus area</Field.Label>
 					<Field.Content>
@@ -208,7 +223,7 @@
 								{fundingFocusOptions.find((o) => o.value === focus)?.label ?? 'Choose focus'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each fundingFocusOptions as opt}
+								{#each fundingFocusOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -222,10 +237,11 @@
 						<input type="hidden" name="geography" value={geography} />
 						<Select.Root type="single" bind:value={geography}>
 							<Select.Trigger class="w-full">
-								{geographyOptions.find((o) => o.value === geography)?.label ?? 'Choose geography'}
+								{data.choices.regions.find((o) => o.value === geography)?.label ??
+									'Choose geography'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each geographyOptions as opt}
+								{#each data.choices.regions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -280,9 +296,9 @@
 		</div>
 
 		<!-- Contact Information -->
-		<div class="-mx-4 mt-2 space-y-5 rounded-lg bg-muted/40 px-4 py-8 sm:-mx-6 sm:px-6">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Your contact information</h3>
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+		<div class="space-y-5 py-8">
+			<h2 class="kb-detail-heading">Your contact information</h2>
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="contact_name"
 						>Your name <span class="text-destructive">*</span></Field.Label
@@ -314,7 +330,7 @@
 					</Field.Content>
 				</Field.Field>
 			</div>
-			<p class="text-xs text-muted-foreground">
+			<p class="text-sm text-[var(--mid)]">
 				Used for moderation and follow-up about this submission. Contact details are not published
 				unless they become part of the approved listing.
 			</p>
@@ -325,7 +341,7 @@
 			<Button type="submit" disabled={submitting} aria-busy={submitting}>
 				{submitting ? 'Submitting…' : 'Submit for review'}
 			</Button>
-			<Button variant="ghost" href="/funding">Cancel</Button>
+			<Button variant="ghost" href={resolve('/funding')}>Cancel</Button>
 		</div>
 	</form>
 </KbFormShell>

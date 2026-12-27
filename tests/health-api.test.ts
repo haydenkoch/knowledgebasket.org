@@ -5,7 +5,7 @@ let server: Awaited<ReturnType<typeof startDevServer>>;
 
 describe('health API schema reporting', () => {
 	beforeAll(async () => {
-		server = await startDevServer(4176, { MEILISEARCH_HOST: '' });
+		server = await startDevServer(4176);
 	});
 
 	afterAll(async () => {

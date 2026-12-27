@@ -1,5 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
+import { emailDeliveryConfigured } from '$lib/server/email';
 import { auth, googleAuthEnabled } from '$lib/server/auth';
 import { APIError } from 'better-auth/api';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
@@ -63,6 +64,14 @@ export const actions: Actions = {
 			return fail(400, { errors: errors as Record<string, string>, fields: { name, email } });
 		}
 
+		// Without mail nobody can verify, so do not create an account that cannot be used.
+		if (!emailDeliveryConfigured()) {
+			return fail(503, {
+				message: "We can't send email right now. Please try again in a few minutes.",
+				fields: { name, email }
+			});
+		}
+
 		try {
 			await auth.api.signUpEmail({
 				body: {
@@ -74,17 +83,23 @@ export const actions: Actions = {
 			});
 		} catch (error) {
 			if (error instanceof APIError) {
-				const msg = error.message || 'Registration failed.';
-				if (msg.toLowerCase().includes('email')) {
+				const code = (error.body as { code?: string } | undefined)?.code ?? '';
+				const emailError =
+					code === 'INVALID_EMAIL'
+						? 'Please enter a valid email address.'
+						: code.startsWith('USER_ALREADY_EXISTS')
+							? 'An account with this email already exists.'
+							: null;
+				if (emailError) {
 					return fail(400, {
-						errors: { email: 'An account with this email already exists.' } as Record<
-							string,
-							string
-						>,
+						errors: { email: emailError } as Record<string, string>,
 						fields: { name, email }
 					});
 				}
-				return fail(400, { message: msg, fields: { name, email } });
+				return fail(400, {
+					message: error.message || 'Registration failed.',
+					fields: { name, email }
+				});
 			}
 			return fail(500, {
 				message: 'Something went wrong. Please try again.',

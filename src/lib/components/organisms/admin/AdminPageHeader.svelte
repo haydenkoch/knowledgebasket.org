@@ -2,47 +2,73 @@
 	import type { Snippet } from 'svelte';
 
 	interface Props {
-		eyebrow?: string;
 		title: string;
+		/** How many the page lists, shown as `ListToolbar` shows it. */
+		count?: number;
+		sticky?: boolean;
 		description?: string;
 		actions?: Snippet;
 		meta?: Snippet;
+		/** Whether the record on screen is saved. On a phone it sits under the name, so nothing jumps. */
+		standing?: string;
+		/** What went wrong with the last save. It stays until the next edit. */
+		problem?: Snippet;
 	}
 
-	let { eyebrow, title, description, actions, meta }: Props = $props();
+	let {
+		title,
+		count,
+		sticky = false,
+		description,
+		actions,
+		meta,
+		standing,
+		problem
+	}: Props = $props();
 </script>
 
-<section
+<header
 	data-admin-page-header
-	class="-mx-4 mb-6 overflow-hidden rounded-b-[22px] bg-[linear-gradient(135deg,color-mix(in_srgb,var(--color-lakebed-950)_96%,white),color-mix(in_srgb,var(--color-lakebed-800)_80%,white))] text-white sm:-mx-6"
+	class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 pt-3 sm:items-start {sticky
+		? 'sticky top-12 z-10 border-b bg-white pb-3'
+		: ''}"
 >
-	<div class="grid gap-6 px-5 py-5 sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
-		<div class="space-y-3">
-			{#if eyebrow}
-				<p class="text-[11px] font-bold tracking-[0.16em] text-white/75 uppercase">{eyebrow}</p>
-			{/if}
-			<div class="space-y-2">
-				<h1 class="font-display text-3xl leading-tight font-bold sm:text-[2.4rem]">{title}</h1>
-				{#if description}
-					<p class="max-w-3xl text-sm leading-6 text-white/88 sm:text-[15px]">{description}</p>
-				{/if}
-			</div>
-		</div>
-
-		{#if actions}
-			<div class="flex flex-wrap items-center justify-start gap-2 lg:justify-end">
-				{@render actions()}
+	<div class="min-w-0 flex-auto basis-36 max-sm:contents sm:space-y-1">
+		<h1
+			title={sticky ? title : undefined}
+			class="min-w-0 py-0.5 text-xl leading-7 font-semibold text-[var(--dark)] max-sm:flex-auto max-sm:basis-36 {sticky
+				? 'max-sm:truncate sm:line-clamp-2'
+				: ''}"
+		>
+			{title}
+			{#if count !== undefined}<span class="text-sm font-normal text-[var(--mid)] tabular-nums"
+					>{count}</span
+				>{/if}
+		</h1>
+		{#if description}
+			<p class="max-w-prose text-sm text-[var(--mid)] max-sm:order-last max-sm:w-full">
+				{description}
+			</p>
+		{/if}
+		{#if meta || standing}<span class="order-last -mt-2 w-full sm:hidden"></span>{/if}
+		{#if meta}
+			<div
+				class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-[var(--mid)] max-sm:order-last [&_a]:font-medium [&_a]:text-link [&_a:hover]:text-primary"
+			>
+				{@render meta()}
 			</div>
 		{/if}
 	</div>
 
-	{#if meta}
-		<div
-			class="border-t border-white/12 bg-[color:color-mix(in_srgb,var(--color-lakebed-950)_72%,transparent)] px-5 py-3 sm:px-6"
-		>
-			<div class="flex flex-wrap gap-3 text-sm text-white/88">
-				{@render meta()}
-			</div>
+	{#if standing}<span
+			role="status"
+			class="text-sm text-[var(--mid)] max-sm:order-last max-sm:text-[0.8125rem] sm:leading-8"
+			>{standing}</span
+		>{/if}
+	{#if actions}
+		<div class="flex max-w-full flex-wrap items-center gap-2">
+			{@render actions()}
 		</div>
 	{/if}
-</section>
+	{@render problem?.()}
+</header>

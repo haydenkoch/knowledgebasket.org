@@ -3,10 +3,12 @@ import type { Actions, PageServerLoad } from './$types';
 import { auth } from '$lib/server/auth';
 import { APIError } from 'better-auth/api';
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = async ({ url, request }) => {
 	const token = url.searchParams.get('token');
-	if (!token) throw redirect(302, '/auth/forgot-password');
-	return { token };
+	// Without JavaScript a refused form reloads this page at an address with no token; the
+	// form sends the token back itself, so show its message instead of leaving the page.
+	if (!token && request.method !== 'POST') throw redirect(302, '/auth/forgot-password');
+	return { token: token ?? '' };
 };
 
 export const actions: Actions = {

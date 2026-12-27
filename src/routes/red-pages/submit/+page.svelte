@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
 	import {
@@ -13,12 +14,7 @@
 	import * as Field from '$lib/components/ui/field/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
-	import {
-		redPagesServiceTypeOptions,
-		redPagesAreaOptions,
-		placeholders
-	} from '$lib/data/formSchema';
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import { placeholders } from '$lib/data/formSchema';
 
 	type FormResult = {
 		success?: boolean;
@@ -26,7 +22,7 @@
 		error?: string;
 		values?: Record<string, string>;
 	} | null;
-	let { data } = $props();
+	let { data }: import('./$types').PageProps = $props();
 	let form = $derived(
 		($page as unknown as { form?: FormResult }).form ??
 			(data as { form?: FormResult })?.form ??
@@ -34,6 +30,8 @@
 	);
 	let descriptionHtml = $state('');
 	let submitting = $state(false);
+	// Set when the request itself fails; the form stays on screen with everything typed.
+	let sendError = $state('');
 
 	let serviceType = $state('');
 	let serviceArea = $state('');
@@ -64,6 +62,10 @@
 
 <svelte:head>
 	<title>Add your business | Red Pages | Knowledge Basket</title>
+	<meta
+		name="description"
+		content="List a Native-owned business, artist, or service provider in the Knowledge Basket Red Pages directory."
+	/>
 	<meta name="robots" content="noindex,nofollow" />
 </svelte:head>
 
@@ -72,49 +74,56 @@
 	breadcrumbHref="/red-pages"
 	breadcrumbLabel="Red Pages"
 	pageTitle="Add your business"
-	pageDescription="Native-owned businesses, artists, and organizations: submit your listing for IFS staff review. Listings must be Native/Indigenous-owned or led."
-	noticeLabel="Eligibility"
-	noticeText="Listings must be Native/Indigenous-owned or led. Submissions are reviewed within 3–5 business days."
+	pageDescription="List a Native-owned or Native-led business, artist, or organization."
 	success={successData}
 >
 	{#snippet footerContent()}
 		Listings are free. By submitting you confirm the business is Native/Indigenous-owned or led and
-		agree to the <a href="/terms" class="underline underline-offset-2">Terms of Service</a> and
-		<a href="/privacy" class="underline underline-offset-2">Privacy Policy</a>.
+		agree to the <a href={resolve('/terms')} class="kb-text-link">Terms of Service</a>
+		and
+		<a href={resolve('/privacy')} class="kb-text-link">Privacy Policy</a>.
 	{/snippet}
 	<form
 		method="POST"
-		action="?/default"
-		use:enhance={() => {
+		use:enhance={({ cancel }) => {
+			if (submitting) return cancel();
 			trackSubmissionSubmitted('redpage');
 			submitting = true;
+			sendError = '';
 			return async ({ result, update }) => {
 				try {
+					if (result.type === 'error') {
+						sendError =
+							'We could not send this. Check your connection and try again. Nothing you typed has been lost.';
+						return;
+					}
 					if (result.type === 'success') {
 						trackSubmissionCompleted('redpage');
 						await update();
 						return;
 					}
-					if (result.type === 'failure') await update();
+					await update();
 				} finally {
 					submitting = false;
 				}
 			};
 		}}
 	>
-		{#if form?.error}
+		<!-- Lets the server refuse a submission whose session ended, instead of saving it without an owner. -->
+		{#if data.user}<input type="hidden" name="signed_in" value="1" />{/if}
+		{#if sendError || form?.error}
 			<div
 				role="alert"
 				aria-live="assertive"
 				class="mb-6 rounded-md border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive"
 			>
-				{form.error}
+				{sendError || form?.error}
 			</div>
 		{/if}
 
 		<!-- Business Information -->
 		<div class="space-y-5 border-b border-[var(--border)] py-8">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Business information</h3>
+			<h2 class="kb-detail-heading">Business information</h2>
 
 			<Field.Field>
 				<Field.Label for="business_name"
@@ -150,7 +159,7 @@
 				</Field.Content>
 			</Field.Field>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="service_type"
 						>Service type <span class="text-destructive">*</span></Field.Label
@@ -159,11 +168,11 @@
 						<input type="hidden" name="service_type" value={serviceType} />
 						<Select.Root type="single" bind:value={serviceType}>
 							<Select.Trigger class="w-full">
-								{redPagesServiceTypeOptions.find((o) => o.value === serviceType)?.label ??
+								{data.choices.classifications.find((o) => o.value === serviceType)?.label ??
 									'Choose service type'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each redPagesServiceTypeOptions as opt}
+								{#each data.choices.classifications as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -177,11 +186,11 @@
 						<input type="hidden" name="service_area" value={serviceArea} />
 						<Select.Root type="single" bind:value={serviceArea}>
 							<Select.Trigger class="w-full">
-								{redPagesAreaOptions.find((o) => o.value === serviceArea)?.label ??
+								{data.choices.regions.find((o) => o.value === serviceArea)?.label ??
 									'Choose service area'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each redPagesAreaOptions as opt}
+								{#each data.choices.regions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -222,9 +231,9 @@
 		</div>
 
 		<!-- Contact Information -->
-		<div class="-mx-4 mt-2 space-y-5 rounded-lg bg-muted/40 px-4 py-8 sm:-mx-6 sm:px-6">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Your contact information</h3>
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+		<div class="space-y-5 py-8">
+			<h2 class="kb-detail-heading">Your contact information</h2>
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="contact_name"
 						>Your name <span class="text-destructive">*</span></Field.Label
@@ -272,7 +281,7 @@
 					>Used only by IFS to follow up; not published unless you request it.</Field.Description
 				>
 			</Field.Field>
-			<p class="text-xs text-muted-foreground">
+			<p class="text-sm text-[var(--mid)]">
 				Submission contact details are used for moderation and review communication.
 			</p>
 		</div>
@@ -282,7 +291,7 @@
 			<Button type="submit" disabled={submitting} aria-busy={submitting}>
 				{submitting ? 'Submitting…' : 'Submit for review'}
 			</Button>
-			<Button variant="ghost" href="/red-pages">Cancel</Button>
+			<Button variant="ghost" href={resolve('/red-pages')}>Cancel</Button>
 		</div>
 	</form>
 </KbFormShell>

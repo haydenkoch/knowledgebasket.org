@@ -1,336 +1,284 @@
 <script lang="ts">
-	import AdminPageHeader from '$lib/components/organisms/admin/AdminPageHeader.svelte';
-	import AdminSectionCard from '$lib/components/organisms/admin/AdminSectionCard.svelte';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import * as Alert from '$lib/components/ui/alert/index.js';
-	import { Badge, type BadgeVariant } from '$lib/components/ui/badge/index.js';
+	import { lostText } from '$lib/components/organisms/admin/editor-support';
+	import { enhance } from '$app/forms';
+	import { toast } from 'svelte-sonner';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import { initials, shortDate, timeAgo } from '$lib/admin/labels';
+	import ListToolbar from '$lib/components/organisms/admin/ListToolbar.svelte';
+	import OptionField from '$lib/components/organisms/admin/OptionField.svelte';
+	import Pager from '$lib/components/organisms/admin/Pager.svelte';
+	import StatusBadge from '$lib/components/organisms/admin/StatusBadge.svelte';
+	import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
+	import * as Avatar from '$lib/components/ui/avatar/index.js';
+	import { Button, buttonVariants } from '$lib/components/ui/button/index.js';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
-	import {
-		ShieldAlert,
-		ShieldCheck,
-		Search,
-		KeyRound,
-		Ban,
-		RefreshCcw,
-		Users
-	} from '@lucide/svelte';
+	import { Label } from '$lib/components/ui/label/index.js';
+	import * as Popover from '$lib/components/ui/popover/index.js';
+	import type { PageProps } from './$types';
 
-	let { data, form } = $props();
+	let { data, form }: PageProps = $props();
 
-	function formatDate(value: string | Date | null | undefined) {
-		if (!value) return '—';
-		const date = value instanceof Date ? value : new Date(value);
-		if (Number.isNaN(date.getTime())) return '—';
+	type Person = (typeof data.users)[number];
+	type Task = 'setRole' | 'sendPasswordReset' | 'revokeSessions' | 'ban' | 'unban';
 
-		return new Intl.DateTimeFormat('en-US', {
-			dateStyle: 'medium',
-			timeStyle: 'short'
-		}).format(date);
+	const roles: Record<string, { name: string; can: string }> = {
+		contributor: { name: 'Contributor', can: 'send in listings for review' },
+		moderator: { name: 'Moderator', can: 'review and publish listings and arrange the homepage' },
+		admin: { name: 'Admin', can: 'change all listings, people and settings' }
+	};
+	const roleOf = (person: Person) => person.role ?? 'contributor';
+	const roleName = (role: string) => roles[role]?.name ?? role;
+	const seen = (person: Person) =>
+		person.lastSeen ? `Seen ${timeAgo(person.lastSeen).toLowerCase()}` : 'No recent sign-in';
+
+	let asking = $state.raw<{ task: Task; person: Person; role: string } | null>(null);
+	let open = $state(false);
+	let working = $state(false);
+	let problem = $state('');
+
+	function ask(task: Task, person: Person, role = '') {
+		if (task === 'setRole' && role === roleOf(person)) return;
+		asking = { task, person, role };
+		problem = '';
+		open = true;
 	}
-
-	function roleBadgeVariant(role: string | null | undefined): BadgeVariant {
-		if (role === 'admin') return 'default';
-		if (role === 'moderator') return 'secondary';
-		return 'outline';
-	}
+	const question = $derived.by(() => {
+		if (!asking) return { title: '', body: '', confirm: '', done: '' };
+		const { task, person, role } = asking;
+		const who = person.name || person.email;
+		return {
+			setRole: {
+				title: `Make ${who} ${role === 'admin' ? 'an' : 'a'} ${roleName(role).toLowerCase()}?`,
+				body: `From now on they can ${roles[role]?.can}. They are ${roleOf(person) === 'admin' ? 'an' : 'a'} ${roleName(roleOf(person)).toLowerCase()} today.`,
+				confirm: 'Change role',
+				done: `${who} is now ${role === 'admin' ? 'an' : 'a'} ${roleName(role).toLowerCase()}`
+			},
+			sendPasswordReset: {
+				title: `Send ${who} a password reset?`,
+				body: `We email ${person.email} a link to set a new password.`,
+				confirm: 'Send email',
+				done: `Password reset sent to ${person.email}`
+			},
+			revokeSessions: {
+				title: `Sign ${who} out everywhere?`,
+				body: 'They are signed out on every device and can sign in again.',
+				confirm: 'Sign out',
+				done: `${who} is signed out everywhere`
+			},
+			ban: {
+				title: `Disable the account of ${who}?`,
+				body: 'They are signed out and cannot sign in for the time you choose. Their listings and data stay. To have their data deleted, they first delete the account themselves, under Privacy & data in their account.',
+				confirm: 'Disable account',
+				done: `The account of ${who} is disabled`
+			},
+			unban: {
+				title: `Restore access for ${who}?`,
+				body: `They can sign in again right away.${person.banReason && person.banReason !== 'No reason' ? ` The account was disabled for this reason: ${person.banReason}` : ''}`,
+				confirm: 'Restore access',
+				done: `${who} can sign in again`
+			}
+		}[task];
+	});
 </script>
 
-<svelte:head>
-	<title>Users | KB Admin</title>
-</svelte:head>
+{#snippet standing(person: (typeof data.users)[number], unverified = 'Email not verified')}
+	{#if person.banned}
+		<StatusBadge
+			tone="bad"
+			label={person.banExpires ? `Disabled until ${shortDate(person.banExpires)}` : 'Disabled'}
+		/>
+	{:else if !person.emailVerified}
+		<StatusBadge tone="warn" label={unverified} />
+	{/if}
+{/snippet}
 
-<AdminPageHeader
-	eyebrow="Administration"
-	title="User management"
-	description="Manage site-wide permissions, send password reset links, revoke sessions, and disable or restore accounts."
->
-	{#snippet meta()}
-		<span>{data.total} total users</span>
-		<span>{data.adminCount} admins in current scope</span>
-		<span>{data.bannedCount} disabled accounts in current scope</span>
-	{/snippet}
-</AdminPageHeader>
+<svelte:head><title>Users | KB Admin</title></svelte:head>
 
-<div class="space-y-6 pb-8">
-	{#if form?.error}
-		<Alert.Root variant="destructive">
-			<Alert.Title>Action failed</Alert.Title>
-			<Alert.Description>{form.error}</Alert.Description>
-		</Alert.Root>
-	{:else if form?.success}
-		<Alert.Root>
-			<Alert.Title>Update complete</Alert.Title>
-			<Alert.Description>{form.success}</Alert.Description>
-		</Alert.Root>
+<div class="space-y-3 pt-0 pb-8">
+	<ListToolbar title="Users" count={data.total} search={data.search} searchLabel="Search users">
+		{#snippet actions()}
+			<Popover.Root>
+				<Popover.Trigger class={buttonVariants({ size: 'sm', variant: 'outline' })}
+					>How to add staff</Popover.Trigger
+				>
+				<Popover.Content align="end" class="w-80 space-y-2 text-sm">
+					<p>Ask new staff to sign up. Then find them here and choose their role.</p>
+					<p>To invite someone to an organization, ask its owner to use the Team page.</p>
+				</Popover.Content>
+			</Popover.Root>
+		{/snippet}
+	</ListToolbar>
+	{#if form?.error && !open}
+		<p role="alert" class="text-sm text-destructive">{form.error}</p>
 	{/if}
 
-	<section class="grid gap-4 md:grid-cols-3">
-		<div class="rounded-2xl border border-[color:var(--rule)] bg-white/92 p-4 shadow-[var(--sh)]">
-			<div class="flex items-center gap-3">
-				<div class="rounded-2xl bg-[color:var(--color-alpine-snow-100)] p-3 text-[var(--dark)]">
-					<Users class="h-5 w-5" />
-				</div>
-				<div>
-					<p class="text-xs font-semibold tracking-[0.12em] text-[var(--mid)] uppercase">
-						Directory
-					</p>
-					<p class="text-2xl font-semibold text-[var(--dark)]">{data.total}</p>
-				</div>
-			</div>
-			<p class="mt-3 text-sm text-[var(--mid)]">
-				Showing {data.rangeStart} to {data.rangeEnd} on this page.
-			</p>
-		</div>
-
-		<div class="rounded-2xl border border-[color:var(--rule)] bg-white/92 p-4 shadow-[var(--sh)]">
-			<div class="flex items-center gap-3">
-				<div class="rounded-2xl bg-[color:var(--color-alpine-snow-100)] p-3 text-[var(--dark)]">
-					<ShieldCheck class="h-5 w-5" />
-				</div>
-				<div>
-					<p class="text-xs font-semibold tracking-[0.12em] text-[var(--mid)] uppercase">Admins</p>
-					<p class="text-2xl font-semibold text-[var(--dark)]">{data.adminCount}</p>
-				</div>
-			</div>
-			<p class="mt-3 text-sm text-[var(--mid)]">
-				Site admins can access this workspace and manage other users.
-			</p>
-		</div>
-
-		<div class="rounded-2xl border border-[color:var(--rule)] bg-white/92 p-4 shadow-[var(--sh)]">
-			<div class="flex items-center gap-3">
-				<div
-					class="rounded-2xl bg-[color:color-mix(in_srgb,var(--color-ember-500)_12%,white)] p-3 text-[var(--color-ember-700)]"
-				>
-					<ShieldAlert class="h-5 w-5" />
-				</div>
-				<div>
-					<p class="text-xs font-semibold tracking-[0.12em] text-[var(--mid)] uppercase">
-						Disabled
-					</p>
-					<p class="text-2xl font-semibold text-[var(--dark)]">{data.bannedCount}</p>
-				</div>
-			</div>
-			<p class="mt-3 text-sm text-[var(--mid)]">
-				Banned accounts are signed out immediately and blocked from creating new sessions.
-			</p>
-		</div>
-	</section>
-
-	<AdminSectionCard
-		title="Browse users"
-		description="Search by name or email, then manage permissions and account access without leaving the admin workspace."
-	>
-		<div class="space-y-5 p-4 sm:p-5">
-			<form method="GET" class="flex flex-col gap-3 md:flex-row md:items-center">
-				<div class="relative flex-1">
-					<Search
-						class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-					/>
-					<Input name="q" value={data.search} placeholder="Search by name or email" class="pl-9" />
-				</div>
-				<Button type="submit">Search</Button>
-				<Button href="/admin/users" type="button" variant="ghost">Clear</Button>
-			</form>
-
-			{#if data.users.length === 0}
-				<div
-					class="rounded-2xl border border-dashed border-[color:var(--rule)] bg-[var(--color-alpine-snow-50)] p-8 text-center"
-				>
-					<p class="text-base font-medium text-[var(--dark)]">No users matched that search.</p>
-					<p class="mt-2 text-sm text-[var(--mid)]">
-						Try a different email fragment, a first name, or clear the current filter.
+	<ul class="divide-y {data.users.length ? 'border-y' : ''}">
+		{#each data.users as person (person.id)}
+			{@const self = person.id === data.currentAdminId}
+			<li class="flex min-h-14 items-center gap-3 py-2 text-sm">
+				<Avatar.Root class="size-9">
+					{#if person.image}<Avatar.Image src={person.image} alt="" />{/if}
+					<Avatar.Fallback class="text-[0.8125rem] font-medium">{initials(person)}</Avatar.Fallback>
+				</Avatar.Root>
+				<div class="min-w-0 flex-1">
+					<h2 class="truncate text-sm font-medium text-[var(--dark)]">
+						{person.name || person.email}{#if self}<span
+								class="ml-1.5 font-normal text-[var(--mid)]">You</span
+							>{/if}
+					</h2>
+					<p class="flex items-center gap-2 text-[0.8125rem] text-[var(--mid)]">
+						<span class="contents sm:hidden">{@render standing(person, 'Not verified')}</span>
+						<span class="truncate">{person.email}</span>
 					</p>
 				</div>
-			{:else}
-				<div class="space-y-4">
-					{#each data.users as managedUser}
-						{@const isCurrentAdmin = managedUser.id === data.currentAdminId}
-						<div
-							class="rounded-2xl border border-[color:var(--rule)] bg-white/95 shadow-[var(--sh)]"
-						>
-							<div
-								class="flex flex-col gap-4 border-b border-[color:var(--rule)] px-4 py-4 lg:flex-row lg:items-start lg:justify-between"
+				<div class="flex shrink-0 items-center text-[0.8125rem] text-[var(--mid)] sm:gap-4">
+					<span class="hidden sm:contents">{@render standing(person)}</span>
+					<div class="sm:w-32">
+						{#if self}
+							<span class="flex h-8 items-center px-2 text-sm text-[var(--dark)]"
+								>{roleName(roleOf(person))}</span
 							>
-								<div class="min-w-0 space-y-2">
-									<div class="flex flex-wrap items-center gap-2">
-										<h2 class="text-lg font-semibold text-[var(--dark)]">
-											{managedUser.name}
-										</h2>
-										{#if isCurrentAdmin}
-											<Badge variant="secondary">You</Badge>
-										{/if}
-										<Badge variant={roleBadgeVariant(managedUser.role)}>
-											{managedUser.role ?? 'contributor'}
-										</Badge>
-										{#if managedUser.banned}
-											<Badge variant="destructive">Disabled</Badge>
-										{:else}
-											<Badge variant="outline">Active</Badge>
-										{/if}
-										{#if managedUser.emailVerified}
-											<Badge variant="outline">Verified</Badge>
-										{/if}
-									</div>
-									<p class="text-sm text-[var(--mid)]">{managedUser.email}</p>
-									<div class="flex flex-wrap gap-x-5 gap-y-1 text-xs text-[var(--mid)]">
-										<span>Created {formatDate(managedUser.createdAt)}</span>
-										<span>Updated {formatDate(managedUser.updatedAt)}</span>
-										{#if managedUser.banExpires}
-											<span>Disabled until {formatDate(managedUser.banExpires)}</span>
-										{/if}
-									</div>
-									{#if managedUser.banned && managedUser.banReason}
-										<p class="text-sm text-[var(--dark)]">
-											<span class="font-medium">Reason:</span>
-											{managedUser.banReason}
-										</p>
-									{/if}
-								</div>
-							</div>
-
-							<div class="grid gap-4 px-4 py-4 lg:grid-cols-2 xl:grid-cols-4">
-								<form
-									method="POST"
-									action="?/setRole"
-									class="rounded-2xl border border-[color:var(--rule)] p-4"
+						{:else}
+							<DropdownMenu.Root>
+								<DropdownMenu.Trigger
+									aria-label="Role of {person.name || person.email}, {roleName(roleOf(person))}"
+									class="flex h-8 items-center gap-1 rounded-md px-2 text-sm text-[var(--dark)] hover:bg-accent"
+									>{roleName(roleOf(person))}<ChevronDown
+										aria-hidden="true"
+										class="size-3.5 text-[var(--mid)]"
+									/></DropdownMenu.Trigger
 								>
-									<input type="hidden" name="userId" value={managedUser.id} />
-									<p class="mb-3 text-sm font-semibold text-[var(--dark)]">Permissions</p>
-									<div class="space-y-3">
-										<select
-											name="role"
-											value={managedUser.role ?? 'contributor'}
-											disabled={isCurrentAdmin}
-											class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-										>
-											<option value="contributor">Contributor</option>
-											<option value="moderator">Moderator</option>
-											<option value="admin">Admin</option>
-										</select>
-										<Button type="submit" class="w-full" disabled={isCurrentAdmin}>
-											Save role
-										</Button>
-										{#if isCurrentAdmin}
-											<p class="text-xs text-[var(--mid)]">
-												Your own admin role is locked from this screen.
-											</p>
-										{/if}
-									</div>
-								</form>
-
-								<form
-									method="POST"
-									action="?/sendPasswordReset"
-									class="rounded-2xl border border-[color:var(--rule)] p-4"
-								>
-									<input type="hidden" name="email" value={managedUser.email} />
-									<p class="mb-3 text-sm font-semibold text-[var(--dark)]">Password reset</p>
-									<p class="mb-3 text-sm text-[var(--mid)]">
-										Send the standard reset email flow to this user.
-									</p>
-									<Button type="submit" class="w-full" variant="outline">
-										<KeyRound class="mr-2 h-4 w-4" />
-										Send reset email
-									</Button>
-								</form>
-
-								<form
-									method="POST"
-									action="?/revokeSessions"
-									class="rounded-2xl border border-[color:var(--rule)] p-4"
-								>
-									<input type="hidden" name="userId" value={managedUser.id} />
-									<p class="mb-3 text-sm font-semibold text-[var(--dark)]">Sessions</p>
-									<p class="mb-3 text-sm text-[var(--mid)]">
-										Force re-authentication across every active session for this account.
-									</p>
-									<Button type="submit" class="w-full" variant="outline" disabled={isCurrentAdmin}>
-										<RefreshCcw class="mr-2 h-4 w-4" />
-										Revoke all sessions
-									</Button>
-								</form>
-
-								<form
-									method="POST"
-									action={managedUser.banned ? '?/unban' : '?/ban'}
-									class="rounded-2xl border border-[color:var(--rule)] p-4"
-								>
-									<input type="hidden" name="userId" value={managedUser.id} />
-									<p class="mb-3 text-sm font-semibold text-[var(--dark)]">Access status</p>
-									{#if managedUser.banned}
-										<p class="mb-3 text-sm text-[var(--mid)]">
-											Restore access so this account can sign back in again.
-										</p>
-										<Button type="submit" class="w-full">
-											<ShieldCheck class="mr-2 h-4 w-4" />
-											Restore access
-										</Button>
-									{:else}
-										<div class="space-y-3">
-											<Input name="banReason" placeholder="Optional reason shown to staff" />
-											<select
-												name="banDuration"
-												class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+								<DropdownMenu.Content align="start" class="w-64">
+									<DropdownMenu.RadioGroup
+										value={roleOf(person)}
+										onValueChange={(role) => ask('setRole', person, role)}
+									>
+										{#each Object.entries(roles) as [role, { name, can }] (role)}
+											<DropdownMenu.RadioItem value={role}
+												><span
+													>{name}<span class="block text-[0.8125rem] text-[var(--mid)]"
+														>Can {can}</span
+													></span
+												></DropdownMenu.RadioItem
 											>
-												<option value="">Disable until manually restored</option>
-												<option value="86400">Disable for 1 day</option>
-												<option value="604800">Disable for 7 days</option>
-												<option value="2592000">Disable for 30 days</option>
-											</select>
-											<Button
-												type="submit"
-												class="w-full"
-												variant="destructive"
-												disabled={isCurrentAdmin}
-											>
-												<Ban class="mr-2 h-4 w-4" />
-												Disable account
-											</Button>
-										</div>
-									{/if}
-								</form>
-							</div>
-						</div>
-					{/each}
-				</div>
-			{/if}
-
-			{#if data.totalPages > 1}
-				<div
-					class="flex flex-col gap-3 border-t border-[color:var(--rule)] pt-4 sm:flex-row sm:items-center sm:justify-between"
-				>
-					<p class="text-sm text-[var(--mid)]">
-						Page {data.page} of {data.totalPages}
-					</p>
-					<div class="flex items-center gap-2">
-						<Button
-							href={data.page > 1
-								? `/admin/users?${new URLSearchParams({
-										...(data.search ? { q: data.search } : {}),
-										page: String(data.page - 1)
-									}).toString()}`
-								: undefined}
-							variant="outline"
-							disabled={data.page <= 1}
-						>
-							Previous
-						</Button>
-						<Button
-							href={data.page < data.totalPages
-								? `/admin/users?${new URLSearchParams({
-										...(data.search ? { q: data.search } : {}),
-										page: String(data.page + 1)
-									}).toString()}`
-								: undefined}
-							variant="outline"
-							disabled={data.page >= data.totalPages}
-						>
-							Next
-						</Button>
+										{/each}
+									</DropdownMenu.RadioGroup>
+								</DropdownMenu.Content>
+							</DropdownMenu.Root>
+						{/if}
 					</div>
+					<span class="max-lg:hidden lg:w-28">{seen(person)}</span>
 				</div>
-			{/if}
-		</div>
-	</AdminSectionCard>
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger
+						aria-label="More actions for {person.name || person.email}"
+						class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+						><Ellipsis class="size-4" /></DropdownMenu.Trigger
+					>
+					<DropdownMenu.Content align="end" class="w-60">
+						<DropdownMenu.Item onSelect={() => ask('sendPasswordReset', person)}
+							>Send password reset…</DropdownMenu.Item
+						>
+						<DropdownMenu.Item disabled={self} onSelect={() => ask('revokeSessions', person)}
+							>Sign out everywhere…</DropdownMenu.Item
+						>
+						{#if person.banned}
+							<DropdownMenu.Item onSelect={() => ask('unban', person)}
+								>Restore access…</DropdownMenu.Item
+							>
+						{:else}
+							<DropdownMenu.Item disabled={self} onSelect={() => ask('ban', person)}
+								>Disable account…</DropdownMenu.Item
+							>
+						{/if}
+						<DropdownMenu.Separator />
+						<p class="px-2 py-1.5 text-xs wrap-anywhere text-[var(--mid)]">
+							{#if person.banned && person.banReason}Disabled for: {person.banReason}<br />{/if}
+							{#if person.banned && !person.emailVerified}Email not verified<br />{/if}
+							<span class="lg:hidden">{seen(person)}<br /></span>
+							Joined {shortDate(person.createdAt)}<br />Updated {shortDate(person.updatedAt)}
+						</p>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</li>
+		{:else}
+			<li class="py-10 text-center text-sm text-[var(--mid)]">
+				No users found. <a class="font-medium text-link" href="/admin/users">Show all users</a>
+			</li>
+		{/each}
+	</ul>
+	<Pager total={data.total} current={data.page} pageSize={data.pageSize} />
 </div>
+
+<AlertDialog.Root bind:open>
+	<AlertDialog.Content busy={working}>
+		{#if asking}
+			<form
+				method="POST"
+				action="?/{asking.task}"
+				class="grid gap-4"
+				use:enhance={({ cancel }) => {
+					if (working) return cancel();
+					working = true;
+					problem = '';
+					return async ({ result, update }) => {
+						try {
+							if (result.type === 'success') {
+								const { done } = question;
+								await update();
+								open = false;
+								toast.success(done);
+							} else if (result.type === 'failure') {
+								problem = String(result.data?.error ?? 'That did not work. Try again.');
+							} else if (result.type === 'error') {
+								problem = lostText(result);
+							} else await update();
+						} finally {
+							// Not before the page is up to date, or the question could be sent twice.
+							working = false;
+						}
+					};
+				}}
+			>
+				<AlertDialog.Header>
+					<AlertDialog.Title>{question.title}</AlertDialog.Title>
+					<AlertDialog.Description>{question.body}</AlertDialog.Description>
+				</AlertDialog.Header>
+				{#if asking.task === 'sendPasswordReset'}
+					<input type="hidden" name="email" value={asking.person.email} />
+				{:else}
+					<input type="hidden" name="userId" value={asking.person.id} />
+				{/if}
+				{#if asking.task === 'setRole'}
+					<input type="hidden" name="role" value={asking.role} />
+				{:else if asking.task === 'ban'}
+					<OptionField
+						name="banDuration"
+						label="For how long"
+						empty="Until someone restores it"
+						options={[
+							{ value: '86400', label: '1 day' },
+							{ value: '604800', label: '7 days' },
+							{ value: '2592000', label: '30 days' }
+						]}
+					/>
+					<div class="space-y-1">
+						<Label for="ban-reason">Reason, shown to staff (optional)</Label>
+						<Input id="ban-reason" name="banReason" />
+					</div>
+				{/if}
+				{#if problem}<p role="alert" class="text-sm text-destructive">{problem}</p>{/if}
+				<AlertDialog.Footer>
+					<AlertDialog.Cancel type="button">Cancel</AlertDialog.Cancel>
+					<Button
+						type="submit"
+						aria-disabled={working}
+						variant={asking.task === 'ban' ? 'destructive' : 'default'}>{question.confirm}</Button
+					>
+				</AlertDialog.Footer>
+			</form>
+		{/if}
+	</AlertDialog.Content>
+</AlertDialog.Root>

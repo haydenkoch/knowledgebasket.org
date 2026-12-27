@@ -16,12 +16,9 @@ try {
 		[
 			'Curated funding sync complete.',
 			`Created: ${summary.created}`,
-			`Updated: ${summary.updated}`,
+			`Already here, left as they are: ${summary.kept}`,
 			`Deleted legacy rows: ${summary.deleted}`,
-			`Published curated records: ${summary.total}`,
-			summary.searchIndexed
-				? `Funding search index rebuilt: ${summary.indexedCount} published records`
-				: 'Funding search index rebuild skipped: Meilisearch not configured'
+			`Curated records: ${summary.total}`
 		].join('\n')
 	);
 

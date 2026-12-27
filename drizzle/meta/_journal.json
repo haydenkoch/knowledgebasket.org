@@ -15,6 +15,27 @@
       "when": 1797025657004,
       "tag": "0001_content_expiry",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797027363361,
+      "tag": "0002_pipeline_trust",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797838893929,
+      "tag": "0003_invite_invitee",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798138923519,
+      "tag": "0004_join_duplicate_labels",
+      "breakpoints": true
     }
   ]
 }

@@ -1,48 +1,46 @@
+import { loadedRevision } from '$lib/server/edit-revision';
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
+import { publicationIssue, moderationResult } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
+import { storeCoverPicture, validateCoverPicture } from '$lib/server/editor-image';
 import type { Actions, PageServerLoad } from './$types';
 import { error, fail, redirect } from '@sveltejs/kit';
 import {
-	approveBusiness,
 	deleteBusiness,
 	getBusinessById,
 	rejectBusiness,
 	updateBusiness
 } from '$lib/server/red-pages';
-import { getAllOrganizations } from '$lib/server/organizations';
+import { getOrganizationChoices } from '$lib/server/organizations';
 import {
 	parseString,
 	nullableString,
+	linesOrNull,
 	parseList,
+	parseSocialLinks,
 	normalizeStatus,
 	validateRequired,
 	validateHttpUrl,
-	buildModerationFields
+	buildModerationFields,
+	detailsCanWait
 } from '$lib/server/admin-content';
 import { extractSubmissionContactFromNotes } from '$lib/server/submission-notes';
+import { adminActions, adminLoad } from '$lib/server/access-control';
 
-function parseSocialLinks(formData: FormData, key: string) {
-	const value = parseString(formData, key);
-	if (!value) return {};
-	return Object.fromEntries(
-		value
-			.split(/\r?\n/)
-			.map((line) => line.trim())
-			.filter(Boolean)
-			.map((line) => {
-				const [platform, ...rest] = line.split(':');
-				return [platform.trim().toLowerCase(), rest.join(':').trim()];
-			})
-			.filter(([platform, url]) => platform && url)
-	);
-}
-
-export const load: PageServerLoad = async ({ params }) => {
-	const [business, organizations] = await Promise.all([
+export const load: PageServerLoad = adminLoad(async ({ params }) => {
+	const [business, organizations, options] = await Promise.all([
 		getBusinessById(params.id),
-		getAllOrganizations()
+		getOrganizationChoices(),
+		getAllOptions()
 	]);
 	if (!business) throw error(404, 'Listing not found');
 	const submissionContact = extractSubmissionContactFromNotes(business.adminNotes);
 	return {
+		choices: listingChoices('red-pages', options, {
+			region: business.region ?? business.serviceArea,
+			primary: business.serviceType,
+			additional: business.serviceTypes
+		}),
 		business,
 		submissionContext: {
 			createdAt: business.createdAt ?? null,
@@ -52,36 +50,27 @@ export const load: PageServerLoad = async ({ params }) => {
 			contactEmail: business.email ?? submissionContact.email ?? null,
 			contactPhone: business.phone ?? submissionContact.phone ?? null
 		},
-		organizations: organizations.map((organization) => ({
-			id: organization.id,
-			name: organization.name
-		}))
+		organizations
 	};
-};
+});
 
-export const actions: Actions = {
+export const actions: Actions = adminActions({
 	update: async ({ params, request, locals }) => {
 		const formData = await request.formData();
 		const name = parseString(formData, 'name');
 		const tribalAffiliation = parseString(formData, 'tribalAffiliation');
 		const issues: string[] = [];
-		validateRequired(issues, name, 'Business name is required');
-		validateRequired(issues, tribalAffiliation, 'Tribal affiliation is required');
+		validateRequired(issues, name, 'Add the business name.');
+		if (!detailsCanWait(formData))
+			validateRequired(issues, tribalAffiliation, 'Add the Tribal affiliation.');
 		validateHttpUrl(
 			issues,
 			nullableString(formData, 'website'),
-			'Website must be a valid http or https URL.'
+			'Check the website link. It should start with https://'
 		);
-		validateHttpUrl(
-			issues,
-			nullableString(formData, 'logoUrl'),
-			'Logo URL must be a valid http or https URL.'
-		);
-		validateHttpUrl(
-			issues,
-			nullableString(formData, 'imageUrl'),
-			'Image URL must be a valid http or https URL.'
-		);
+		const socialLinks = parseSocialLinks(issues, formData, 'socialLinks');
+		validateCoverPicture(issues, formData, 'logoUrl');
+		validateCoverPicture(issues, formData);
 		const imageUrlsRaw = (formData.get('imageUrls') as string) ?? '';
 		const imageUrls = imageUrlsRaw
 			? imageUrlsRaw
@@ -90,6 +79,10 @@ export const actions: Actions = {
 					.filter(Boolean)
 			: [];
 		if (issues.length > 0) return fail(400, { error: issues[0], issues });
+		const pictureProblem =
+			(await storeCoverPicture(formData, 'red-pages', 'logoUrl')) ??
+			(await storeCoverPicture(formData, 'red-pages'));
+		if (pictureProblem) return fail(400, { error: pictureProblem });
 
 		const current = await getBusinessById(params.id);
 		if (!current) return fail(404, { error: 'Listing not found' });
@@ -108,7 +101,7 @@ export const actions: Actions = {
 		const becomingVerified = verified && !current.verified;
 
 		const serviceArea = nullableString(formData, 'serviceArea');
-		await updateBusiness(params.id, {
+		const changes = {
 			name,
 			slug: nullableString(formData, 'slug') ?? current.slug ?? undefined,
 			description: nullableString(formData, 'description'),
@@ -116,11 +109,13 @@ export const actions: Actions = {
 			ownerName: nullableString(formData, 'ownerName'),
 			serviceType: nullableString(formData, 'serviceType'),
 			serviceTypes: parseList(formData, 'serviceTypes'),
-			serviceArea,
+			// Older listings hold a fuller area that the editor doesn't show. Untouched, it stays.
+			serviceArea:
+				serviceArea && serviceArea === current.region ? current.serviceArea : serviceArea,
 			tags: parseList(formData, 'tags'),
-			tribalAffiliation,
-			tribalAffiliations: parseList(formData, 'tribalAffiliations') ?? [tribalAffiliation],
-			ownershipIdentity: parseList(formData, 'ownershipIdentity'),
+			tribalAffiliation: tribalAffiliation || null,
+			tribalAffiliations: linesOrNull(formData, 'tribalAffiliations'),
+			ownershipIdentity: linesOrNull(formData, 'ownershipIdentity'),
 			website: nullableString(formData, 'website'),
 			email: nullableString(formData, 'email'),
 			phone: nullableString(formData, 'phone'),
@@ -128,12 +123,13 @@ export const actions: Actions = {
 			city: nullableString(formData, 'city'),
 			state: nullableString(formData, 'state'),
 			zip: nullableString(formData, 'zip'),
-			region: nullableString(formData, 'region') ?? serviceArea,
+			// The public site shows and filters by region, so it always follows the service area.
+			region: serviceArea,
 			logoUrl: nullableString(formData, 'logoUrl'),
 			imageUrl: nullableString(formData, 'imageUrl'),
 			imageUrls: imageUrls.length > 0 ? imageUrls : null,
-			certifications: parseList(formData, 'certifications'),
-			socialLinks: parseSocialLinks(formData, 'socialLinks'),
+			certifications: linesOrNull(formData, 'certifications'),
+			socialLinks,
 			adminNotes: nullableString(formData, 'adminNotes'),
 			featured: formData.has('featured'),
 			unlisted: formData.has('unlisted'),
@@ -146,22 +142,30 @@ export const actions: Actions = {
 						: null
 				: null,
 			...moderationFields
+		};
+		if (status === 'published' && (current.status !== 'published' || !changes.unlisted)) {
+			const issue = publicationIssue({ ...changes, kind: 'red-pages' });
+			if (issue) return fail(400, { error: issue });
+		}
+		const saved = await updateBusiness(params.id, changes, undefined, {
+			status: current.status,
+			updatedAt: loadedRevision(formData)
 		});
+		if (!saved)
+			return fail(409, {
+				error: 'This was saved somewhere else first. Copy your changes before you reload.'
+			});
 
-		return { success: true };
-	},
-	approve: async ({ params, locals }) => {
-		await approveBusiness(params.id, locals.user!.id);
+		await notifyDecision(current, status);
 		return { success: true };
 	},
 	reject: async ({ params, request, locals }) => {
 		const formData = await request.formData();
 		const reason = formData.get('reason') as string | null;
-		await rejectBusiness(params.id, locals.user!.id, reason ?? undefined);
-		return { success: true };
+		return moderationResult(rejectBusiness(params.id, locals.user!.id, reason ?? undefined));
 	},
 	delete: async ({ params }) => {
 		await deleteBusiness(params.id);
 		throw redirect(303, '/admin/red-pages');
 	}
-};
+});

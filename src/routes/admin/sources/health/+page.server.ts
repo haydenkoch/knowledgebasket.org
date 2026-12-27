@@ -1,30 +1,26 @@
 import type { Actions, PageServerLoad } from './$types';
 import { fail } from '@sveltejs/kit';
-import { desc, eq, sql } from 'drizzle-orm';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { importBatches, importedCandidates, sourceFetchLog, sources } from '$lib/server/db/schema';
 import {
 	countDueSources,
-	getLatestSchedulerRunSummary,
-	runDueSources,
-	runSourceNow
-} from '$lib/server/ingestion/scheduler';
+	getLatestSchedulerRunSummary
+} from '$lib/server/ingestion/status-queries';
+import { INGESTION_UNAVAILABLE, ingestion } from '$lib/server/ingestion/client';
 import { getSourceRunHealthMetrics } from '$lib/server/ingestion/source-runs';
-import { validateSourceConfig } from '$lib/server/ingestion/validation';
-import { getRecentFailures, getFetchLogSummary } from '$lib/server/source-fetch-log';
-import { getSourceHealthSummary, getSourcesForAdmin } from '$lib/server/sources';
+import { getRecentFailures } from '$lib/server/source-fetch-log';
+import { listSources } from '$lib/server/admin-source-pages';
+import { getSourcesForAdmin } from '$lib/server/sources';
+import { adminActions, adminLoad } from '$lib/server/access-control';
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = adminLoad(async () => {
+	const duplicateHeavyRows = getDuplicateHeavySources();
+	const lowYieldRows = getLowYieldSources();
 	const [
-		summary,
-		fetchSummary,
+		all,
 		dueNowCount,
 		latestSchedulerRun,
-		stale,
-		broken,
-		authRequired,
-		degraded,
-		quarantined,
 		recentFailures,
 		adapterStats,
 		duplicateHeavy,
@@ -36,37 +32,28 @@ export const load: PageServerLoad = async () => {
 		needsCuration,
 		runHealthMetrics
 	] = await Promise.all([
-		getSourceHealthSummary(),
-		getFetchLogSummary(),
+		listSources(),
 		countDueSources(),
 		getLatestSchedulerRunSummary(),
-		getSourcesForAdmin({ healthStatus: 'stale', limit: 10, sort: 'checked' }),
-		getSourcesForAdmin({ healthStatus: 'broken', limit: 10, sort: 'checked' }),
-		getSourcesForAdmin({ healthStatus: 'auth_required', limit: 10, sort: 'checked' }),
-		getSourcesForAdmin({ healthStatus: 'degraded', limit: 10, sort: 'checked' }),
-		getSourcesForAdmin({ quarantined: true, limit: 10, sort: 'checked' }),
 		getRecentFailures(15),
 		getAdapterStats(),
-		getDuplicateHeavySources(),
-		getLowYieldSources(),
+		duplicateHeavyRows,
+		lowYieldRows,
 		getUpdateHeavySources(),
 		getApprovalRates(),
 		getRecentSchedulerRuns(),
 		getRepeatedErrors(),
-		getNeedsCurationSources(),
+		getNeedsCurationSources(duplicateHeavyRows, lowYieldRows),
 		getSourceRunHealthMetrics()
 	]);
+	const attention = all.filter(({ state }) => state.problem);
+	const listed = new Set(attention.map(({ id }) => id));
 
 	return {
-		summary,
-		fetchSummary,
+		attention,
+		anySource: all.length > 0,
 		dueNowCount,
 		latestSchedulerRun,
-		stale: stale.items,
-		broken: broken.items,
-		authRequired: authRequired.items,
-		degraded: degraded.items,
-		quarantined: quarantined.items,
 		recentFailures,
 		adapterStats,
 		duplicateHeavy,
@@ -75,23 +62,25 @@ export const load: PageServerLoad = async () => {
 		approvalRates,
 		recentSchedulerRuns,
 		repeatedErrors,
-		needsCuration,
+		// Sources in the list above already say what is wrong.
+		tidy: needsCuration.rows.filter(({ sourceId }) => !listed.has(sourceId)),
+		ingestionUnavailable: needsCuration.validated ? null : INGESTION_UNAVAILABLE,
 		runHealthMetrics
 	};
-};
+});
 
-export const actions: Actions = {
+function ingestionFailure(error: unknown) {
+	console.error('[admin/sources/health] ingestion Worker call failed', error);
+	return fail(503, { error: INGESTION_UNAVAILABLE });
+}
+
+export const actions: Actions = adminActions({
 	runDueNow: async ({ locals }) => {
 		try {
-			const runResult = await runDueSources({
-				trigger: 'scheduler',
-				triggeredBy: locals.user?.id ?? null
-			});
+			const runResult = await ingestion().runDue(locals.user?.id ?? null);
 			return { success: true, runResult };
 		} catch (error) {
-			return fail(400, {
-				error: error instanceof Error ? error.message : 'Failed to run due sources'
-			});
+			return ingestionFailure(error);
 		}
 	},
 	retrySource: async ({ request, locals }) => {
@@ -99,18 +88,17 @@ export const actions: Actions = {
 		const sourceId = (formData.get('sourceId') as string | null)?.trim();
 		if (!sourceId) return fail(400, { error: 'Source ID is required' });
 
+		let retryResult;
 		try {
-			const retryResult = await runSourceNow(sourceId, 'admin_retry', {
-				triggeredBy: locals.user?.id ?? null
-			});
-			return { success: true, retryResult };
+			retryResult = await ingestion().retrySource(sourceId, locals.user?.id ?? null);
 		} catch (error) {
-			return fail(400, {
-				error: error instanceof Error ? error.message : 'Failed to retry source'
-			});
+			return ingestionFailure(error);
 		}
+		if (!retryResult.success)
+			return fail(400, { error: retryResult.error ?? 'Source run failed', retryResult });
+		return { success: true, retryResult };
 	}
-};
+});
 
 async function getAdapterStats() {
 	const rows = await db
@@ -212,7 +200,7 @@ async function getApprovalRates() {
 		})
 		.from(importedCandidates)
 		.innerJoin(sources, eq(importedCandidates.sourceId, sources.id))
-		.where(sql`${importedCandidates.status} not in ('pending_review')`)
+		.where(inArray(importedCandidates.status, ['approved', 'auto_approved', 'rejected']))
 		.groupBy(sources.id, sources.name)
 		.orderBy(sql`count(*) desc`)
 		.limit(10);
@@ -302,20 +290,32 @@ async function getRepeatedErrors() {
 		.limit(12);
 }
 
-async function getNeedsCurationSources() {
-	const automated = await getSourcesForAdmin({ limit: 100, sort: 'checked' });
-	const duplicateHeavy = await getDuplicateHeavySources();
-	const lowYield = await getLowYieldSources();
+async function getNeedsCurationSources(
+	duplicateHeavyRows: ReturnType<typeof getDuplicateHeavySources>,
+	lowYieldRows: ReturnType<typeof getLowYieldSources>
+) {
+	const [automated, duplicateHeavy, lowYield] = await Promise.all([
+		getSourcesForAdmin({ limit: 100, sort: 'checked' }),
+		duplicateHeavyRows,
+		lowYieldRows
+	]);
 
 	const duplicateMap = new Map(duplicateHeavy.map((row) => [row.sourceId, row]));
 	const lowYieldMap = new Map(lowYield.map((row) => [row.sourceId, row]));
 
-	return automated.items
-		.filter((source) => source.adapterType)
-		.map((source) => {
-			const validation = validateSourceConfig(source);
+	const sourcesToCheck = automated.items.filter((source) => source.adapterType);
+	// Config checks run in the ingestion Worker; without it the other reasons still show.
+	const validations = await Promise.resolve()
+		.then(() => ingestion().validateSources(sourcesToCheck))
+		.catch((error: unknown) => {
+			console.error('[admin/sources/health] could not validate source configs', error);
+			return null;
+		});
+	const rows = sourcesToCheck
+		.map((source, index) => {
+			const validation = validations?.[index];
 			const reasons: string[] = [];
-			if (!validation.valid) reasons.push('invalid config');
+			if (validation && !validation.valid) reasons.push('invalid config');
 			if (source.healthStatus === 'broken' || source.healthStatus === 'auth_required') {
 				reasons.push(source.healthStatus.replace(/_/g, ' '));
 			}
@@ -337,10 +337,11 @@ async function getNeedsCurationSources() {
 				sourceName: source.name,
 				adapterType: source.adapterType,
 				healthStatus: source.healthStatus,
-				valid: validation.valid,
+				valid: validation?.valid ?? null,
 				reasons
 			};
 		})
 		.filter((source) => source.reasons.length > 0)
 		.slice(0, 12);
+	return { rows, validated: validations !== null };
 }

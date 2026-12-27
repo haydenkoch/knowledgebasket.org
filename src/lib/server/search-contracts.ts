@@ -8,7 +8,7 @@ import {
 export type SearchSurface = 'autocomplete' | 'global' | 'browse' | 'admin';
 export type SearchScope = CoilKey | 'all' | 'organizations' | 'venues' | 'sources';
 export type SearchIndexScope = Exclude<SearchScope, 'all'>;
-export type SearchResultSource = 'meilisearch' | 'database';
+export type SearchResultSource = 'database';
 export type SearchSort = 'relevance' | 'recent' | 'title' | 'date';
 export type SearchKind = 'content' | 'organization' | 'venue' | 'source';
 export type SearchResultIcon =
@@ -32,13 +32,6 @@ export type SearchIssueType =
 	| 'unavailable'
 	| 'missing-index'
 	| 'settings-mismatch';
-export type SearchFallbackReason =
-	| 'query-too-short'
-	| 'search-offline'
-	| 'missing-index'
-	| 'settings-mismatch'
-	| 'meilisearch-error';
-
 export type SearchFilters = Partial<
 	Record<
 		| 'region'
@@ -52,6 +45,7 @@ export type SearchFilters = Partial<
 		| 'serviceType'
 		| 'tribalAffiliation'
 		| 'eligibilityType'
+		| 'indigenousPriority'
 		| 'fundingType'
 		| 'cost'
 		| 'subsection',
@@ -69,6 +63,8 @@ export type SearchRequest = {
 	dateFrom?: string;
 	dateTo?: string;
 	filters: SearchFilters;
+	/** Set by the search itself when nothing matched as typed: allow one slip per word. */
+	fuzzy?: boolean;
 };
 
 export type SearchIssue = {
@@ -116,6 +112,8 @@ export type SearchResult = {
 	href: string;
 	meta: string[];
 	imageUrl?: string;
+	/** Staff search only, which also finds listings visitors cannot see. */
+	status?: string | null;
 	presentation: SearchResultPresentation;
 	fields?: unknown;
 };
@@ -169,7 +167,6 @@ export type SearchResponse = {
 	request: SearchRequest;
 	readiness: SearchReadiness;
 	resultSource: SearchResultSource;
-	fallbackReason?: SearchFallbackReason;
 	latencyMs: number;
 	pagination: SearchPagination;
 	facets: SearchFacetGroup[];

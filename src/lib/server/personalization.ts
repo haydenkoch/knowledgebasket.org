@@ -1,21 +1,22 @@
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
-import { canViewItemDetail, toPublicItem, toPublicOrganization } from '$lib/server/public-item';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import { canViewItemDetail, toPublicOrganization } from '$lib/server/public-item';
+import { fundingStatusNow, jobStatusNow } from '$lib/server/content-expiry';
 import { db } from '$lib/server/db';
 import {
 	bookmarks,
 	events,
+	funding,
+	jobs,
 	notificationPreferences,
 	notifications,
 	orgFollows,
 	organizations,
-	personalCalendarFeeds
+	personalCalendarFeeds,
+	redPagesBusinesses,
+	toolboxResources
 } from '$lib/server/db/schema';
 import { BOOKMARK_ITEM_TYPES, type BookmarkItemType } from '$lib/data/kb';
-import { getBusinessById } from '$lib/server/red-pages';
-import { getEventById } from '$lib/server/events';
-import { getFundingById } from '$lib/server/funding';
-import { getJobById } from '$lib/server/jobs';
-import { getResourceById } from '$lib/server/toolbox';
 
 type NotificationPreferencesInsert = typeof notificationPreferences.$inferInsert;
 type NotificationPreferencesRow = typeof notificationPreferences.$inferSelect;
@@ -39,8 +40,19 @@ export async function followOrganization(userId: string, organizationId: string)
 
 	if (existing) return existing;
 
-	const [created] = await db.insert(orgFollows).values({ userId, organizationId }).returning();
-	return created ?? null;
+	// A double tap inserts twice; the second is the same follow, not an error.
+	const [created] = await db
+		.insert(orgFollows)
+		.values({ userId, organizationId })
+		.onConflictDoNothing()
+		.returning();
+	if (created) return created;
+	const [raced] = await db
+		.select()
+		.from(orgFollows)
+		.where(and(eq(orgFollows.userId, userId), eq(orgFollows.organizationId, organizationId)))
+		.limit(1);
+	return raced ?? null;
 }
 
 export async function unfollowOrganization(userId: string, organizationId: string) {
@@ -94,7 +106,7 @@ export async function toggleBookmark(userId: string, itemType: BookmarkItemType,
 		return { bookmarked: false };
 	}
 
-	await db.insert(bookmarks).values({ userId, itemType, itemId });
+	await db.insert(bookmarks).values({ userId, itemType, itemId }).onConflictDoNothing();
 	return { bookmarked: true };
 }
 
@@ -118,56 +130,46 @@ export async function isBookmarked(
 	return Boolean(bookmark);
 }
 
+/** What the member saved, newest first, with only what the saved page shows of each item. */
 export async function getUserBookmarks(userId: string) {
+	const itemIs = (itemType: BookmarkItemType, id: AnyPgColumn) =>
+		and(eq(bookmarks.itemType, itemType), eq(id, bookmarks.itemId));
 	const rows = await db
-		.select()
+		.select({
+			bookmark: bookmarks,
+			slug: sql<string>`coalesce(${events.slug}, ${funding.slug}, ${jobs.slug}, ${redPagesBusinesses.slug}, ${toolboxResources.slug})`,
+			title: sql<
+				string | null
+			>`coalesce(${events.title}, ${funding.title}, ${jobs.title}, ${redPagesBusinesses.name}, ${toolboxResources.title})`,
+			status: sql<string>`coalesce(${events.status}, ${fundingStatusNow}, ${jobStatusNow}, ${redPagesBusinesses.status}, ${toolboxResources.status})`,
+			// An expired listing counts as published once, as asOfNow has it.
+			publishedAt: sql<string | null>`coalesce(
+				${events.publishedAt}, ${funding.publishedAt}, ${jobs.publishedAt},
+				${redPagesBusinesses.publishedAt}, ${toolboxResources.publishedAt},
+				case when ${funding.status} = 'published' then ${funding.createdAt} end,
+				case when ${jobs.status} = 'published' then ${jobs.createdAt} end)`
+		})
 		.from(bookmarks)
+		.leftJoin(events, itemIs('event', events.id))
+		.leftJoin(funding, itemIs('funding', funding.id))
+		.leftJoin(jobs, itemIs('job', jobs.id))
+		.leftJoin(redPagesBusinesses, itemIs('redpage', redPagesBusinesses.id))
+		.leftJoin(toolboxResources, itemIs('toolbox', toolboxResources.id))
 		.where(eq(bookmarks.userId, userId))
 		.orderBy(desc(bookmarks.createdAt));
 
-	const resolved = await Promise.all(
-		rows.map(async (bookmark) => {
-			assertBookmarkItemType(bookmark.itemType);
-
-			switch (bookmark.itemType) {
-				case 'event':
-					return {
+	// Saved items stay hidden once unpublished or deleted.
+	return rows.flatMap(({ bookmark, slug, title, status, publishedAt }) =>
+		title !== null && canViewItemDetail({ status, publishedAt }, null)
+			? [
+					{
 						bookmark,
 						itemType: bookmark.itemType,
-						item: await getEventById(bookmark.itemId)
-					};
-				case 'funding':
-					return {
-						bookmark,
-						itemType: bookmark.itemType,
-						item: await getFundingById(bookmark.itemId)
-					};
-				case 'job':
-					return {
-						bookmark,
-						itemType: bookmark.itemType,
-						item: await getJobById(bookmark.itemId)
-					};
-				case 'redpage':
-					return {
-						bookmark,
-						itemType: bookmark.itemType,
-						item: await getBusinessById(bookmark.itemId)
-					};
-				case 'toolbox':
-					return {
-						bookmark,
-						itemType: bookmark.itemType,
-						item: await getResourceById(bookmark.itemId)
-					};
-			}
-		})
+						item: { id: bookmark.itemId, slug, title, status }
+					}
+				]
+			: []
 	);
-
-	// Saved items stay hidden once unpublished, and never carry moderation fields.
-	return resolved
-		.filter((entry) => entry.item && canViewItemDetail(entry.item, null))
-		.map((entry) => ({ ...entry, item: toPublicItem(entry.item!) }));
 }
 
 export async function getUserNotificationPreferences(
@@ -180,9 +182,20 @@ export async function getUserNotificationPreferences(
 		.limit(1);
 	if (existing) return existing;
 
-	const [created] = await db.insert(notificationPreferences).values({ userId }).returning();
-	if (!created) throw new Error('Unable to create notification preferences');
-	return created;
+	// Two first reads at once both get here; the loser reads the winner's row.
+	const [created] = await db
+		.insert(notificationPreferences)
+		.values({ userId })
+		.onConflictDoNothing()
+		.returning();
+	if (created) return created;
+	const [raced] = await db
+		.select()
+		.from(notificationPreferences)
+		.where(eq(notificationPreferences.userId, userId))
+		.limit(1);
+	if (!raced) throw new Error('Unable to create notification preferences');
+	return raced;
 }
 
 export async function updateUserNotificationPreferences(
@@ -197,6 +210,16 @@ export async function updateUserNotificationPreferences(
 		.returning();
 	if (!updated) throw new Error('Unable to update notification preferences');
 	return updated;
+}
+
+/** Whether the member wants in-app notices about their organizations (on unless turned off). */
+export async function wantsOrganizationActivity(userId: string): Promise<boolean> {
+	const [row] = await db
+		.select({ inApp: notificationPreferences.inAppOrgActivity })
+		.from(notificationPreferences)
+		.where(eq(notificationPreferences.userId, userId))
+		.limit(1);
+	return row?.inApp !== false;
 }
 
 export async function createNotification(input: {
@@ -264,9 +287,16 @@ async function getOrCreatePersonalCalendarFeedRecord(userId: string) {
 	const [created] = await db
 		.insert(personalCalendarFeeds)
 		.values({ userId, token: makeCalendarToken() })
+		.onConflictDoNothing({ target: personalCalendarFeeds.userId })
 		.returning();
-	if (!created) throw new Error('Unable to create personal calendar feed');
-	return created;
+	if (created) return created;
+	const [raced] = await db
+		.select()
+		.from(personalCalendarFeeds)
+		.where(eq(personalCalendarFeeds.userId, userId))
+		.limit(1);
+	if (!raced) throw new Error('Unable to create personal calendar feed');
+	return raced;
 }
 
 export async function getPersonalCalendarFeed(userId: string) {
@@ -297,32 +327,14 @@ export async function getPersonalCalendarFeedByToken(token: string) {
 }
 
 export async function getPersonalCalendarFeedEvents(userId: string) {
-	const [follows, eventBookmarks] = await Promise.all([
-		db
-			.select({ organizationId: orgFollows.organizationId })
-			.from(orgFollows)
-			.where(eq(orgFollows.userId, userId)),
-		db
-			.select({ itemId: bookmarks.itemId })
-			.from(bookmarks)
-			.where(and(eq(bookmarks.userId, userId), eq(bookmarks.itemType, 'event')))
-	]);
-
-	const organizationIds = follows.map((row) => row.organizationId);
-	const bookmarkedEventIds = eventBookmarks.map((row) => row.itemId);
-
-	if (organizationIds.length === 0 && bookmarkedEventIds.length === 0) return [];
-
-	const conditions = [eq(events.status, 'published')];
-	if (organizationIds.length > 0 && bookmarkedEventIds.length > 0) {
-		conditions.push(
-			or(inArray(events.organizationId, organizationIds), inArray(events.id, bookmarkedEventIds))!
-		);
-	} else if (organizationIds.length > 0) {
-		conditions.push(inArray(events.organizationId, organizationIds));
-	} else if (bookmarkedEventIds.length > 0) {
-		conditions.push(inArray(events.id, bookmarkedEventIds));
-	}
+	const followedOrganizations = db
+		.select({ id: orgFollows.organizationId })
+		.from(orgFollows)
+		.where(eq(orgFollows.userId, userId));
+	const savedEvents = db
+		.select({ id: bookmarks.itemId })
+		.from(bookmarks)
+		.where(and(eq(bookmarks.userId, userId), eq(bookmarks.itemType, 'event')));
 
 	const rows = await db
 		.select({
@@ -331,34 +343,38 @@ export async function getPersonalCalendarFeedEvents(userId: string) {
 		})
 		.from(events)
 		.leftJoin(organizations, eq(events.organizationId, organizations.id))
-		.where(and(...conditions))
+		.where(
+			and(
+				eq(events.status, 'published'),
+				or(
+					// Following an organization must not reveal its unlisted events; a saved event was opened by link.
+					and(
+						inArray(events.organizationId, followedOrganizations),
+						sql`${events.unlisted} is not true`
+					),
+					inArray(events.id, savedEvents)
+				)
+			)
+		)
 		.orderBy(events.startDate);
 
-	const seen = new Set<string>();
-	return rows
-		.filter((row) => {
-			if (seen.has(row.event.id)) return false;
-			seen.add(row.event.id);
-			return true;
-		})
-		.map((row) => ({
-			id: row.event.id,
-			slug: row.event.slug,
-			title: row.event.title,
-			description: row.event.description,
-			location: row.event.location,
-			startDate: row.event.startDate,
-			endDate: row.event.endDate,
-			organizationName: row.orgName ?? undefined
-		}));
+	return rows.map((row) => ({
+		id: row.event.id,
+		slug: row.event.slug,
+		title: row.event.title,
+		description: row.event.description,
+		location: row.event.location,
+		startDate: row.event.startDate,
+		endDate: row.event.endDate,
+		isAllDay: row.event.isAllDay,
+		organizationName: row.orgName ?? undefined
+	}));
 }
 
 export async function getAccountQuickCounts(userId: string) {
-	const [bookmarkCount, followCount, unreadCount] = await Promise.all([
-		db
-			.select({ count: sql<number>`count(*)::int` })
-			.from(bookmarks)
-			.where(eq(bookmarks.userId, userId)),
+	const [saved, followCount, unreadCount] = await Promise.all([
+		// Count what the saved page lists: it leaves out items since unpublished or deleted.
+		getUserBookmarks(userId),
 		db
 			.select({ count: sql<number>`count(*)::int` })
 			.from(orgFollows)
@@ -370,29 +386,8 @@ export async function getAccountQuickCounts(userId: string) {
 	]);
 
 	return {
-		bookmarks: bookmarkCount[0]?.count ?? 0,
+		bookmarks: saved.length,
 		follows: followCount[0]?.count ?? 0,
 		unreadNotifications: unreadCount[0]?.count ?? 0
 	};
-}
-
-export async function getBookmarkedItemRoute(
-	itemType: BookmarkItemType,
-	slug: string | undefined,
-	_id: string
-) {
-	switch (itemType) {
-		case 'event':
-			return slug ? `/events/${slug}` : `/events`;
-		case 'funding':
-			return slug ? `/funding/${slug}` : `/funding`;
-		case 'job':
-			return slug ? `/jobs/${slug}` : `/jobs`;
-		case 'redpage':
-			return slug ? `/red-pages/${slug}` : `/red-pages`;
-		case 'toolbox':
-			return slug ? `/toolbox/${slug}` : `/toolbox`;
-		default:
-			return `/`;
-	}
 }

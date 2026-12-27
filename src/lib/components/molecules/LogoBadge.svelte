@@ -21,6 +21,7 @@
 
 	let logoTone = $state<LogoTone>('light');
 	let logoLayout = $state<LogoLayout>('standard');
+	let logoImage = $state<HTMLImageElement>();
 
 	const resolvedSrc = $derived(resolveLogoUrl(src));
 	const rootClass = $derived(
@@ -30,16 +31,19 @@
 		`logo-badge__image ${logoLayout === 'wide' ? 'logo-badge__image--wide' : 'logo-badge__image--standard'}`
 	);
 
+	// The logo can finish loading before this script runs, and the content security policy blocks
+	// inline load handlers, so check an already loaded image as well as listening for the event.
 	$effect(() => {
-		const currentSrc = resolvedSrc;
-		if (!currentSrc) {
-			logoTone = 'light';
-			logoLayout = 'standard';
-			return;
-		}
-
+		void resolvedSrc;
 		logoTone = 'light';
 		logoLayout = 'standard';
+		const image = logoImage;
+		if (!image) return;
+
+		const measure = () => measureLogo(image);
+		if (image.complete && image.naturalWidth) measure();
+		image.addEventListener('load', measure);
+		return () => image.removeEventListener('load', measure);
 	});
 
 	function resolveLogoUrl(value: string | null | undefined): string | null {
@@ -66,10 +70,7 @@
 		return absolute;
 	}
 
-	function handleLogoLoad(event: Event) {
-		const image = event.currentTarget;
-		if (!(image instanceof HTMLImageElement)) return;
-
+	function measureLogo(image: HTMLImageElement) {
 		const width = image.naturalWidth || 1;
 		const height = image.naturalHeight || 1;
 		const aspectRatio = width / height;
@@ -139,12 +140,12 @@
 {#if resolvedSrc}
 	<div class={rootClass}>
 		<img
+			bind:this={logoImage}
 			src={resolvedSrc}
 			{alt}
 			class={imageClass}
 			loading="lazy"
 			crossorigin="anonymous"
-			onload={handleLogoLoad}
 		/>
 	</div>
 {:else}
@@ -160,54 +161,37 @@
 		align-items: center;
 		justify-content: center;
 		overflow: hidden;
-		border-radius: 999px;
-		transition:
-			background 140ms ease,
-			box-shadow 140ms ease;
+		border-radius: 0.5rem;
 	}
 
 	.logo-badge--card {
-		width: 4rem;
-		height: 4rem;
+		width: clamp(2.75rem, 8vw, 3.5rem);
+		aspect-ratio: 1;
 		border: 1px solid var(--rule);
-		box-shadow: var(--shh);
 	}
 
 	.logo-badge--hero {
 		width: 112px;
 		height: 112px;
-		border: 3px solid var(--background);
-		box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+		border: 1px solid var(--rule);
 	}
 
 	.logo-badge--light {
-		background:
-			radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.98) 0%, rgba(248, 244, 239, 1) 100%),
-			linear-gradient(180deg, #ffffff 0%, #f6f0ea 100%);
+		background: #fff;
 	}
 
 	.logo-badge--dark {
-		background:
-			radial-gradient(
-				circle at 50% 38%,
-				rgba(255, 255, 255, 0.24) 0%,
-				rgba(255, 255, 255, 0.08) 28%,
-				rgba(255, 255, 255, 0.04) 44%,
-				rgba(34, 29, 24, 0.96) 100%
-			),
-			linear-gradient(145deg, #433a32 0%, #1f1b18 100%);
+		background: #2a2521;
 	}
 
 	.logo-badge--fallback {
-		background: linear-gradient(145deg, #537a62 0%, #2d4f3c 100%);
+		background: var(--forest);
 	}
 
 	.logo-badge__image {
 		display: block;
 		flex: none;
 		object-fit: contain;
-		filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.16))
-			drop-shadow(0 0 10px rgba(255, 255, 255, 0.08));
 	}
 
 	.logo-badge__image--standard {

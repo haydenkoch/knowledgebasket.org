@@ -32,15 +32,6 @@ function requirementKey(requirement: SchemaRequirement): string {
 		: `${requirement.tableName}.${requirement.columnName}`;
 }
 
-export function clearSchemaHealthCache(cacheKey?: string) {
-	if (cacheKey) {
-		schemaHealthCache.delete(cacheKey);
-		return;
-	}
-
-	schemaHealthCache.clear();
-}
-
 export async function getSchemaHealth(config: SchemaHealthConfig): Promise<SchemaHealth> {
 	const cached = schemaHealthCache.get(config.cacheKey);
 	if (cached) return cached;

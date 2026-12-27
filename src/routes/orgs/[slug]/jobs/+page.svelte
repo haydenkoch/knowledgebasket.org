@@ -4,6 +4,7 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
+	import { statusLabel } from '$lib/admin/labels';
 
 	let { data, form } = $props();
 </script>
@@ -51,16 +52,16 @@
 					/>
 					Open until filled
 				</label>
-				<p class="text-xs text-muted-foreground">
+				<p class="text-sm text-muted-foreground">
 					Jobs with a deadline close after it passes. Without one they close 60 days after posting,
 					unless they are open until filled.
 				</p>
 				<Field.Field>
 					<Field.Label for="applyUrl">Apply URL</Field.Label>
-					<Field.Content><Input id="applyUrl" name="applyUrl" type="url" /></Field.Content>
+					<Field.Content><Input id="applyUrl" name="applyUrl" required type="url" /></Field.Content>
 				</Field.Field>
 				{#if form?.error}
-					<p class="text-sm text-destructive">{form.error}</p>
+					<p class="text-sm text-destructive" role="alert">{form.error}</p>
 				{/if}
 				<Button type="submit">Submit job for review</Button>
 			</form>
@@ -71,14 +72,16 @@
 		<Card.Header>
 			<Card.Title>Organization jobs</Card.Title>
 		</Card.Header>
-		<Card.Content class="space-y-3">
+		<Card.Content class="divide-y divide-border">
 			{#if data.jobs.length === 0}
 				<p class="text-sm text-muted-foreground">No organization-linked jobs yet.</p>
 			{:else}
-				{#each data.jobs as job}
-					<div class="rounded-xl border border-border/70 p-4">
+				{#each data.jobs as job (job.id)}
+					<div class="py-3 first:pt-0 last:pb-0">
 						<p class="font-medium">{job.title}</p>
-						<p class="text-sm text-muted-foreground">Status: {job.status ?? 'draft'}</p>
+						<p class="text-sm text-muted-foreground">
+							{statusLabel[job.status ?? 'draft'] ?? job.status}
+						</p>
 					</div>
 				{/each}
 			{/if}

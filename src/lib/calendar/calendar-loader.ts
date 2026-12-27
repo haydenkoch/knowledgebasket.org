@@ -1,9 +1,4 @@
-/**
- * Lazy-loaded Schedule-X calendar factory. Import this dynamically from the events page
- * so the calendar bundle (and theme CSS) only load when the user switches to calendar view.
- */
-import type { EventItem } from '$lib/data/kb';
-import { eventToSx, CALENDAR_TZ } from './event-to-sx.js';
+import { CALENDAR_TZ, type CalendarDateRange } from './event-to-sx.js';
 import {
 	createCalendar,
 	createViewMonthAgenda,
@@ -14,75 +9,50 @@ import {
 	viewWeek,
 	viewDay
 } from '@schedule-x/calendar';
-import { createEventsServicePlugin } from '@schedule-x/events-service';
-import type { CalendarApp } from '@schedule-x/calendar';
 import '@schedule-x/theme-shadcn/dist/index.css';
 
-export {
-	createCalendar,
-	createViewMonthGrid,
-	createViewWeek,
-	createViewDay,
-	viewMonthGrid,
-	viewWeek,
-	viewDay
-};
-export { createEventsServicePlugin };
-export { eventToSx, CALENDAR_TZ } from './event-to-sx.js';
+function initialRangeFor(selectedDate: Temporal.PlainDate, defaultView: string): CalendarDateRange {
+	if (defaultView === viewDay.name) {
+		return { start: selectedDate, end: selectedDate };
+	}
+	if (defaultView === viewWeek.name) {
+		// firstDayOfWeek: 7 (Sunday); Temporal dayOfWeek is 1 (Mon) .. 7 (Sun).
+		const offsetFromSunday = selectedDate.dayOfWeek % 7;
+		const start = selectedDate.subtract({ days: offsetFromSunday });
+		return { start, end: start.add({ days: 6 }) };
+	}
+	return {
+		start: selectedDate.with({ day: 1 }),
+		end: selectedDate.with({ day: selectedDate.daysInMonth })
+	};
+}
 
-export type CreateScheduleXOptions = {
-	initialCalendarMode?: string;
-	initialCalendarYear?: number | null;
-	initialCalendarMonth?: number | null;
-	initialCalendarDay?: number | null;
-	onEventClick: (id: string) => void;
-};
-
-/** Create Schedule-X app with events and options. Call from events page when calendar view is active. */
-export async function createScheduleXAppFromEvents(
-	events: EventItem[],
-	options: CreateScheduleXOptions
-): Promise<CalendarApp> {
-	const {
-		initialCalendarMode = 'month',
-		initialCalendarYear,
-		initialCalendarMonth,
-		initialCalendarDay,
-		onEventClick
-	} = options;
-	// Month = month grid on large screens; Schedule-X will use month agenda on small (<700px) when we list it first
+export function createScheduleXAppFromEvents(
+	mode: string | null,
+	date: string | null,
+	onEventClick: (id: string) => void,
+	onRangeUpdate?: (range: CalendarDateRange) => void
+) {
 	const defaultView =
-		initialCalendarMode === 'week'
-			? viewWeek.name
-			: initialCalendarMode === 'day'
-				? viewDay.name
-				: viewMonthGrid.name;
-	const selected =
-		initialCalendarYear != null && initialCalendarMonth != null && initialCalendarDay != null
-			? Temporal.PlainDate.from({
-					year: initialCalendarYear,
-					month: initialCalendarMonth + 1,
-					day: initialCalendarDay
-				})
-			: Temporal.PlainDate.from(new Date().toISOString().slice(0, 10));
-	const sxEvents = events.map(eventToSx).filter((e): e is NonNullable<typeof e> => e != null);
-	const app = createCalendar(
-		{
-			// Month agenda first so small screens get month overview (agenda) instead of day view
-			views: [createViewMonthAgenda(), createViewMonthGrid(), createViewWeek(), createViewDay()],
-			events: sxEvents,
-			theme: 'shadcn',
-			timezone: CALENDAR_TZ,
-			firstDayOfWeek: 7,
-			defaultView,
-			selectedDate: selected,
-			callbacks: {
-				onEventClick(calEvent: { id: string | number }) {
-					onEventClick(String(calEvent.id));
-				}
+		mode === 'week' ? viewWeek.name : mode === 'day' ? viewDay.name : viewMonthGrid.name;
+	const selectedDate = date
+		? Temporal.PlainDate.from(date)
+		: Temporal.Now.plainDateISO(CALENDAR_TZ);
+	onRangeUpdate?.(initialRangeFor(selectedDate, defaultView));
+	return createCalendar({
+		views: [createViewMonthAgenda(), createViewMonthGrid(), createViewWeek(), createViewDay()],
+		theme: 'shadcn',
+		timezone: CALENDAR_TZ,
+		firstDayOfWeek: 7,
+		defaultView,
+		selectedDate,
+		callbacks: {
+			onEventClick(event) {
+				onEventClick(String(event.id));
+			},
+			onRangeUpdate(range) {
+				onRangeUpdate?.({ start: range.start, end: range.end });
 			}
-		},
-		[createEventsServicePlugin()]
-	);
-	return app as CalendarApp;
+		}
+	});
 }

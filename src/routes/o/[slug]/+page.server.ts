@@ -8,10 +8,12 @@ import { getResourcesByOrganizationId } from '$lib/server/toolbox';
 import { getVenuesByOrganizationId } from '$lib/server/venues';
 import {
 	canManageOrganization,
+	ClaimError,
 	cancelOrganizationClaimRequest,
 	createOrganizationClaimRequest,
 	getUserOrganizationClaimStatus,
-	getUserOrganizationMembership
+	getUserOrganizationMembership,
+	listOrganizationMembers
 } from '$lib/server/organization-access';
 import {
 	followOrganization,
@@ -35,7 +37,8 @@ export async function load({ params, locals }) {
 		venues,
 		membership,
 		viewerClaimStatus,
-		isFollowing
+		isFollowing,
+		members
 	] = await Promise.all([
 		getUpcomingEventsByOrganizationId(organization.id),
 		getFundingByOrganizationId(organization.id),
@@ -45,7 +48,8 @@ export async function load({ params, locals }) {
 		getVenuesByOrganizationId(organization.id),
 		user ? getUserOrganizationMembership(user.id, organization.id) : Promise.resolve(null),
 		getUserOrganizationClaimStatus(user?.id, organization.id),
-		isFollowingOrganization(user?.id, organization.id)
+		isFollowingOrganization(user?.id, organization.id),
+		listOrganizationMembers(organization.id)
 	]);
 
 	return {
@@ -53,6 +57,8 @@ export async function load({ params, locals }) {
 		viewerMembershipRole: membership?.role ?? null,
 		viewerClaimStatus,
 		isFollowing,
+		// Only the fact leaves the server: a claim is not offered once someone owns the page.
+		hasOwner: members.some((member) => member.role === 'owner'),
 		canManageOrganization: canManageOrganization(membership?.role),
 		mapboxToken: env.MAPBOX_ACCESS_TOKEN ?? env.MAPBOX_TOKEN ?? null,
 		collections: {
@@ -94,6 +100,11 @@ export const actions = {
 
 		const formData = await request.formData();
 		const evidence = formData.get('evidence')?.toString().trim() ?? '';
+		if (!evidence) {
+			return fail(400, {
+				error: 'Say how you are connected to this organization so staff can review the claim.'
+			});
+		}
 
 		try {
 			await createOrganizationClaimRequest({
@@ -103,9 +114,8 @@ export const actions = {
 				evidence
 			});
 		} catch (err) {
-			return fail(400, {
-				error: err instanceof Error ? err.message : 'Unable to create claim request.'
-			});
+			if (!(err instanceof ClaimError)) throw err;
+			return fail(400, { error: err.message });
 		}
 
 		return { success: true };

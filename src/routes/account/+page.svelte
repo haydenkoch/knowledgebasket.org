@@ -6,15 +6,8 @@
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
-	import Building2 from '@lucide/svelte/icons/building-2';
-	import Bookmark from '@lucide/svelte/icons/bookmark';
-	import Heart from '@lucide/svelte/icons/heart';
-	import Bell from '@lucide/svelte/icons/bell';
-	import CalendarDays from '@lucide/svelte/icons/calendar-days';
-	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import Upload from '@lucide/svelte/icons/upload';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import Settings from '@lucide/svelte/icons/settings';
 
 	let { data, form } = $props();
 
@@ -38,79 +31,17 @@
 
 	const displayedImage = $derived(previewUrl ?? userImage);
 
-	const stats = $derived([
-		{
-			label: 'Organizations',
-			value: data.organizations.length,
-			href: '/account/organizations',
-			icon: Building2
-		},
-		{
-			label: 'Saved items',
-			value: data.counts.bookmarks,
-			href: '/account/saved',
-			icon: Bookmark
-		},
-		{
-			label: 'Following',
-			value: data.counts.follows,
-			href: '/account/following',
-			icon: Heart
-		},
-		{
-			label: 'Unread alerts',
-			value: data.unreadCount,
-			href: '/account/notifications',
-			icon: Bell
-		}
+	const activity = $derived([
+		{ label: 'Saved listings', value: data.counts.bookmarks, href: '/account/saved' },
+		{ label: 'Organizations followed', value: data.counts.follows, href: '/account/following' },
+		{ label: 'Unread notifications', value: data.unreadCount, href: '/account/notifications' }
 	] as const);
-
-	const quickLinks = [
-		{
-			href: '/account/settings',
-			label: 'Account settings',
-			desc: 'Change email, password, sessions',
-			icon: Settings
-		},
-		{
-			href: '/account/saved',
-			label: 'Saved items',
-			desc: 'Your bookmarks across the basket',
-			icon: Bookmark
-		},
-		{
-			href: '/account/following',
-			label: 'Followed orgs',
-			desc: 'Manage who you hear from',
-			icon: Heart
-		},
-		{
-			href: '/account/notifications',
-			label: 'Notifications',
-			desc: 'Email and in-app preferences',
-			icon: Bell
-		},
-		{
-			href: '/account/calendar',
-			label: 'Calendar feed',
-			desc: 'Subscribe from your calendar app',
-			icon: CalendarDays
-		},
-		{
-			href: '/account/privacy',
-			label: 'Privacy & data',
-			desc: 'Export, correct, or delete',
-			icon: ShieldCheck
-		}
-	];
 </script>
 
-<Card.Root class="border-border/70 bg-card/90">
+<Card.Root>
 	<Card.Header>
-		<Card.Title>Profile</Card.Title>
-		<Card.Description>
-			Update your display name and avatar. JPG, PNG, or WebP up to 5 MB.
-		</Card.Description>
+		<Card.Title role="heading" aria-level={2}>Profile</Card.Title>
+		<Card.Description>Your name and photo appear with anything you submit.</Card.Description>
 	</Card.Header>
 	<Card.Content>
 		<form
@@ -177,13 +108,13 @@
 						<Input id="profile-name" name="name" value={name} maxlength={120} required />
 					</Field.Content>
 					<Field.Description>
-						Shown on your profile and anywhere you submit content.
+						Your photo can be a JPG, PNG or WebP, 5 MB or smaller.
 					</Field.Description>
 				</Field.Field>
 				{#if form?.profileError}
 					<p class="text-sm text-destructive">{form.profileError}</p>
 				{:else if form?.profileSuccess}
-					<p class="text-sm text-emerald-700 dark:text-emerald-400">{form.profileSuccess}</p>
+					<p class="text-sm text-[var(--forest)]">{form.profileSuccess}</p>
 				{/if}
 				<div class="flex items-center gap-2">
 					<Button type="submit" disabled={submitting}>
@@ -195,117 +126,84 @@
 	</Card.Content>
 </Card.Root>
 
-<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-	{#each stats as stat}
-		<a
-			href={stat.href}
-			class="group rounded-xl border border-border/70 bg-card/90 p-5 transition-colors hover:border-border hover:bg-card"
-		>
-			<div class="flex items-center justify-between">
-				<span class="text-[11px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
-					{stat.label}
-				</span>
-				<stat.icon class="size-4 text-muted-foreground group-hover:text-foreground" />
-			</div>
-			<div class="mt-3 text-3xl font-semibold tracking-tight">{stat.value}</div>
-		</a>
-	{/each}
-</div>
-
-<div class="grid gap-6 lg:grid-cols-[1.25fr_0.75fr]">
-	<Card.Root class="border-border/70 bg-card/90">
-		<Card.Header class="flex flex-row items-start justify-between gap-3 space-y-0">
-			<div class="space-y-1.5">
-				<Card.Title>Your organizations</Card.Title>
-				<Card.Description>Approved memberships you can manage.</Card.Description>
-			</div>
-			<Button href="/account/organizations" variant="ghost" size="sm">View all</Button>
-		</Card.Header>
-		<Card.Content>
-			{#if data.organizations.length === 0}
-				<p
-					class="rounded-lg border border-dashed border-border/70 p-6 text-center text-sm text-muted-foreground"
-				>
-					You don't manage any organizations yet. Claim one from its public organization page.
-				</p>
-			{:else}
-				<ul class="divide-y divide-border/60">
-					{#each data.organizations.slice(0, 5) as membership}
-						<li class="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-							<div class="min-w-0">
-								<p class="truncate font-medium">{membership.organization.name}</p>
-								<p class="text-xs text-muted-foreground">
-									<Badge variant="secondary" class="text-[10px] tracking-wider uppercase">
-										{membership.role}
-									</Badge>
-								</p>
-							</div>
-							<Button href={`/orgs/${membership.organization.slug}`} size="sm" variant="outline">
-								Open
-							</Button>
-						</li>
-					{/each}
-				</ul>
-			{/if}
-		</Card.Content>
-	</Card.Root>
-
-	<Card.Root class="border-border/70 bg-card/90">
-		<Card.Header>
-			<Card.Title>Claim activity</Card.Title>
-			<Card.Description>Recent organization claim requests.</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			{#if data.claims.length === 0}
-				<p
-					class="rounded-lg border border-dashed border-border/70 p-6 text-center text-sm text-muted-foreground"
-				>
-					No organization claims yet.
-				</p>
-			{:else}
-				<ul class="divide-y divide-border/60">
-					{#each data.claims.slice(0, 5) as claim}
-						<li class="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
-							<div class="min-w-0">
-								<p class="truncate text-sm font-medium">{claim.organization.name}</p>
-								{#if claim.emailDomain}
-									<p class="text-xs text-muted-foreground">domain · {claim.emailDomain}</p>
-								{/if}
-							</div>
-							<Badge variant="secondary" class="text-[10px] tracking-wider uppercase">
-								{claim.status}
-							</Badge>
-						</li>
-					{/each}
-				</ul>
-			{/if}
-		</Card.Content>
-	</Card.Root>
-</div>
-
-<Card.Root class="border-border/70 bg-card/90">
+<Card.Root>
 	<Card.Header>
-		<Card.Title>Jump back in</Card.Title>
-		<Card.Description>Quick access to the sections you use most.</Card.Description>
+		<Card.Title role="heading" aria-level={2}>Activity</Card.Title>
 	</Card.Header>
 	<Card.Content>
-		<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-			{#each quickLinks as link}
-				<a
-					href={link.href}
-					class="group flex items-start gap-3 rounded-lg border border-border/70 bg-background p-4 transition-colors hover:border-border hover:bg-muted/40"
-				>
-					<div
-						class="rounded-md border border-border/70 bg-muted p-2 text-muted-foreground group-hover:text-foreground"
-					>
-						<link.icon class="size-4" />
-					</div>
-					<div class="min-w-0">
-						<p class="font-medium">{link.label}</p>
-						<p class="mt-0.5 text-xs text-muted-foreground">{link.desc}</p>
-					</div>
-				</a>
+		<ul class="divide-y divide-[var(--rule)]">
+			{#each activity as row (row.href)}
+				<li class="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+					<a href={row.href} class="kb-text-link">{row.label}</a>
+					<span class="font-semibold tabular-nums">{row.value}</span>
+				</li>
 			{/each}
+		</ul>
+	</Card.Content>
+</Card.Root>
+
+<Card.Root>
+	<Card.Header class="flex flex-row items-start justify-between gap-3 space-y-0">
+		<div class="space-y-1.5">
+			<Card.Title role="heading" aria-level={2}>Your organizations</Card.Title>
+			<Card.Description>Organizations you can manage.</Card.Description>
 		</div>
+		<Button href="/account/organizations" variant="ghost" size="sm">View all</Button>
+	</Card.Header>
+	<Card.Content>
+		{#if data.organizations.length === 0}
+			<p class="text-base text-[var(--mid)]">
+				You don't manage any organizations yet. Claim one from its public organization page.
+			</p>
+		{:else}
+			<ul class="divide-y divide-[var(--rule)]">
+				{#each data.organizations.slice(0, 5) as membership}
+					<li class="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+						<div class="min-w-0">
+							<p class="truncate font-medium">{membership.organization.name}</p>
+							<p class="text-sm text-[var(--mid)]">
+								<Badge
+									variant="secondary"
+									class="inline-block shrink-0 text-sm first-letter:uppercase"
+								>
+									{membership.role}
+								</Badge>
+							</p>
+						</div>
+						<Button href={`/orgs/${membership.organization.slug}`} size="sm" variant="outline">
+							Open
+						</Button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</Card.Content>
+</Card.Root>
+
+<Card.Root>
+	<Card.Header>
+		<Card.Title role="heading" aria-level={2}>Claim activity</Card.Title>
+		<Card.Description>Requests to manage an organization.</Card.Description>
+	</Card.Header>
+	<Card.Content>
+		{#if data.claims.length === 0}
+			<p class="text-base text-[var(--mid)]">No organization claims yet.</p>
+		{:else}
+			<ul class="divide-y divide-[var(--rule)]">
+				{#each data.claims.slice(0, 5) as claim}
+					<li class="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
+						<div class="min-w-0">
+							<p class="truncate text-sm font-medium">{claim.organization.name}</p>
+							{#if claim.emailDomain}
+								<p class="text-sm text-[var(--mid)]">Email domain {claim.emailDomain}</p>
+							{/if}
+						</div>
+						<Badge variant="secondary" class="inline-block shrink-0 text-sm first-letter:uppercase">
+							{claim.status}
+						</Badge>
+					</li>
+				{/each}
+			</ul>
+		{/if}
 	</Card.Content>
 </Card.Root>

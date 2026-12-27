@@ -8,7 +8,8 @@ export class IsMobile {
 	#hydrated = $state(!browser);
 
 	constructor(breakpoint: number = DEFAULT_MOBILE_BREAKPOINT) {
-		this.#mediaQuery = new MediaQuery(`max-width: ${breakpoint - 1}px`, false);
+		// In rem, like the layout's own breakpoints, so both switch together when text is enlarged.
+		this.#mediaQuery = new MediaQuery(`max-width: ${(breakpoint - 0.02) / 16}rem`, false);
 
 		if (browser) {
 			// Keep the first client render aligned with SSR to avoid mobile-only tree swaps

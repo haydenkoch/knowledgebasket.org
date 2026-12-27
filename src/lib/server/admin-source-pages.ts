@@ -1,14 +1,52 @@
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { publishingFlagsFor } from '$lib/admin/source-publishing';
 import { fail } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
-import { importBatches } from '$lib/server/db/schema';
-import { ingestSource, previewSource } from '$lib/server/ingestion/pipeline';
-import { runSourceNow } from '$lib/server/ingestion/scheduler';
-import { getRecentSourceRuns, getRunStages } from '$lib/server/ingestion/source-runs';
-import { validateSourceConfig } from '$lib/server/ingestion/validation';
+import { importedCandidates, sourceFetchLog } from '$lib/server/db/schema';
+import { INGESTION_UNAVAILABLE, ingestion } from '$lib/server/ingestion/client';
+import { SourceBusyError } from '$lib/server/ingestion/busy';
+import { getRecentSourceRuns, getStagesByRun } from '$lib/server/ingestion/source-runs';
 import { getRecentCandidatesForSource } from '$lib/server/import-candidates';
 import { getFetchLogsForSource } from '$lib/server/source-fetch-log';
-import { getSourceById, updateSource } from '$lib/server/sources';
+import { savedElsewhere } from '$lib/server/edit-revision';
+import {
+	getSourceById,
+	getSourcesForAdmin,
+	optionalSafeSourceUrl,
+	updateSource
+} from '$lib/server/sources';
+import { normalizePublicHttpUrl } from '$lib/server/url-safety';
+import { importEntry } from '$lib/server/review-entries';
+import {
+	byUrgency,
+	problemFix,
+	problemStep,
+	problemText,
+	sourceChecks,
+	sourceState
+} from '$lib/admin/source-state';
+import { siteTimeToDate } from '$lib/utils/deadline';
+
+const addressNames: Record<string, string> = {
+	Source: 'web address',
+	Homepage: 'home page',
+	Fetch: 'feed address'
+};
+/** Tell staff which field to fix, without the wording of the check that caught it. */
+export function sourceFormError(error: unknown) {
+	const message = error instanceof Error ? error.message : '';
+	const field = addressNames[/^(\w+) URL must be/.exec(message)?.[1] ?? ''];
+	if (field) return `Enter the full ${field}, starting with https://`;
+	if (error instanceof SyntaxError)
+		return 'One of the settings under Technical details is not valid JSON';
+	const cause = error instanceof Error ? (error.cause as { constraint_name?: string }) : null;
+	if (cause?.constraint_name === 'sources_source_url_active_unique')
+		return 'Another source already uses this web address';
+	if (cause?.constraint_name === 'sources_fetch_url_active_unique')
+		return 'Another source already uses this feed address';
+	console.error('[admin/sources] could not save the source', error);
+	return 'The source could not be saved. Check the settings and try again.';
+}
 
 function parseJsonField(value: FormDataEntryValue | null, fallback: object | Array<unknown>) {
 	const raw = (value as string | null)?.trim();
@@ -21,9 +59,43 @@ function parseNullableString(value: FormDataEntryValue | null) {
 	return raw ? raw : null;
 }
 
+/** A time typed into the source form is Pacific time, like every other staff form. */
 function parseNullableDate(value: FormDataEntryValue | null) {
 	const raw = (value as string | null)?.trim();
-	return raw ? new Date(raw) : null;
+	if (!raw) return null;
+	const date = siteTimeToDate(raw);
+	return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Ignores the final slash, which saving an address drops. */
+const sameAddress = (a: FormDataEntryValue | null, b: string) =>
+	(normalizePublicHttpUrl(String(a ?? '')) ?? a) === (normalizePublicHttpUrl(b) ?? b);
+
+/**
+ * The Feed address box shows the address that checks read. For some sources that one is in the
+ * reader settings, so a change goes there, and to the separate field only if that was a copy.
+ */
+function feedAddress(fd: FormData, sourceUrl: string) {
+	const adapterConfig = parseJsonField(fd.get('adapterConfig'), {});
+	const typed = parseNullableString(fd.get('fetchUrl'));
+	const reader = fd.get('loadedReaderAddress')?.toString();
+	const website = fd.get('loadedSourceUrl');
+	// A feed address that was only a copy of the website follows it.
+	const next = typed && sourceUrl !== website && sameAddress(website, typed) ? sourceUrl : typed;
+	if (!reader) return { adapterConfig, fetchUrl: next };
+	if (next === reader) return { adapterConfig };
+	optionalSafeSourceUrl(next, 'Fetch URL');
+	return {
+		// An empty box leaves the address out of the settings.
+		adapterConfig: { ...adapterConfig, fetchUrl: next ?? undefined },
+		...(sameAddress(fd.get('loadedFetchUrl'), reader) ? { fetchUrl: next } : {})
+	};
+}
+
+/** True when the form carries the value it was loaded with and staff did not change it. */
+function unchangedSinceLoad(fd: FormData, name: string) {
+	const loaded = fd.get('loaded' + name[0].toUpperCase() + name.slice(1));
+	return loaded !== null && loaded === fd.get(name);
 }
 
 function parseTagsFromTextarea(value: FormDataEntryValue | null) {
@@ -43,143 +115,117 @@ function parseTagsFromTextarea(value: FormDataEntryValue | null) {
 		.filter((tag) => tag.tagKey.length > 0);
 }
 
+const waiting = inArray(importedCandidates.status, ['pending_review', 'needs_info']);
+
+/** Every matching source with its one state, problems first. */
+export async function listSources(filters: Parameters<typeof getSourcesForAdmin>[0] = {}) {
+	const [{ items }, waitingCounts, failures] = await Promise.all([
+		// The state is worked out from five columns, so sorting and paging happen after loading.
+		getSourcesForAdmin({ ...filters, limit: 5000 }),
+		db
+			.select({ sourceId: importedCandidates.sourceId, count: sql<number>`count(*)::int` })
+			.from(importedCandidates)
+			.where(waiting)
+			.groupBy(importedCandidates.sourceId),
+		db
+			.selectDistinctOn([sourceFetchLog.sourceId], {
+				sourceId: sourceFetchLog.sourceId,
+				category: sourceFetchLog.errorCategory
+			})
+			.from(sourceFetchLog)
+			.where(inArray(sourceFetchLog.status, ['failure', 'timeout', 'partial']))
+			.orderBy(sourceFetchLog.sourceId, desc(sourceFetchLog.attemptedAt))
+	]);
+	const waitingFor = new Map(waitingCounts.map((row) => [row.sourceId, row.count]));
+	const failureOf = new Map(failures.map((row) => [row.sourceId, row.category]));
+	return items
+		.map((source) => ({
+			id: source.id,
+			name: source.name,
+			coils: source.coils,
+			lastCheckedAt: source.lastCheckedAt,
+			state: sourceState(source),
+			problem: problemText(source, failureOf.get(source.id)),
+			step: problemStep(source, failureOf.get(source.id)),
+			waiting: waitingFor.get(source.id) ?? 0
+		}))
+		.sort(byUrgency);
+}
+
 export async function loadSourceOpsDetail(sourceId: string) {
 	const detail = await getSourceById(sourceId);
 	if (!detail) return null;
+	const { source } = detail;
 
-	const [fetchLogs, batches, candidates, sourceRuns] = await Promise.all([
+	const [fetchLogs, candidates, runs, [waitingHere]] = await Promise.all([
 		getFetchLogsForSource(sourceId, 10),
-		db
-			.select()
-			.from(importBatches)
-			.where(eq(importBatches.sourceId, sourceId))
-			.orderBy(desc(importBatches.startedAt))
-			.limit(10),
 		getRecentCandidatesForSource(sourceId, 10),
-		getRecentSourceRuns(sourceId, 8)
+		getRecentSourceRuns(sourceId, 10).then(async (rows) => {
+			const stages = await getStagesByRun(rows.map((run) => run.id));
+			return rows.map((run) => ({ ...run, stages: stages.get(run.id) ?? [] }));
+		}),
+		db
+			.select({ count: sql<number>`count(*)::int` })
+			.from(importedCandidates)
+			.where(and(eq(importedCandidates.sourceId, sourceId), waiting))
 	]);
-	const sourceRunsWithStages = await Promise.all(
-		sourceRuns.map(async (run) => ({
-			...run,
-			stages: await getRunStages(run.id)
-		}))
-	);
 
-	const lastBatchMeta =
-		batches
-			.map((batch) => ({
-				batchId: batch.id,
-				meta: Array.isArray(batch.errors)
-					? batch.errors.find(
-							(entry) =>
-								entry && typeof entry === 'object' && (entry as { stage?: string }).stage === 'meta'
-						)
-					: null
-			}))
-			.find((entry) => entry.meta)?.meta ?? null;
+	// Config checks run in the ingestion Worker; the page still loads while it is down.
+	const validation = await Promise.resolve()
+		.then(() => ingestion().validateSources([source]))
+		.then(([result]) => result ?? null)
+		.catch((error: unknown) => {
+			console.error('[admin/sources/detail] could not validate source config', error);
+			return null;
+		});
 
-	const errorPatterns = fetchLogs.reduce<Record<string, number>>((acc, log) => {
-		const key = log.errorCategory ?? log.status;
-		if (!key) return acc;
-		acc[key] = (acc[key] ?? 0) + 1;
-		return acc;
-	}, {});
-
-	const validation = validateSourceConfig(detail.source);
-	const candidateOutcomeSummary = {
-		approved: candidates.filter((candidate) => candidate.status === 'approved').length,
-		autoApproved: candidates.filter((candidate) => candidate.status === 'auto_approved').length,
-		pending: candidates.filter((candidate) => candidate.status === 'pending_review').length,
-		needsInfo: candidates.filter((candidate) => candidate.status === 'needs_info').length,
-		rejected: candidates.filter((candidate) => candidate.status === 'rejected').length
-	};
-	const batchQualitySummary = {
-		totalFetched: batches.reduce((sum, batch) => sum + batch.itemsFetched, 0),
-		totalNormalized: batches.reduce((sum, batch) => sum + batch.itemsNormalized, 0),
-		totalNew: batches.reduce((sum, batch) => sum + batch.itemsNew, 0),
-		totalDuplicate: batches.reduce((sum, batch) => sum + batch.itemsDuplicate, 0),
-		totalUpdated: batches.reduce((sum, batch) => sum + batch.itemsUpdated, 0),
-		totalFailed: batches.reduce((sum, batch) => sum + batch.itemsFailed, 0)
-	};
-	const candidateQualitySummary = {
-		missingImage: candidates.filter(
-			(candidate) =>
-				Array.isArray(candidate.qualityFlags) &&
-				candidate.qualityFlags.some(
-					(flag) =>
-						flag && typeof flag === 'object' && (flag as { code?: string }).code === 'missing_image'
-				)
-		).length,
-		lowConfidence: candidates.filter((candidate) => {
-			const confidence =
-				candidate.confidence && typeof candidate.confidence === 'object'
-					? Number((candidate.confidence as { overall?: unknown }).overall ?? 1)
-					: 1;
-			return Number.isFinite(confidence) && confidence < 0.75;
-		}).length,
-		enrichmentFailures: candidates.filter((candidate) => {
-			const diagnostics =
-				candidate.diagnostics && typeof candidate.diagnostics === 'object'
-					? (candidate.diagnostics as Record<string, unknown>)
-					: {};
-			return diagnostics.detailEnrichmentFailed === true;
-		}).length,
-		conflictingUrls: candidates.filter(
-			(candidate) =>
-				Array.isArray(candidate.qualityFlags) &&
-				candidate.qualityFlags.some(
-					(flag) =>
-						flag &&
-						typeof flag === 'object' &&
-						(flag as { code?: string }).code === 'conflicting_urls'
-				)
-		).length,
-		missingKeyEntity: candidates.filter(
-			(candidate) =>
-				Array.isArray(candidate.qualityFlags) &&
-				candidate.qualityFlags.some(
-					(flag) =>
-						flag &&
-						typeof flag === 'object' &&
-						[
-							'missing_organization',
-							'missing_funder',
-							'missing_employer',
-							'missing_provider'
-						].includes((flag as { code?: string }).code ?? '')
-				)
-		).length
-	};
-
+	const lastFailure = fetchLogs.find((log) => log.errorCategory)?.errorCategory;
 	return {
-		source: detail.source,
+		source,
 		tags: detail.tags,
-		fetchLogs,
-		batches,
-		candidates,
-		lastBatchMeta,
+		state: sourceState(source),
+		problem: problemText(source, lastFailure),
+		step: problemStep(source, lastFailure),
+		fix: problemFix(source, lastFailure),
+		waiting: waitingHere.count,
+		checks: sourceChecks(runs, fetchLogs, source.coils),
+		finds: candidates.map((candidate) =>
+			importEntry({ ...candidate, sourceName: '', sourceSlug: '' })
+		),
 		validation,
-		publishSummary: {
-			approved: candidates.filter((candidate) => candidate.status === 'approved').length,
-			autoApproved: candidates.filter((candidate) => candidate.status === 'auto_approved').length
-		},
-		errorPatterns,
-		candidateOutcomeSummary,
-		batchQualitySummary,
-		candidateQualitySummary,
-		sourceRuns: sourceRunsWithStages
+		ingestionUnavailable: validation ? null : INGESTION_UNAVAILABLE
 	};
 }
 
+const defaultSourceDetailDeps = (): SourceDetailActionDeps => ({
+	getSourceById,
+	updateSource,
+	previewSource: (id) => ingestion().previewSource(id),
+	ingestSource: async (id, options) => {
+		const result = await ingestion().importSource(id, options.triggeredBy);
+		if (!result) throw new SourceBusyError();
+		return result;
+	},
+	runSourceNow: (id, _trigger, options) => ingestion().retrySource(id, options.triggeredBy)
+});
+
 type SourceDetailActionDeps = {
+	getSourceById: typeof getSourceById;
 	updateSource: typeof updateSource;
-	previewSource: typeof previewSource;
-	ingestSource: typeof ingestSource;
-	runSourceNow: typeof runSourceNow;
+	previewSource: typeof import('./ingestion/pipeline').previewSource;
+	ingestSource: (
+		id: string,
+		options: { triggeredBy: string | null }
+	) => ReturnType<typeof import('./ingestion/pipeline').ingestSource>;
+	runSourceNow: (
+		id: string,
+		trigger: string,
+		options: { triggeredBy: string | null }
+	) => ReturnType<typeof import('./ingestion/scheduler').runSourceNow>;
 };
 
 export function _createSourceConfigActions(
-	deps: SourceDetailActionDeps = { updateSource, previewSource, ingestSource, runSourceNow }
+	deps: SourceDetailActionDeps = defaultSourceDetailDeps()
 ) {
 	return {
 		updateSource: async ({ params, request }: { params: { id: string }; request: Request }) => {
@@ -188,10 +234,11 @@ export function _createSourceConfigActions(
 			const sourceUrl = (fd.get('sourceUrl') as string)?.trim();
 
 			if (!name) return fail(400, { error: 'Name is required' });
-			if (!sourceUrl) return fail(400, { error: 'Source URL is required' });
+			if (!sourceUrl) return fail(400, { error: 'Web address is required' });
 
 			try {
-				await deps.updateSource(params.id, {
+				const saved = await deps.updateSource(params.id, {
+					loadedSettings: fd.get('loadedSettings')?.toString() ?? '',
 					name,
 					description: parseNullableString(fd.get('description')),
 					sourceUrl,
@@ -224,7 +271,6 @@ export function _createSourceConfigActions(
 						| 'private_business'
 						| 'community',
 					adapterType: parseNullableString(fd.get('adapterType')),
-					adapterConfig: parseJsonField(fd.get('adapterConfig'), {}),
 					fetchCadence: ((fd.get('fetchCadence') as string) || 'manual') as
 						| 'hourly'
 						| 'every_6h'
@@ -233,53 +279,50 @@ export function _createSourceConfigActions(
 						| 'biweekly'
 						| 'monthly'
 						| 'manual',
-					fetchUrl: parseNullableString(fd.get('fetchUrl')),
-					status: ((fd.get('status') as string) || 'discovered') as
-						| 'discovered'
-						| 'configuring'
-						| 'active'
-						| 'paused'
-						| 'deprecated'
-						| 'disabled'
-						| 'manual_only',
-					healthStatus: ((fd.get('healthStatus') as string) || 'unknown') as
-						| 'healthy'
-						| 'degraded'
-						| 'unhealthy'
-						| 'stale'
-						| 'broken'
-						| 'auth_required'
-						| 'unknown',
-					enabled: fd.has('enabled'),
-					nextCheckAt: parseNullableDate(fd.get('nextCheckAt')),
+					...feedAddress(fd, sourceUrl),
+					// A field staff left as the form loaded it is not written, so a save
+					// cannot undo what a run set after the form was opened.
+					status: unchangedSinceLoad(fd, 'status')
+						? undefined
+						: (((fd.get('status') as string) || 'discovered') as
+								| 'discovered'
+								| 'configuring'
+								| 'active'
+								| 'paused'
+								| 'deprecated'
+								| 'disabled'
+								| 'manual_only'),
+					healthStatus: unchangedSinceLoad(fd, 'healthStatus')
+						? undefined
+						: (((fd.get('healthStatus') as string) || 'unknown') as
+								| 'healthy'
+								| 'degraded'
+								| 'unhealthy'
+								| 'stale'
+								| 'broken'
+								| 'auth_required'
+								| 'unknown'),
+					enabled:
+						fd.get('loadedEnabled') === String(fd.has('enabled')) ? undefined : fd.has('enabled'),
+					// A blank field leaves the stored time: clearing it would stop scheduled checks.
+					nextCheckAt: parseNullableDate(fd.get('nextCheckAt')) ?? undefined,
 					stewardNotes: parseNullableString(fd.get('stewardNotes')),
 					ownerUserId: parseNullableString(fd.get('ownerUserId')),
-					attributionRequired: fd.has('attributionRequired'),
-					attributionText: parseNullableString(fd.get('attributionText')),
-					reviewRequired: fd.has('reviewRequired'),
-					autoApprove: fd.has('autoApprove'),
+					...publishingFlagsFor(fd.get('publishing')),
 					quarantined: fd.has('quarantined'),
 					quarantineReason: parseNullableString(fd.get('quarantineReason')),
 					adapterVersion: parseNullableString(fd.get('adapterVersion')),
 					confidenceScore: parseNullableString(fd.get('confidenceScore'))
 						? Number(fd.get('confidenceScore'))
 						: null,
-					riskProfile: parseJsonField(fd.get('riskProfile'), {
-						freshness: 'medium',
-						duplication: 'medium',
-						legal: 'low',
-						normalization: 'medium',
-						maintenance: 'medium',
-						moderation: 'medium'
-					}),
 					dedupeStrategies: fd.getAll('dedupeStrategies') as string[] as Array<
 						'url_match' | 'title_fuzzy' | 'composite_key' | 'content_hash' | 'external_id'
 					>,
-					dedupeConfig: parseJsonField(fd.get('dedupeConfig'), {}),
-					pauseReason: parseNullableString(fd.get('pauseReason')),
-					pausedAt: parseNullableDate(fd.get('pausedAt')),
-					deprecatedAt: parseNullableDate(fd.get('deprecatedAt')),
-					qaNotes: parseJsonField(fd.get('qaNotes'), []),
+					// The form has no fields for these, so only a posted value changes them.
+					...(fd.has('deprecatedAt')
+						? { deprecatedAt: parseNullableDate(fd.get('deprecatedAt')) }
+						: {}),
+					...(fd.has('qaNotes') ? { qaNotes: parseJsonField(fd.get('qaNotes'), []) } : {}),
 					tags:
 						parseTagsFromTextarea(fd.get('tagsText')) ??
 						(fd.getAll('tagKey') as string[]).map((tagKey, index) => ({
@@ -287,26 +330,22 @@ export function _createSourceConfigActions(
 							tagValue: ((fd.getAll('tagValue') as string[])[index] ?? '').trim()
 						}))
 				});
+				if (!saved) return fail(409, { error: savedElsewhere });
 			} catch (err) {
-				return fail(400, {
-					error: err instanceof Error ? err.message : 'Failed to update source'
-				});
+				return fail(400, { error: sourceFormError(err) });
 			}
 
 			return { success: true };
 		},
-		pauseSource: async ({ params, request }: { params: { id: string }; request: Request }) => {
-			const fd = await request.formData();
-			await deps.updateSource(params.id, {
-				status: 'paused',
-				pausedAt: new Date(),
-				pauseReason: parseNullableString(fd.get('pauseReason'))
-			});
-			return { success: true };
-		},
+		/** Turn checks on, whatever had stopped them. A hold stays until someone removes it. */
 		resumeSource: async ({ params }: { params: { id: string } }) => {
+			const current = await deps.getSourceById(params.id);
 			await deps.updateSource(params.id, {
+				// "Only when staff check it" would leave the switch on and nothing checked.
+				...(current?.source.fetchCadence === 'manual' ? { fetchCadence: 'daily' as const } : {}),
 				status: 'active',
+				enabled: true,
+				deprecatedAt: null,
 				pausedAt: null,
 				pauseReason: null
 			});
@@ -346,9 +385,13 @@ export function _createSourceConfigActions(
 	};
 }
 
-export function _createSourceRunActions(
-	deps: SourceDetailActionDeps = { updateSource, previewSource, ingestSource, runSourceNow }
-) {
+/** A thrown error means the ingestion Worker is paused, unbound or failing: say so, not the raw error. */
+function ingestionFailure(error: unknown) {
+	console.error('[admin/sources] ingestion Worker call failed', error);
+	return fail(503, { error: INGESTION_UNAVAILABLE });
+}
+
+export function _createSourceRunActions(deps: SourceDetailActionDeps = defaultSourceDetailDeps()) {
 	return {
 		testSource: async ({ params }: { params: { id: string } }) => {
 			try {
@@ -359,26 +402,24 @@ export function _createSourceRunActions(
 					preview
 				};
 			} catch (err) {
-				return fail(400, {
-					error: err instanceof Error ? err.message : 'Failed to test source'
-				});
+				return ingestionFailure(err);
 			}
 		},
-		runImport: async ({ params }: { params: { id: string } }) => {
+		runImport: async ({ params, locals }: { params: { id: string }; locals?: App.Locals }) => {
 			try {
 				const result = await deps.ingestSource(params.id, {
-					trigger: 'manual_import',
-					enableAutoApprove: true
+					triggeredBy: locals?.user?.id ?? null
 				});
+				if (!result.success)
+					return fail(400, { error: result.errors[0] ?? 'Source import failed' });
 				return {
 					success: true,
 					previewMode: 'import',
 					importResult: result
 				};
 			} catch (err) {
-				return fail(400, {
-					error: err instanceof Error ? err.message : 'Failed to import source'
-				});
+				if (err instanceof SourceBusyError) return fail(409, { error: err.message });
+				return ingestionFailure(err);
 			}
 		},
 		retrySource: async ({ params, locals }: { params: { id: string }; locals: App.Locals }) => {
@@ -386,21 +427,21 @@ export function _createSourceRunActions(
 				const runResult = await deps.runSourceNow(params.id, 'admin_retry', {
 					triggeredBy: locals.user?.id ?? null
 				});
+				if (!runResult.success)
+					return fail(400, { error: runResult.error ?? 'Source run failed', runResult });
 				return {
 					success: true,
 					runResult
 				};
 			} catch (err) {
-				return fail(400, {
-					error: err instanceof Error ? err.message : 'Failed to retry source'
-				});
+				return ingestionFailure(err);
 			}
 		}
 	};
 }
 
 export function _createSourceDetailActions(
-	deps: SourceDetailActionDeps = { updateSource, previewSource, ingestSource, runSourceNow }
+	deps: SourceDetailActionDeps = defaultSourceDetailDeps()
 ) {
 	return {
 		..._createSourceConfigActions(deps),

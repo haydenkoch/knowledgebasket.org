@@ -3,12 +3,13 @@ import {
 	formatToolboxLabel,
 	getToolboxHostLabel,
 	getToolboxPrimaryActionLabel,
-	getToolboxProvider,
-	isPdfLikeUrl
+	getToolboxProvider
 } from '../src/lib/toolbox/presentation';
 
 describe('toolbox presentation helpers', () => {
 	it('formats common toolbox labels cleanly', () => {
+		expect(formatToolboxLabel('text/html')).toBe('Web page');
+		expect(formatToolboxLabel('application/pdf')).toBe('PDF');
 		expect(formatToolboxLabel('pdf')).toBe('PDF');
 		expect(formatToolboxLabel('policy document')).toBe('Policy Document');
 		expect(formatToolboxLabel('apple-podcasts')).toBe('Apple-Podcasts');
@@ -30,12 +31,6 @@ describe('toolbox presentation helpers', () => {
 			'ArcGIS StoryMaps'
 		);
 		expect(getToolboxHostLabel('https://example.org/resource')).toBe('example.org');
-	});
-
-	it('detects PDF-like links', () => {
-		expect(isPdfLikeUrl('https://example.org/file.pdf')).toBe(true);
-		expect(isPdfLikeUrl('https://example.org/file.pdf?download=1')).toBe(true);
-		expect(isPdfLikeUrl('https://example.org/page')).toBe(false);
 	});
 
 	it('chooses provider-aware primary action labels', () => {

@@ -1,8 +1,12 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
 import { fail } from '@sveltejs/kit';
+import { isAbsoluteHttpUrl } from '$lib/config/public-assets';
 import type { Actions } from './$types';
 import { createBusiness } from '$lib/server/red-pages';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
 import { buildSubmissionAdminNotes } from '$lib/server/submission-notes';
+
+export const load = async () => ({ choices: listingChoices('red-pages', await getAllOptions()) });
 
 type RedPagesSubmitDeps = {
 	createBusiness: (data: Parameters<typeof createBusiness>[0]) => Promise<unknown>;
@@ -18,12 +22,6 @@ export function _createRedPagesSubmitActions(
 				RATE_LIMIT_POLICIES.publicSubmit,
 				'/red-pages/submit'
 			);
-			if (!rateLimit.allowed) {
-				return fail(429, {
-					error: `Too many submissions. Please wait ${rateLimit.retryAfterSeconds} seconds and try again.`
-				});
-			}
-
 			const { request, locals } = event;
 			const formData = await request.formData();
 			const business_name = formData.get('business_name')?.toString().trim() ?? '';
@@ -48,6 +46,23 @@ export function _createRedPagesSubmitActions(
 				contact_phone
 			};
 
+			if (!rateLimit.allowed) {
+				return fail(429, {
+					error: `Too many submissions. Please wait ${rateLimit.retryAfterSeconds} seconds and try again.`,
+					values
+				});
+			}
+
+			// The form was opened signed in but the session has since ended. Saving
+			// now would detach the submission from the account that wrote it.
+			if (formData.get('signed_in') && !locals.user) {
+				return fail(401, {
+					error:
+						'You were signed out before this was sent, so it has not been submitted. Sign in again in another tab, then press Submit. Nothing you typed has been lost.',
+					values
+				});
+			}
+
 			if (
 				!business_name ||
 				!tribal_affiliation ||
@@ -59,6 +74,13 @@ export function _createRedPagesSubmitActions(
 				return fail(400, {
 					error:
 						'Please fill in all required fields: Business name, Tribal affiliation, Service type, Description, Your name, and Your email.',
+					values
+				});
+			}
+
+			if (website && !isAbsoluteHttpUrl(website)) {
+				return fail(400, {
+					error: 'Website must be a full link starting with http:// or https://.',
 					values
 				});
 			}

@@ -51,9 +51,7 @@ async function signInAndGetCookie(baseUrl: string, email: string, password: stri
 
 describe('public route smoke tests', () => {
 	beforeAll(async () => {
-		server = await startDevServer(4173, {
-			MEILISEARCH_HOST: 'http://127.0.0.1:65534'
-		});
+		server = await startDevServer(4173);
 	});
 
 	afterAll(async () => {
@@ -165,14 +163,30 @@ describe('public route smoke tests', () => {
 	});
 
 	it('renders semantic pagination navigation on public browse pages', async () => {
-		const html = await fetch(`${server.baseUrl}/toolbox`).then((response) => response.text());
-		const $ = cheerio.load(html);
-		const paginationNav = $('nav[aria-label="Pagination"]');
+		// The toolbox only paginates with more than a page of resources, so bring our own
+		// instead of relying on whatever the database happens to hold.
+		const key = `smoke-${randomUUID()}`;
+		const rows = Array.from({ length: 60 }, (_, index) => ({
+			slug: `${key}-${index}`,
+			title: `Smoke resource ${index}`,
+			resource_type: 'guide',
+			status: 'published',
+			published_at: new Date()
+		}));
+		await sql`insert into toolbox_resources ${sql(rows)}`;
 
-		expect(paginationNav.length).toBeGreaterThan(0);
-		expect(paginationNav.text()).toContain('Previous');
-		expect(paginationNav.text()).toContain('Next');
-		expect(paginationNav.find('[aria-current="page"]').length).toBeGreaterThan(0);
+		try {
+			const html = await fetch(`${server.baseUrl}/toolbox`).then((response) => response.text());
+			const $ = cheerio.load(html);
+			const paginationNav = $('nav[aria-label="Pagination"]');
+
+			expect(paginationNav.length).toBeGreaterThan(0);
+			expect(paginationNav.text()).toContain('Previous');
+			expect(paginationNav.text()).toContain('Next');
+			expect(paginationNav.find('[aria-current="page"]').length).toBeGreaterThan(0);
+		} finally {
+			await sql`delete from toolbox_resources where slug like ${key + '-%'}`;
+		}
 	});
 
 	it('renders the global search page for a populated query', async () => {

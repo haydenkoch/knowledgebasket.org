@@ -45,18 +45,6 @@ export const GET: RequestHandler = async ({ url, request, locals, getClientAddre
 	}
 
 	const search = await runUnifiedSearch(searchRequest);
-	if (search.resultSource === 'database' && search.query.length >= 2) {
-		logServerEvent(
-			'search.compatibility_mode',
-			{
-				path: '/api/search',
-				query: search.query,
-				readiness: search.readiness.state
-			},
-			search.readiness.state === 'partial' ? 'warn' : 'info'
-		);
-	}
-
 	const headers = new Headers(buildRateLimitHeaders(rateLimit));
 	if (adminSurface) headers.set('cache-control', 'private, no-store');
 	return json(search, { headers });

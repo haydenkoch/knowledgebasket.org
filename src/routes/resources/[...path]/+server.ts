@@ -1,7 +1,8 @@
-import { error } from '@sveltejs/kit';
-import { resolve } from 'path';
-import { readFile } from 'fs/promises';
-import { existsSync } from 'fs';
+import { dev } from '$app/environment';
+import { error, redirect } from '@sveltejs/kit';
+import { resolve, sep } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { env } from '$env/dynamic/private';
 
 /** Project resources (PDFs etc.). Set KB_RESOURCES_PATH in .env for a fixed path; otherwise uses cwd/resources or ../resources. */
@@ -17,26 +18,28 @@ function getResourcesDir(): string {
 }
 
 export async function GET({ params }) {
-	const pathSegments = params.path || '';
-	const decoded = pathSegments
-		.split('/')
-		.map((s) => decodeURIComponent(s))
-		.join('/');
-	if (!decoded || decoded.includes('..')) {
+	const decoded = params.path;
+	if (
+		!decoded ||
+		decoded.includes('\\') ||
+		decoded.split('/').some((part) => !part || part === '.' || part === '..')
+	) {
 		throw error(400, 'Invalid path');
+	}
+	if (/\.html?$/i.test(decoded)) error(403, 'HTML resources are not served inline');
+	if (!dev) {
+		const key = decoded.split('/').map(encodeURIComponent).join('/');
+		redirect(307, `/uploads/resources/${key}`);
 	}
 	const base = getResourcesDir();
 	const fullPath = resolve(base, decoded);
-	if (!fullPath.startsWith(base)) {
+	if (!fullPath.startsWith(base + sep)) {
 		throw error(403, 'Forbidden');
 	}
 	if (!existsSync(fullPath)) {
 		throw error(404, 'Not found');
 	}
 	const ext = (decoded.split('.').pop() || '').toLowerCase();
-	if (ext === 'html') {
-		throw error(403, 'HTML resources are not served inline');
-	}
 	const contentType =
 		ext === 'pdf'
 			? 'application/pdf'

@@ -32,7 +32,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	}
 	return {
 		redirect: url.searchParams.get('redirect') ?? null,
-		message: url.searchParams.get('message') ?? null,
+		// A confirmation link that has expired comes back to the same address with an error added.
+		message:
+			url.searchParams.get('message') === 'verified' && url.searchParams.has('error')
+				? 'link-failed'
+				: (url.searchParams.get('message') ?? null),
 		googleEnabled: googleAuthEnabled,
 		googleError:
 			url.searchParams.get('google') === 'error'
@@ -71,6 +75,14 @@ export const actions: Actions = {
 			role = (result.user as { role?: string | null }).role ?? undefined;
 		} catch (error) {
 			if (error instanceof APIError) {
+				if ((error.body as { code?: string } | undefined)?.code === 'EMAIL_NOT_VERIFIED') {
+					return fail(400, {
+						message:
+							'Your email address is not verified yet. Open the link in the email we sent when you registered.',
+						unverified: true,
+						email
+					});
+				}
 				return fail(400, { message: error.message || 'Invalid email or password.', email });
 			}
 			return fail(500, { message: 'Something went wrong. Please try again.', email });

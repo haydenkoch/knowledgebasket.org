@@ -8,179 +8,59 @@ Knowledge Basket is a SvelteKit product that brings together five public "coils"
 - Jobs
 - Toolbox
 
-This is an in-progress product, not a greenfield starter. The codebase already includes meaningful public and admin implementation work, but only Events is currently close to full end-to-end operations. Funding, Red Pages, Jobs, and Toolbox should be treated as curated beta surfaces until shared submission, moderation, and admin tooling is completed.
+## Hosting
 
-## Source Of Truth
+| Component                               | Responsibility                                                            |
+| --------------------------------------- | ------------------------------------------------------------------------- |
+| [Web Worker](wrangler.jsonc)            | SvelteKit pages, authentication, admin actions, API and static assets     |
+| [Ingestion Worker](ingestion/worker.ts) | Private admin calls, scheduled imports, optional expiry and review emails |
+| Neon PostgreSQL                         | Application data, search, moderation, import history and locks            |
+| Private Cloudflare R2                   | Uploaded media and documents streamed through `/uploads/*`                |
 
-The code is canonical.
+Cloudflare Email Service delivers transactional messages. Search reads published, listed rows on demand. Publishing and moderation take effect in the same database transaction as the edit. No search server, synchronization job or public scheduling endpoint is required.
 
-- Product behavior: `src/routes/**`
-- Shared UI and interaction patterns: `src/lib/components/**`
-- Server/data behavior: `src/lib/server/**`
-- Theme tokens: `src/lib/theme/theme.css`
+## Staging
 
-Docs in `docs/` are there to explain the current implementation and intended direction, but if a doc conflicts with route or server code, trust the code first and update the doc.
+The [public staging site](https://knowledgebasket-staging.ourindigenousfutures.workers.dev) uses the **Knowledge Basket Staging** Neon project, branch `staging`, database `knowledgebasket_staging`. Use synthetic data only. The web Worker sends `X-Robots-Tag: noindex, nofollow`. Anyone with the URL can still visit it.
 
-Use [docs/README.md](/Users/hayden/Desktop/kb/site/docs/README.md) as the map of where product, review, and planning docs currently live.
+Use the Cloudflare account that manages `knowledgebasket.org`. Apply any pending [reviewed migrations](docs/DATABASE_MIGRATIONS.md) using the staging project's direct connection. Then run `pnpm deploy:staging` to build the site, update the private ingestion Worker first, and publish the web Worker. Check [staging health](https://knowledgebasket-staging.ourindigenousfutures.workers.dev/api/health) and search for a sample listing. The deploy command preserves existing Worker secrets and does not migrate or reseed the database.
 
-## Current State
+Both Workers need their own staging `DATABASE_URL` with TLS. Use the pooled endpoint for web and the direct endpoint for ingestion. Set a staging-only `BETTER_AUTH_SECRET` on web. Use `--env staging` with all Wrangler commands targeting these Workers. The private `knowledgebasket-uploads-staging` bucket serves public site assets through `/uploads/`.
 
-- Public surfaces exist for all five coils.
-- Public organization and venue pages exist.
-- Admin now has stronger operational tooling for Events, Sources, Organizations, Venues, and Search.
-- Source review, source health, candidate publishing, source-to-live merge history, and search reindexing now exist under `/admin/sources` and `/admin/settings/search`.
-- Organization and venue admin now support aliases, duplicate suggestions, and merge workflows.
-- Public `/events` now reads reviewed database content instead of merging a hardcoded runtime iCal feed.
-- Public submissions are live for Events, Funding, Red Pages, Jobs, and Toolbox. Each submit flow writes a pending record for moderation.
-- Global search is available, but multi-coil results depend on Meilisearch indexing. Without Meilisearch, fallback search is events-only.
+Scheduled imports, preview URLs and outgoing mail are disabled in staging. Wrangler's warning about the omitted email binding is expected. Email verification and password resets require an email binding and verified sender before they can be tested.
 
-## Local Development
+## Local development
 
-From the `site/` directory:
+Use Node 24 and pnpm 10. Set `DATABASE_URL` to a disposable PostgreSQL database, `ORIGIN` to the local site URL, `PUBLIC_ASSET_BASE_URL` to that URL plus `/uploads`, and `BETTER_AUTH_SECRET` to a local random value of at least 32 characters. Use a local SMTP catcher for development mail.
 
 ```sh
-pnpm install
-cp .env.local.example .env
+pnpm install --frozen-lockfile
+pnpm db:migrate
+pnpm db:seed:ci
 pnpm dev
 ```
 
-Open the app at [http://localhost:5173](http://localhost:5173).
+Only run the fixture seed on an empty development database. For ingestion work, run `pnpm dev:ingestion` in a second terminal. Set its Wrangler development variables separately, including a direct connection to the same local database. Ordinary browsing and search don't run imports. Vite uses local emulated bindings. Only files in `public/` ship as static assets. Leave local media collections in `static/` for the optional import scripts.
 
-## Local Services
-
-From the repo root, start supporting services:
+## Verification
 
 ```sh
-docker compose up -d
+pnpm check
+pnpm lint
+pnpm test
+pnpm check:deploy
 ```
 
-Common local dependencies:
+While working, run only the test files that cover your change, such as `pnpm test tests/url-safety.test.ts`. Run the full set once before you finish.
 
-- Postgres
-- Meilisearch
-- MinIO
-- Redis
+The deployment check builds SvelteKit and dry-runs both Workers. Run `pnpm test:e2e` with Chrome installed for browser checks. Use [the production runbook](docs/PRODUCTION_RUNBOOK.md) for credentials, cutover, deployment order and rollback. See [database migrations](docs/DATABASE_MIGRATIONS.md), [source operations](docs/SOURCE_OPS_HANDOFF.md) and [the documentation map](docs/README.md).
 
-If you only need search locally, you can start just Meilisearch:
+## Where to work
 
-```sh
-cd ..
-docker compose up -d meilisearch
-curl http://localhost:7700/health
-```
-
-Use `.env.local.example` as the local development template and copy it to `site/.env`.
-Use `.env.example` as the production or staging checklist for your hosting environment variables.
-
-Public placeholder/branding assets are now expected to already exist in MinIO, with
-`PUBLIC_ASSET_BASE_URL` pointing at a public bucket root or CDN origin. `pnpm images:sync`
-is a one-time migration tool for a checkout that still has the legacy `static/images` files;
-steady-state environments should restore the bucket from snapshots or replication instead.
-
-## Database And Search
-
-Useful scripts:
-
-Schema changes ship as committed migrations; see [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md).
-
-```sh
-pnpm db:generate --name <change>   # write a migration from schema changes, then review and commit it
-pnpm db:migrate                    # apply committed migrations (what Railway runs before deploy)
-pnpm db:check-migrations           # fail if the schema has changes with no migration (CI runs this)
-pnpm db:push                       # local disposable databases only; refused for non-local hosts
-pnpm db:baseline                   # dry run for the one-time cutover in the migrations guide
-pnpm db:studio
-pnpm db:seed
-pnpm db:seed:events
-pnpm db:seed:coils
-pnpm db:seed:sources
-pnpm auth:schema
-```
-
-Notes:
-
-- `pnpm db:seed` now runs the launch-data seed: events, non-event coils, and source registry seeds when the shared source seed file is available.
-- `pnpm auth:schema` writes better-auth's generated tables to `.svelte-kit/auth.schema.generated.ts` for comparison. Copy any changes into `src/lib/server/db/auth.schema.ts` by hand: that file also holds app-owned profile columns the generator does not know about.
-- `pnpm db:seed:events` runs the legacy events CSV seed only.
-- `pnpm db:seed:coils` seeds Funding, Red Pages, Jobs, and Toolbox sample content.
-- `pnpm db:seed:sources` seeds the source registry from shared `seed-sources.json` data when that file is present in the linked data repo.
-- Search indexing uses Meilisearch when configured.
-- Health status for DB, search, object storage, and source ops is exposed at `GET /api/health`.
-- After applying DB migrations, restart the dev server so cached schema-health warnings clear.
-- Recent additive migrations include source-ops snapshot support and aliases on organizations/venues.
-- `POST /api/reindex` is protected in production. Use an admin/moderator session or send `x-reindex-secret` matching `REINDEX_SECRET`.
-- The admin UI also exposes search reindexing at `/admin/settings/search`.
-- `sitemap.xml`, `robots.txt`, and `manifest.webmanifest` are generated as part of the app surface.
-- `pnpm start` now runs `pnpm db:migrate` before booting the Node server so deploys apply schema changes as part of startup on single-instance environments.
-
-## Production Environment Contract
-
-Launch environments should set, at minimum:
-
-- Core runtime: `DATABASE_URL`, `BETTER_AUTH_SECRET`, and a public origin (`ORIGIN`, or `RAILWAY_PUBLIC_DOMAIN` while bootstrapping on Railway)
-- Email/auth: `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, plus `SMTP_SECURE` or `SMTP_REQUIRE_TLS`
-- Search: `MEILISEARCH_HOST`, `MEILISEARCH_API_KEY`
-- Object storage: `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`
-- Public assets: `PUBLIC_ASSET_BASE_URL`
-- Privileged ops: `REINDEX_SECRET`, `SOURCE_OPS_SECRET`
-
-Recommended observability settings:
-
-- `SENTRY_DSN` and/or `PUBLIC_SENTRY_DSN`
-- `PUBLIC_POSTHOG_KEY` and optional `PUBLIC_POSTHOG_HOST`
-- `LOG_LEVEL`
-- `ERROR_WEBHOOK_URL`
-
-In production, startup now validates this contract and fails fast on missing or clearly invalid required settings.
-
-## Railway Deployment
-
-The app is already configured for Railway's Node deployment path:
-
-- SvelteKit uses `@sveltejs/adapter-node`
-- `railway.toml` sets the build command, runs `pnpm db:migrate` as a pre-deploy step, starts the app with `pnpm start:app`, and health-checks `GET /api/health`
-- `pnpm start` is still available for non-Railway single-instance environments that want migrations on boot
-
-Recommended Railway setup:
-
-1. Create an app service from this `site/` directory.
-2. Add a Postgres service and point `DATABASE_URL` at it.
-3. Generate a Railway public domain.
-4. Set `ORIGIN` to your app URL. If you are using only the generated Railway domain, the app can fall back to `RAILWAY_PUBLIC_DOMAIN`, but explicit `ORIGIN` is still the safer default.
-5. Add the rest of the required production variables from the contract above.
-6. Redeploy and verify `GET /api/health`, auth flows, and `/sitemap.xml`.
-
-Operational notes:
-
-- Railway injects `PORT`; the Node adapter will bind to it automatically.
-- The generated `RAILWAY_PUBLIC_DOMAIN` is good enough for a first deploy, but switch `ORIGIN` to your custom domain before finalizing Google OAuth or canonical URLs.
-- If you later split this repo into multiple Railway services, move the start command into each service's dashboard settings so the shared `railway.toml` does not force the same process everywhere.
-
-## Quality Status
-
-As of the current takeover baseline:
-
-- `pnpm check` should pass.
-- `pnpm lint` should pass.
-- `pnpm test` runs the smoke and handler tests.
-- `pnpm test:search:indexed` validates the Meilisearch-backed contract.
-- `pnpm test:search:degraded` validates compatibility-mode search when Meilisearch is unavailable.
-- `pnpm test:e2e` runs browser coverage plus axe checks for representative public, auth, account, and admin flows.
-  Local runs launch the system Google Chrome (`channel: 'chrome'` in `playwright.config.ts`), so install Chrome first; CI (`CI` set) uses Playwright's bundled Chromium instead.
-- `pnpm build` should pass and now targets the Node adapter.
-
-## Key Docs
-
-- `docs/README.md`
-- `docs/TAKEOVER_AUDIT.md`
-- `docs/ADR-001-source-of-truth.md`
-- `docs/ADR-002-curated-beta-coils.md`
-- `docs/DESIGN_SYSTEM.md`
-- `docs/PERFORMANCE.md`
-- `docs/ANALYTICS_AND_MARKETING.md`
-- `docs/PRODUCTION_RUNBOOK.md`
-- `docs/ops-content-workflows.md`
-- `docs/SOURCE_OPS_HANDOFF.md`
+- Site and admin routes live in `src/routes/` and shared components in `src/lib/components/`.
+- [Search](src/lib/server/search-postgres.ts) and [database access](src/lib/server/db/index.ts) use Drizzle and PostgreSQL.
+- [The private entry point](ingestion/worker.ts) runs the [source adapters and pipeline](src/lib/server/ingestion/). Web actions use a service binding. Source status reads stay on the web side.
+- Maintenance scripts run on demand with Node. They are excluded from the deployed Workers.
 
 ## Short-Term Direction
 

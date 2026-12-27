@@ -1,43 +1,30 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startDevServer } from './helpers/dev-server';
 
-const getUploadObject = vi.fn();
-const captureServerError = vi.fn();
-
-vi.mock('../src/lib/server/object-storage', () => ({
-	getUploadObject
-}));
-
-vi.mock('../src/lib/server/observability', () => ({
-	captureServerError
+vi.mock('$lib/server/media-access', () => ({
+	mediaAudience: async () => 'public',
+	PUBLIC_MEDIA_PREFIXES: [],
+	PUBLIC_EDGE_SECONDS: 300
 }));
 
 describe('toolbox document delivery', () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	afterEach(() => {
-		vi.resetModules();
-	});
-
 	it('serves uploaded PDFs inline even when storage metadata is missing', async () => {
-		getUploadObject.mockResolvedValueOnce({
-			body: Buffer.from('%PDF-1.4\n'),
-			contentType: null,
-			contentLength: null,
-			lastModified: null,
-			etag: null
-		});
-
+		const get = vi.fn(async () => ({
+			body: new Response('%PDF-1.4\n').body,
+			size: 9,
+			uploaded: new Date(),
+			httpEtag: '"pdf"'
+		}));
 		const mod = await import('../src/routes/uploads/[...path]/+server');
 		const response = await mod.GET({
-			params: { path: 'toolbox/original/example.pdf' }
+			params: { path: 'toolbox/original/example.pdf' },
+			url: new URL('https://kb.example.com/uploads/toolbox/original/example.pdf'),
+			request: new Request('https://kb.example.com/uploads/toolbox/original/example.pdf'),
+			platform: { env: { UPLOADS: { get } } }
 		} as never);
-
 		expect(response.headers.get('content-type')).toBe('application/pdf');
 		expect(response.headers.get('content-disposition')).toBe('inline');
 	});

@@ -1,948 +1,628 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { flip } from 'svelte/animate';
-	import { dragHandleZone, dragHandle } from 'svelte-dnd-action';
-	import * as Collapsible from '$lib/components/ui/collapsible/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
+	import { dragHandleZone, dragHandle, type DndEvent } from 'svelte-dnd-action';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Columns2 from '@lucide/svelte/icons/columns-2';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import EyeOff from '@lucide/svelte/icons/eye-off';
+	import FileText from '@lucide/svelte/icons/file-text';
+	import GripVertical from '@lucide/svelte/icons/grip-vertical';
+	import Image from '@lucide/svelte/icons/image';
+	import Plus from '@lucide/svelte/icons/plus';
+	import Star from '@lucide/svelte/icons/star';
+	import X from '@lucide/svelte/icons/x';
+	import { toast } from 'svelte-sonner';
+	import RichTextEditor from '$lib/components/molecules/RichTextEditor.svelte';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
+	import { Button, buttonVariants } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
-	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
+	import { Switch } from '$lib/components/ui/switch/index.js';
+	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import {
+		CONTAINER_CHILD_SOURCES,
 		DEFAULT_HEADINGS,
 		HOMEPAGE_LAYOUT_LABELS,
 		IMAGE_HEIGHT_LABELS,
 		SOURCE_HAS_DATE_FILTER,
 		SOURCE_LAYOUT_PRESETS,
 		SOURCE_SORT_OPTIONS,
-		CONTAINER_CHILD_SOURCES,
 		createSection,
-		genSectionId,
-		type HomepageSectionConfig,
+		homepageSectionShows,
+		resolveSectionLayoutPreset,
 		type HomepageFeaturedRef,
-		type HomepageLayoutPreset,
-		type ContainerColumns,
-		type ImageHeight,
-		type ImageFit,
-		type SectionSource
+		type HomepageSectionConfig,
+		type SortDir,
+		type SortField
 	} from '$lib/data/homepage';
-	import HomepageFeaturedSearch from './HomepageFeaturedSearch.svelte';
-	import {
-		BookOpen,
-		Briefcase,
-		Calendar,
-		ChevronDown,
-		Coins,
-		Columns2,
-		Columns3,
-		Eye,
-		EyeOff,
-		FileText,
-		GripVertical,
-		ImageIcon,
-		Sparkles,
-		Plus,
-		Trash2,
-		Wrench,
-		X
-	} from '@lucide/svelte';
 	import { coilLabels, type CoilKey } from '$lib/data/kb';
-	import { toast } from 'svelte-sonner';
+	import { webAddress } from '../editor-support';
+	import ChoiceRow from '../ChoiceRow.svelte';
+	import Disclosure from '../Disclosure.svelte';
+	import ListingImage from '../ListingImage.svelte';
+	import OptionField from '../OptionField.svelte';
+	import HomepageFeaturedSearch from './HomepageFeaturedSearch.svelte';
+	import HomepageSectionRow from './HomepageSectionRow.svelte';
+	import {
+		SOURCE_LABELS,
+		focusSection,
+		sectionName,
+		type SectionPreviews
+	} from './homepage-support';
 
+	/** One homepage section: what it shows, where it sits, and its settings when opened. */
 	let {
 		section,
-		expanded = false,
-		sectionPreview = [],
-		loadingPreview = false,
+		previews,
+		pictures,
+		opened,
+		position,
+		count,
 		onupdate,
-		onremove,
-		ontoggleexpand,
-		ontoggleexcluded
+		onpicture,
+		onmove,
+		onremove
 	}: {
 		section: HomepageSectionConfig;
-		expanded: boolean;
-		sectionPreview: { id: string; title: string; skipped: boolean }[];
-		loadingPreview: boolean;
+		previews: SectionPreviews;
+		/** Pictures by listing. */
+		pictures: Record<string, string>;
+		/** Which sections are open, shared with the page. */
+		opened: Record<string, boolean>;
+		position: number;
+		count: number;
 		onupdate: (section: HomepageSectionConfig) => void;
+		/** The picture of a listing just picked, for this page only. */
+		onpicture: (itemId: string, imageUrl: string) => void;
+		onmove: (to: number) => void;
 		onremove: () => void;
-		ontoggleexpand: () => void;
-		ontoggleexcluded: (itemId: string, skipped: boolean) => void;
 	} = $props();
 
-	const SOURCE_LABELS: Record<string, string> = {
-		events: 'Events',
-		funding: 'Funding',
-		jobs: 'Jobs',
-		redpages: 'Red Pages',
-		toolbox: 'Toolbox',
-		featured: "Editor's Picks",
-		richtext: 'Rich Text',
-		container: 'Container',
-		image: 'Image'
+	const icons = {
+		featured: Star,
+		richtext: FileText,
+		container: Columns2,
+		image: Image
+	};
+	const orderWords: Record<SortField, Record<SortDir, string>> = {
+		date: { asc: 'soonest first', desc: 'latest first' },
+		deadline: { asc: 'soonest first', desc: 'latest first' },
+		published: { asc: 'oldest first', desc: 'newest first' },
+		created: { asc: 'oldest first', desc: 'newest first' },
+		title: { asc: 'A to Z', desc: 'Z to A' },
+		name: { asc: 'A to Z', desc: 'Z to A' }
 	};
 
-	const CHILD_SOURCE_OPTIONS: Array<{ value: SectionSource; label: string }> =
-		CONTAINER_CHILD_SOURCES.map((s) => ({ value: s, label: SOURCE_LABELS[s] ?? s }));
+	const orders = $derived(
+		SOURCE_SORT_OPTIONS[section.source].flatMap(({ value, label }) => {
+			const newestFirst = value === 'published' || value === 'created';
+			const directions: SortDir[] = newestFirst ? ['desc', 'asc'] : ['asc', 'desc'];
+			return directions.map((dir) => ({
+				value: `${value} ${dir}`,
+				label: `${label}, ${orderWords[value][dir]}`
+			}));
+		})
+	);
+	const imageFields = [
+		{ key: 'imageUrl', label: 'Picture link', hint: '' },
+		{ key: 'imageAlt', label: 'Description for screen readers', hint: '' },
+		{
+			key: 'imageHref',
+			label: 'Page it opens',
+			hint: 'A page here such as /events, or a web address'
+		}
+	] as const;
+	const imageHeights = (['sm', 'md', 'lg', 'xl'] as const).map((value) => ({
+		value,
+		label: IMAGE_HEIGHT_LABELS[value]
+	}));
 
-	let advancedOpen = $state(false);
-	const flipDurationMs = 200;
+	const name = $derived(sectionName(section));
+	const open = $derived(opened[section.id] ?? false);
+	const feed = $derived(SOURCE_SORT_OPTIONS[section.source].length > 0);
+	const candidates = $derived(previews[section.id] ?? []);
+	const shown = $derived(
+		section.source === 'featured'
+			? (section.items ?? []).map((item) => ({
+					id: item.itemId,
+					title: item.title,
+					coil: item.coil
+				}))
+			: candidates.filter((item) => !item.skipped).slice(0, section.limit)
+	);
+	const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+	const plainText = (html = '') =>
+		html
+			.replace(/<\/?(?:p|h[1-6]|li|ul|ol|br|hr|div|table|tr|td|th|blockquote)\b[^>]*>/gi, ' ')
+			.replace(/<[^>]+>/g, '')
+			.replace(/&nbsp;/g, ' ')
+			.replace(/&amp;/g, '&')
+			.replace(/\s+/g, ' ')
+			.trim();
+	/** The listings each column would show now. */
+	const filled = $derived(
+		Object.fromEntries(
+			(section.children ?? []).map((child) => [
+				child.id,
+				child.source === 'featured'
+					? (child.items ?? [])
+					: (previews[child.id] ?? []).filter((item) => !item.skipped)
+			])
+		)
+	);
+	const detail = $derived(
+		section.source === 'container'
+			? section.children?.length
+				? !homepageSectionShows({ ...section, visible: true }, filled)
+					? 'Not shown until you fill a section'
+					: `${section.columns ?? 2} columns, ${plural(section.children.length, 'section')}`
+				: 'Not shown until you add a section'
+			: section.source === 'image'
+				? section.imageUrl
+					? section.imageAlt?.trim() || (name === 'Picture' ? '' : 'Picture')
+					: 'Not shown until you add a picture'
+				: section.source === 'richtext'
+					? plainText(section.content) || 'Not shown until you write something'
+					: shown.length
+						? shown.map((item) => item.title).join(', ')
+						: section.source === 'featured'
+							? 'Not shown until you add a listing'
+							: 'Not shown, no listing matches now'
+	);
 
-	function update(updater: (s: HomepageSectionConfig) => HomepageSectionConfig) {
-		onupdate(updater(section));
+	const patch = (changes: Partial<HomepageSectionConfig>) => onupdate({ ...section, ...changes });
+
+	/* Picks, in an order staff can drag. */
+	let picks = $derived((section.items ?? []).map((item) => ({ ...item, id: item.itemId })));
+	const savePicks = (items: (HomepageFeaturedRef & { id: string })[]) => {
+		picks = items;
+		patch({ items: items.map(({ coil, itemId, title }) => ({ coil, itemId, title })) });
+	};
+	/** The next pick takes the keyboard, or the search box after the last one. */
+	async function removePick(id: string, list: HTMLElement | null) {
+		const at = picks.findIndex((entry) => entry.id === id);
+		savePicks(picks.filter((entry) => entry.id !== id));
+		await tick();
+		const left = list?.querySelectorAll<HTMLElement>('[data-remove]');
+		const next = left?.[Math.min(at, left.length - 1)];
+		(next ?? list?.parentElement?.querySelector('input'))?.focus();
 	}
-
-	/* ── Featured items DnD (for featured sections) ── */
-
-	type DndFeaturedItem = HomepageFeaturedRef & { id: string };
-
-	let featuredDnd = $state<DndFeaturedItem[]>([]);
-	const featuredIds = $derived((section.items ?? []).map((item) => item.itemId));
-
-	// Mirror parent +page.svelte sections pattern: sync from the external prop only.
-	// Reading featuredDnd here would cause the effect to re-run during a drag and revert it.
-	$effect(() => {
-		featuredDnd = (section.items ?? []).map((item) => ({ ...item, id: item.itemId }));
-	});
-
-	function handleFeaturedConsider(e: CustomEvent) {
-		featuredDnd = e.detail.items as DndFeaturedItem[];
-	}
-
-	function handleFeaturedFinalize(e: CustomEvent) {
-		featuredDnd = e.detail.items as DndFeaturedItem[];
-		const items = featuredDnd.map(({ id: _, ...rest }) => rest);
-		update((s) => ({ ...s, items }));
-	}
-
-	function addFeaturedItem(item: { coil: CoilKey; itemId: string; title: string }) {
-		const current = section.items ?? [];
-		if (current.length >= 8) {
-			toast.error('Maximum 8 items per featured section');
+	function addPick(item: HomepageFeaturedRef, imageUrl?: string) {
+		if ((section.items ?? []).length >= 8) {
+			toast.error('A section holds up to 8 picks. Remove one first.');
 			return;
 		}
-		update((s) => ({ ...s, items: [...(s.items ?? []), item] }));
+		if (imageUrl) onpicture(item.itemId, imageUrl);
+		patch({ items: [...(section.items ?? []), item] });
 	}
 
-	function removeFeaturedItem(index: number) {
-		update((s) => ({
-			...s,
-			items: (s.items ?? []).filter((_, i) => i !== index)
-		}));
+	function toggleSkipped(id: string, skipped: boolean) {
+		const excluded = (section.excludedIds ?? []).filter((entry) => entry !== id);
+		patch({ excludedIds: skipped ? [...excluded, id] : excluded });
 	}
 
-	const isFeatured = $derived(section.source === 'featured');
-	const isContainer = $derived(section.source === 'container');
-	const isImage = $derived(section.source === 'image');
-
-	/* ── Container child management ── */
-
-	function addChild(source: SectionSource) {
-		const child = createSection(source);
-		update((s) => ({ ...s, children: [...(s.children ?? []), child] }));
+	const children = $derived(section.children ?? []);
+	function moveChild(from: number, to: number) {
+		const next = [...children];
+		next.splice(to, 0, ...next.splice(from, 1));
+		patch({ children: next });
 	}
-
-	function updateChild(
-		childId: string,
-		updater: (c: HomepageSectionConfig) => HomepageSectionConfig
-	) {
-		update((s) => ({
-			...s,
-			children: (s.children ?? []).map((c) => (c.id === childId ? updater(c) : c))
-		}));
-	}
-
-	function removeChild(childId: string) {
-		update((s) => ({
-			...s,
-			children: (s.children ?? []).filter((c) => c.id !== childId)
-		}));
-	}
-
-	// DnD for container children
-	const childrenDnd = $derived((section.children ?? []).map((c) => ({ ...c })));
-
-	function handleChildConsider(e: CustomEvent) {
-		update((s) => ({ ...s, children: e.detail.items }));
-	}
-
-	function handleChildFinalize(e: CustomEvent) {
-		update((s) => ({ ...s, children: e.detail.items }));
-	}
-	const availableLayouts = $derived(SOURCE_LAYOUT_PRESETS[section.source]);
-	const activeLayout = $derived(section.layoutPreset ?? 'auto');
-
-	function setLayout(preset: HomepageLayoutPreset) {
-		update((s) => ({ ...s, layoutPreset: preset }));
+	function removeChild(index: number) {
+		const child = children[index];
+		patch({ children: children.filter((entry) => entry.id !== child.id) });
+		focusSection(children[index + 1] ?? children[index - 1] ?? section);
+		toast(`${sectionName(child)} removed`, {
+			action: {
+				label: 'Undo',
+				onClick: () => {
+					if (!children.some((entry) => entry.id === child.id))
+						patch({ children: children.toSpliced(index, 0, child) });
+					focusSection(child);
+				}
+			}
+		});
 	}
 </script>
 
-{#snippet layoutIcon(preset: HomepageLayoutPreset)}
-	<svg viewBox="0 0 36 28" class="h-full w-full" fill="none">
-		{#if preset === 'auto'}
-			<!-- Wand / sparkle shape -->
-			<rect x="4" y="4" width="12" height="8" rx="1.5" fill="currentColor" opacity="0.5" />
-			<rect x="20" y="4" width="12" height="3" rx="1" fill="currentColor" opacity="0.35" />
-			<rect x="20" y="9" width="8" height="3" rx="1" fill="currentColor" opacity="0.25" />
-			<rect x="4" y="16" width="28" height="3" rx="1" fill="currentColor" opacity="0.25" />
-			<rect x="4" y="22" width="28" height="3" rx="1" fill="currentColor" opacity="0.15" />
-		{:else if preset === 'cards'}
-			<!-- Grid of cards -->
-			<rect x="2" y="2" width="14" height="11" rx="1.5" fill="currentColor" opacity="0.45" />
-			<rect x="20" y="2" width="14" height="11" rx="1.5" fill="currentColor" opacity="0.35" />
-			<rect x="2" y="16" width="14" height="11" rx="1.5" fill="currentColor" opacity="0.25" />
-			<rect x="20" y="16" width="14" height="11" rx="1.5" fill="currentColor" opacity="0.15" />
-		{:else if preset === 'list'}
-			<!-- Stacked rows -->
-			<rect x="2" y="2" width="6" height="5" rx="1" fill="currentColor" opacity="0.4" />
-			<rect x="11" y="2.5" width="16" height="2" rx="0.75" fill="currentColor" opacity="0.35" />
-			<rect x="11" y="5.5" width="10" height="1.5" rx="0.75" fill="currentColor" opacity="0.2" />
-			<rect x="2" y="10" width="6" height="5" rx="1" fill="currentColor" opacity="0.3" />
-			<rect x="11" y="10.5" width="16" height="2" rx="0.75" fill="currentColor" opacity="0.35" />
-			<rect x="11" y="13.5" width="10" height="1.5" rx="0.75" fill="currentColor" opacity="0.2" />
-			<rect x="2" y="18" width="6" height="5" rx="1" fill="currentColor" opacity="0.2" />
-			<rect x="11" y="18.5" width="16" height="2" rx="0.75" fill="currentColor" opacity="0.35" />
-			<rect x="11" y="21.5" width="10" height="1.5" rx="0.75" fill="currentColor" opacity="0.2" />
-		{:else if preset === 'compact'}
-			<!-- Dense lines -->
-			{#each [2, 7, 12, 17, 22] as y}
-				<rect x="2" {y} width="3" height="3" rx="0.75" fill="currentColor" opacity="0.3" />
-				<rect
-					x="7"
-					y={y + 0.5}
-					width="20"
-					height="2"
-					rx="0.75"
-					fill="currentColor"
-					opacity="0.25"
-				/>
-			{/each}
-		{:else if preset === 'banner'}
-			<!-- Full-width banner -->
-			<rect x="2" y="4" width="32" height="20" rx="2" fill="currentColor" opacity="0.3" />
-			<rect x="6" y="10" width="18" height="2.5" rx="1" fill="currentColor" opacity="0.4" />
-			<rect x="6" y="14" width="12" height="2" rx="1" fill="currentColor" opacity="0.25" />
-		{/if}
-	</svg>
-{/snippet}
-
-{#snippet layoutPicker()}
-	<div class="space-y-1.5">
-		<Label class="text-xs">Layout</Label>
-		<div class="flex gap-1.5">
-			{#each availableLayouts as preset}
-				<button
-					type="button"
-					class="group/lp flex flex-col items-center gap-1 rounded-lg border px-2 py-1.5 transition-all {activeLayout ===
-					preset
-						? 'border-[var(--color-lakebed-600)] bg-[var(--color-lakebed-50)] text-[var(--color-lakebed-800)]'
-						: 'border-[color:var(--rule)] bg-white text-[var(--mid)] hover:border-[var(--color-lakebed-300)] hover:text-[var(--color-lakebed-700)]'}"
-					onclick={() => setLayout(preset)}
-					title={HOMEPAGE_LAYOUT_LABELS[preset]}
-				>
-					<div class="h-5 w-7">
-						{@render layoutIcon(preset)}
-					</div>
-					<span class="text-[9px] leading-none font-medium">{HOMEPAGE_LAYOUT_LABELS[preset]}</span>
-				</button>
-			{/each}
-		</div>
-	</div>
-{/snippet}
-
-<Collapsible.Root open={expanded} onOpenChange={() => ontoggleexpand()}>
-	<!-- Collapsed row -->
+<!-- Not a <button>: svelte-dnd-action ignores presses on elements that have a value. -->
+{#snippet grip(label: string)}
 	<div
-		class="group flex items-center gap-2 rounded-xl border border-[color:var(--rule)] bg-white px-3 py-2.5 transition-colors hover:bg-[var(--color-alpine-snow-100)]/40 {!section.visible
-			? 'opacity-50'
-			: ''}"
+		use:dragHandle
+		role="button"
+		tabindex="0"
+		aria-label="Move {label}. Press space, then the arrow keys."
+		class="grid h-8 w-6 shrink-0 place-items-center rounded text-[var(--mid)] hover:text-foreground"
 	>
-		<!-- Source icon -->
-		<div
-			class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg {isFeatured
-				? 'bg-[var(--color-flicker-100)]/60'
-				: 'bg-[var(--color-alpine-snow-200)]/60'}"
-		>
-			{#if section.source === 'events'}
-				<Calendar class="h-3.5 w-3.5 text-[var(--color-lakebed-800)]" />
-			{:else if section.source === 'funding'}
-				<Coins class="h-3.5 w-3.5 text-[var(--color-lakebed-800)]" />
-			{:else if section.source === 'jobs'}
-				<Briefcase class="h-3.5 w-3.5 text-[var(--color-lakebed-800)]" />
-			{:else if section.source === 'redpages'}
-				<BookOpen class="h-3.5 w-3.5 text-[var(--color-lakebed-800)]" />
-			{:else if section.source === 'toolbox'}
-				<Wrench class="h-3.5 w-3.5 text-[var(--color-lakebed-800)]" />
-			{:else if section.source === 'featured'}
-				<Sparkles class="h-3.5 w-3.5 text-[var(--color-flicker-900)]" />
-			{:else if section.source === 'richtext'}
-				<FileText class="h-3.5 w-3.5 text-[var(--color-lakebed-800)]" />
-			{:else if section.source === 'container'}
-				{#if section.columns === 3}
-					<Columns3 class="h-3.5 w-3.5 text-[var(--color-lakebed-800)]" />
-				{:else}
-					<Columns2 class="h-3.5 w-3.5 text-[var(--color-lakebed-800)]" />
-				{/if}
-			{:else if section.source === 'image'}
-				<ImageIcon class="h-3.5 w-3.5 text-[var(--color-lakebed-800)]" />
-			{/if}
-		</div>
-
-		<!-- Heading -->
-		<div class="min-w-0 flex-1">
-			<span class="block truncate text-sm font-medium text-[var(--dark)]">
-				{section.heading || DEFAULT_HEADINGS[section.source]}
-			</span>
-		</div>
-
-		<!-- Source badge -->
-		<span
-			class="hidden shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium sm:inline {isFeatured
-				? 'bg-[var(--color-flicker-100)] text-[var(--color-flicker-900)]'
-				: 'bg-[var(--color-alpine-snow-200)]/80 text-[var(--mid)]'}"
-		>
-			{SOURCE_LABELS[section.source]}
-		</span>
-
-		<!-- Layout badge -->
-		<span
-			class="hidden shrink-0 rounded-full bg-[var(--color-lakebed-50)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-lakebed-700)] sm:inline"
-		>
-			{HOMEPAGE_LAYOUT_LABELS[section.layoutPreset ?? 'auto']}
-		</span>
-
-		<!-- Item count for featured -->
-		{#if isFeatured}
-			<span class="hidden shrink-0 text-[10px] text-[var(--mid)] sm:inline">
-				{(section.items ?? []).length}/8
-			</span>
-		{/if}
-
-		<!-- Container column + child count -->
-		{#if isContainer}
-			<span class="hidden shrink-0 text-[10px] text-[var(--mid)] sm:inline">
-				{section.columns ?? 2}-col, {(section.children ?? []).length} sections
-			</span>
-		{/if}
-
-		<!-- Visibility toggle -->
-		<button
-			type="button"
-			class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--color-alpine-snow-200)]"
-			onclick={(e) => {
-				e.stopPropagation();
-				update((s) => ({ ...s, visible: !s.visible }));
-			}}
-			title={section.visible ? 'Hide section' : 'Show section'}
-		>
-			{#if section.visible}
-				<Eye class="h-3.5 w-3.5 text-[var(--mid)]" />
-			{:else}
-				<EyeOff class="h-3.5 w-3.5 text-[var(--mid)]" />
-			{/if}
-		</button>
-
-		<!-- Expand toggle -->
-		<Collapsible.Trigger
-			class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--color-alpine-snow-200)]"
-		>
-			<ChevronDown
-				class="h-4 w-4 text-[var(--mid)] transition-transform duration-200 {expanded
-					? 'rotate-180'
-					: ''}"
-			/>
-		</Collapsible.Trigger>
+		<GripVertical class="size-4" />
 	</div>
+{/snippet}
 
-	<!-- Expanded content -->
-	<Collapsible.Content>
-		<div class="mt-1 space-y-4 rounded-xl border border-[color:var(--rule)] bg-white px-4 py-4">
-			{#if isFeatured}
-				<!-- Featured section controls -->
-				<div class="space-y-1.5">
-					<Label for={`heading-${section.id}`} class="text-xs">Heading</Label>
-					<Input
-						id={`heading-${section.id}`}
-						value={section.heading}
-						class="h-8 text-sm"
-						oninput={(e) =>
-							update((s) => ({
-								...s,
-								heading: (e.currentTarget as HTMLInputElement).value
-							}))}
-					/>
-				</div>
+{#snippet picture(item: { id: string; imageUrl?: string; coil?: CoilKey })}
+	<ListingImage
+		item={{ imageUrl: item.imageUrl ?? pictures[item.id], status: 'published' }}
+		kind={item.coil ?? (section.source as CoilKey)}
+	/>
+{/snippet}
 
-				{@render layoutPicker()}
-
-				<!-- Search to add items -->
-				<div class="space-y-1.5">
-					<Label class="text-xs">Items</Label>
-					<HomepageFeaturedSearch onadd={addFeaturedItem} existingIds={featuredIds} />
-				</div>
-
-				<!-- DnD items list -->
-				{#if featuredDnd.length > 0}
-					<div
-						use:dragHandleZone={{
-							items: featuredDnd,
-							flipDurationMs,
-							type: `feat-${section.id}`,
-							dropTargetStyle: {}
-						}}
-						onconsider={handleFeaturedConsider}
-						onfinalize={handleFeaturedFinalize}
-						class="space-y-1"
-					>
-						{#each featuredDnd as item, index (item.id)}
-							<div animate:flip={{ duration: flipDurationMs }}>
-								<div
-									class="group/item flex items-center gap-1.5 rounded-lg border border-[color:var(--rule)] bg-[var(--color-alpine-snow-50)]/60 px-2 py-1.5"
-								>
-									<div
-										use:dragHandle
-										aria-label="Drag to reorder {item.title}"
-										class="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-[var(--mid)] hover:text-[var(--color-lakebed-700)] active:cursor-grabbing"
-									>
-										<GripVertical class="h-3 w-3" />
-									</div>
-									<span
-										class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-semibold {index ===
-										0
-											? 'bg-[var(--color-flicker-100)] text-[var(--color-flicker-900)]'
-											: 'bg-[var(--color-alpine-snow-200)]/60 text-[var(--mid)]'}"
-									>
-										{index + 1}
-									</span>
-									<span class="min-w-0 flex-1 truncate text-xs font-medium text-[var(--dark)]">
-										{item.title}
-									</span>
-									<span class="shrink-0 text-[10px] text-[var(--mid)]">
-										{coilLabels[item.coil]}
-									</span>
-									<button
-										type="button"
-										class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--mid)] opacity-0 transition-all group-hover/item:opacity-100 hover:bg-[var(--color-ember-50)] hover:text-[var(--color-ember-700)]"
-										onclick={() => removeFeaturedItem(index)}
-										title="Remove"
-									>
-										<X class="h-3 w-3" />
-									</button>
-								</div>
-							</div>
-						{/each}
-					</div>
-				{:else}
-					<div
-						class="rounded-lg border border-dashed border-[color:var(--rule)] px-4 py-4 text-center"
-					>
-						<Sparkles class="mx-auto mb-1 h-4 w-4 text-[var(--mid)]" />
-						<p class="text-xs text-[var(--mid)]">No items yet. Search above to add content.</p>
-					</div>
-				{/if}
-			{:else if isContainer}
-				<!-- Container controls -->
-				<div class="flex items-center gap-3">
-					<Label class="text-xs">Columns</Label>
-					<div class="flex gap-1.5">
-						<button
-							type="button"
-							class="flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all {section.columns ===
-							2
-								? 'border-[var(--color-lakebed-600)] bg-[var(--color-lakebed-50)] text-[var(--color-lakebed-800)]'
-								: 'border-[color:var(--rule)] bg-white text-[var(--mid)] hover:border-[var(--color-lakebed-300)]'}"
-							onclick={() => update((s) => ({ ...s, columns: 2 as ContainerColumns }))}
-						>
-							<Columns2 class="h-3.5 w-3.5" />
-							2 columns
-						</button>
-						<button
-							type="button"
-							class="flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all {section.columns ===
-							3
-								? 'border-[var(--color-lakebed-600)] bg-[var(--color-lakebed-50)] text-[var(--color-lakebed-800)]'
-								: 'border-[color:var(--rule)] bg-white text-[var(--mid)] hover:border-[var(--color-lakebed-300)]'}"
-							onclick={() => update((s) => ({ ...s, columns: 3 as ContainerColumns }))}
-						>
-							<Columns3 class="h-3.5 w-3.5" />
-							3 columns
-						</button>
-					</div>
-				</div>
-
-				<!-- Container children -->
-				<div class="space-y-1.5">
-					<div class="flex items-center justify-between">
-						<Label class="text-xs">Sections</Label>
-					</div>
-
-					{#if childrenDnd.length > 0}
-						<div
-							use:dragHandleZone={{
-								items: childrenDnd,
-								flipDurationMs,
-								type: `container-${section.id}`,
-								dropTargetStyle: {}
-							}}
-							onconsider={handleChildConsider}
-							onfinalize={handleChildFinalize}
-							class="grid gap-2"
-							style="grid-template-columns: repeat({section.columns ?? 2}, 1fr)"
-						>
-							{#each childrenDnd as child (child.id)}
-								<div animate:flip={{ duration: flipDurationMs }}>
-									<div
-										class="group/child rounded-lg border border-[color:var(--rule)] bg-[var(--color-alpine-snow-50)]/60 p-2"
-									>
-										<!-- Child header -->
-										<div class="mb-1.5 flex items-center gap-1.5">
-											<div
-												use:dragHandle
-												aria-label="Drag to reorder"
-												class="flex h-4 w-4 shrink-0 cursor-grab items-center justify-center text-[var(--mid)] active:cursor-grabbing"
-											>
-												<GripVertical class="h-3 w-3" />
-											</div>
-											<span
-												class="min-w-0 flex-1 truncate text-[10px] font-semibold text-[var(--dark)]"
-											>
-												{child.heading || SOURCE_LABELS[child.source] || child.source}
-											</span>
-											<span
-												class="rounded bg-[var(--color-alpine-snow-200)]/80 px-1 py-px text-[8px] font-medium text-[var(--mid)]"
-											>
-												{SOURCE_LABELS[child.source]}
-											</span>
-											<button
-												type="button"
-												class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--mid)] opacity-0 group-hover/child:opacity-100 hover:text-[var(--color-ember-700)]"
-												onclick={() => removeChild(child.id)}
-											>
-												<X class="h-2.5 w-2.5" />
-											</button>
-										</div>
-										<!-- Child inline config -->
-										<div class="space-y-1">
-											<input
-												type="text"
-												value={child.heading}
-												class="w-full rounded border border-[color:var(--rule)] bg-white px-1.5 py-0.5 text-[10px]"
-												placeholder="Heading"
-												oninput={(e) =>
-													updateChild(child.id, (c) => ({
-														...c,
-														heading: (e.currentTarget as HTMLInputElement).value
-													}))}
-											/>
-											{#if child.source === 'image'}
-												<input
-													type="text"
-													value={child.imageUrl ?? ''}
-													class="w-full rounded border border-[color:var(--rule)] bg-white px-1.5 py-0.5 text-[10px]"
-													placeholder="Image URL"
-													oninput={(e) =>
-														updateChild(child.id, (c) => ({
-															...c,
-															imageUrl: (e.currentTarget as HTMLInputElement).value
-														}))}
-												/>
-											{:else if child.source !== 'richtext' && child.source !== 'featured'}
-												<div class="flex gap-1">
-													<input
-														type="number"
-														value={child.limit}
-														min="1"
-														max="12"
-														class="w-12 rounded border border-[color:var(--rule)] bg-white px-1.5 py-0.5 text-[10px]"
-														oninput={(e) =>
-															updateChild(child.id, (c) => ({
-																...c,
-																limit: Math.min(
-																	Math.max(
-																		Number((e.currentTarget as HTMLInputElement).value) || 1,
-																		1
-																	),
-																	12
-																)
-															}))}
-													/>
-													<select
-														class="flex-1 rounded border border-[color:var(--rule)] bg-white px-1 py-0.5 text-[10px]"
-														value={child.layoutPreset ?? 'auto'}
-														onchange={(e) =>
-															updateChild(child.id, (c) => ({
-																...c,
-																layoutPreset: (e.currentTarget as HTMLSelectElement)
-																	.value as HomepageLayoutPreset
-															}))}
-													>
-														{#each SOURCE_LAYOUT_PRESETS[child.source] ?? ['auto'] as preset}
-															<option value={preset}>{HOMEPAGE_LAYOUT_LABELS[preset]}</option>
-														{/each}
-													</select>
-												</div>
-											{/if}
-										</div>
-									</div>
-								</div>
-							{/each}
-						</div>
-					{:else}
-						<div
-							class="rounded-lg border border-dashed border-[color:var(--rule)] px-4 py-4 text-center"
-						>
-							<p class="text-xs text-[var(--mid)]">Add sections to fill the columns.</p>
-						</div>
-					{/if}
-
-					<!-- Add child buttons -->
-					<div class="flex flex-wrap gap-1">
-						{#each CHILD_SOURCE_OPTIONS as option}
-							<button
-								type="button"
-								class="rounded border border-[color:var(--rule)] bg-white px-2 py-1 text-[10px] font-medium text-[var(--mid)] transition-colors hover:border-[var(--color-lakebed-300)] hover:text-[var(--dark)]"
-								onclick={() => addChild(option.value)}
-							>
-								<Plus class="mr-0.5 inline h-2.5 w-2.5" />{option.label}
-							</button>
-						{/each}
-					</div>
-				</div>
-			{:else if isImage}
-				<!-- Image controls -->
-				<div class="space-y-3">
-					<div class="space-y-1.5">
-						<Label class="text-xs">Image URL</Label>
-						<Input
-							value={section.imageUrl ?? ''}
-							class="h-8 text-sm"
-							placeholder="https://..."
-							oninput={(e) =>
-								update((s) => ({
-									...s,
-									imageUrl: (e.currentTarget as HTMLInputElement).value
-								}))}
-						/>
-					</div>
-					<div class="grid gap-3 sm:grid-cols-2">
-						<div class="space-y-1.5">
-							<Label class="text-xs">Alt text</Label>
-							<Input
-								value={section.imageAlt ?? ''}
-								class="h-8 text-sm"
-								placeholder="Describe the image"
-								oninput={(e) =>
-									update((s) => ({
-										...s,
-										imageAlt: (e.currentTarget as HTMLInputElement).value
-									}))}
-							/>
-						</div>
-						<div class="space-y-1.5">
-							<Label class="text-xs">Link (optional)</Label>
-							<Input
-								value={section.imageHref ?? ''}
-								class="h-8 text-sm"
-								placeholder="/page or https://..."
-								oninput={(e) =>
-									update((s) => ({
-										...s,
-										imageHref: (e.currentTarget as HTMLInputElement).value.trim() || undefined
-									}))}
-							/>
-						</div>
-					</div>
-
-					<!-- Height picker -->
-					<div class="space-y-1.5">
-						<Label class="text-xs">Height</Label>
-						<div class="flex gap-1.5">
-							{#each ['sm', 'md', 'lg', 'xl'] as const as h}
-								<button
-									type="button"
-									class="flex flex-col items-center gap-0.5 rounded-lg border px-3 py-1.5 transition-all {(section.imageHeight ??
-										'md') === h
-										? 'border-[var(--color-lakebed-600)] bg-[var(--color-lakebed-50)] text-[var(--color-lakebed-800)]'
-										: 'border-[color:var(--rule)] bg-white text-[var(--mid)] hover:border-[var(--color-lakebed-300)]'}"
-									onclick={() => update((s) => ({ ...s, imageHeight: h }))}
-								>
-									<div
-										class="w-6 rounded-sm bg-current/20"
-										style="height: {h === 'sm' ? 6 : h === 'md' ? 10 : h === 'lg' ? 14 : 18}px"
-									></div>
-									<span class="text-[9px] font-medium">{IMAGE_HEIGHT_LABELS[h]}</span>
-								</button>
-							{/each}
-						</div>
-					</div>
-
-					<!-- Fit + Rounded -->
-					<div class="flex items-center gap-4">
-						<div class="flex items-center gap-2">
-							<Label class="text-xs">Fit</Label>
-							<div class="flex gap-1">
-								{#each ['cover', 'contain'] as const as fit}
-									<button
-										type="button"
-										class="rounded-md border px-2 py-1 text-[10px] font-medium transition-all {(section.imageFit ??
-											'cover') === fit
-											? 'border-[var(--color-lakebed-600)] bg-[var(--color-lakebed-50)] text-[var(--color-lakebed-800)]'
-											: 'border-[color:var(--rule)] bg-white text-[var(--mid)] hover:border-[var(--color-lakebed-300)]'}"
-										onclick={() => update((s) => ({ ...s, imageFit: fit }))}
-									>
-										{fit === 'cover' ? 'Fill' : 'Fit'}
-									</button>
-								{/each}
-							</div>
-						</div>
-						<label class="flex items-center gap-1.5 text-xs">
-							<input
-								type="checkbox"
-								checked={section.imageRounded !== false}
-								onchange={(e) =>
-									update((s) => ({
-										...s,
-										imageRounded: (e.currentTarget as HTMLInputElement).checked
-									}))}
-							/>
-							Rounded
-						</label>
-					</div>
-
-					<!-- Image preview -->
-					{#if section.imageUrl}
-						<div
-							class="overflow-hidden {section.imageRounded !== false
-								? 'rounded-xl'
-								: ''} border border-[color:var(--rule)]"
-						>
-							<img
-								src={section.imageUrl}
-								alt={section.imageAlt || ''}
-								class="w-full object-{section.imageFit ?? 'cover'} {section.imageHeight === 'sm'
-									? 'h-20'
-									: section.imageHeight === 'lg'
-										? 'h-40'
-										: section.imageHeight === 'xl'
-											? 'h-48'
-											: 'h-28'}"
-							/>
-						</div>
-					{/if}
-				</div>
-			{:else if section.source === 'richtext'}
-				<!-- Richtext controls -->
-				<div class="space-y-1.5">
-					<Label for={`heading-${section.id}`} class="text-xs">Heading</Label>
-					<Input
-						id={`heading-${section.id}`}
-						value={section.heading}
-						class="h-8 text-sm"
-						oninput={(e) =>
-							update((s) => ({
-								...s,
-								heading: (e.currentTarget as HTMLInputElement).value
-							}))}
-					/>
-				</div>
-				{@render layoutPicker()}
-				<div class="space-y-1.5">
-					<Label for={`content-${section.id}`} class="text-xs">HTML content</Label>
-					<Textarea
-						id={`content-${section.id}`}
-						rows={6}
-						value={section.content ?? ''}
-						class="text-sm"
-						oninput={(e) =>
-							update((s) => ({
-								...s,
-								content: (e.currentTarget as HTMLTextAreaElement).value
-							}))}
-					/>
-				</div>
+<div class="flex min-h-14 items-center gap-2 py-1">
+	{@render grip(name)}
+	<button
+		type="button"
+		data-section={section.id}
+		aria-expanded={open}
+		class="flex min-w-0 flex-1 items-center gap-3 rounded-md py-0.5 text-left"
+		onclick={() => (opened[section.id] = !open)}
+	>
+		<!-- One width for every row, so the names line up. -->
+		<span
+			class="flex shrink-0 gap-1 md:w-38 {section.visible
+				? ''
+				: 'opacity-50'} [&>:only-child]:md:w-full"
+		>
+			{#if section.source === 'image' && section.imageUrl}
+				<ListingImage item={{ imageUrl: section.imageUrl, status: 'published' }} fallback={name} />
+			{:else if shown.length}
+				{#each shown.slice(0, 3) as item, i (item.id)}
+					<span class={i ? 'max-md:hidden' : ''}>{@render picture(item)}</span>
+				{/each}
+			{:else if section.source in coilLabels}
+				<ListingImage item={{ status: 'published' }} kind={section.source as CoilKey} />
 			{:else}
-				<!-- Feed section: full controls -->
-				<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-					<div class="space-y-1.5 sm:col-span-2">
-						<Label for={`heading-${section.id}`} class="text-xs">Heading</Label>
-						<Input
-							id={`heading-${section.id}`}
-							value={section.heading}
-							class="h-8 text-sm"
-							oninput={(e) =>
-								update((s) => ({
-									...s,
-									heading: (e.currentTarget as HTMLInputElement).value
-								}))}
-						/>
-					</div>
-					<div class="space-y-1.5">
-						<Label for={`limit-${section.id}`} class="text-xs">Limit</Label>
-						<Input
-							id={`limit-${section.id}`}
-							type="number"
-							min="1"
-							max="12"
-							value={String(section.limit)}
-							class="h-8 text-sm"
-							oninput={(e) =>
-								update((s) => ({
-									...s,
-									limit: Math.min(
-										Math.max(Number((e.currentTarget as HTMLInputElement).value) || 1, 1),
-										12
-									)
-								}))}
-						/>
-					</div>
-				</div>
-
-				{@render layoutPicker()}
-
-				<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-					<div class="space-y-1.5">
-						<Label for={`sort-by-${section.id}`} class="text-xs">Sort by</Label>
-						<select
-							id={`sort-by-${section.id}`}
-							class="flex h-8 w-full rounded-md border border-input bg-background px-2 text-sm shadow-xs"
-							value={section.sortBy}
-							onchange={(e) =>
-								update((s) => ({
-									...s,
-									sortBy: (e.currentTarget as HTMLSelectElement)
-										.value as HomepageSectionConfig['sortBy']
-								}))}
-						>
-							{#each SOURCE_SORT_OPTIONS[section.source] as option}
-								<option value={option.value}>{option.label}</option>
-							{/each}
-						</select>
-					</div>
-					<div class="space-y-1.5">
-						<Label for={`sort-dir-${section.id}`} class="text-xs">Direction</Label>
-						<select
-							id={`sort-dir-${section.id}`}
-							class="flex h-8 w-full rounded-md border border-input bg-background px-2 text-sm shadow-xs"
-							value={section.sortDir}
-							onchange={(e) =>
-								update((s) => ({
-									...s,
-									sortDir: (e.currentTarget as HTMLSelectElement)
-										.value as HomepageSectionConfig['sortDir']
-								}))}
-						>
-							<option value="asc">Ascending</option>
-							<option value="desc">Descending</option>
-						</select>
-					</div>
-					<div class="space-y-1.5">
-						<Label for={`query-${section.id}`} class="text-xs">Keyword filter</Label>
-						<Input
-							id={`query-${section.id}`}
-							value={section.searchQuery ?? ''}
-							class="h-8 text-sm"
-							placeholder="Optional"
-							oninput={(e) =>
-								update((s) => ({
-									...s,
-									searchQuery: (e.currentTarget as HTMLInputElement).value.trim() || undefined
-								}))}
-						/>
-					</div>
-					{#if SOURCE_HAS_DATE_FILTER[section.source]}
-						<label
-							class="flex items-center gap-2 self-end rounded-md border border-input px-2 py-1.5 text-xs"
-						>
-							<input
-								type="checkbox"
-								checked={section.futureOnly}
-								onchange={(e) =>
-									update((s) => ({
-										...s,
-										futureOnly: (e.currentTarget as HTMLInputElement).checked
-									}))}
-							/>
-							<span>Future only</span>
-						</label>
-					{/if}
-				</div>
-
-				<!-- Section preview -->
-				<div
-					class="rounded-lg border border-[color:var(--rule)] bg-[var(--color-alpine-snow-50)]/60 p-3"
+				{@const Icon = icons[section.source as keyof typeof icons]}
+				<span class="grid h-9 w-12 place-items-center rounded-md bg-muted text-[var(--mid)]"
+					><Icon aria-hidden="true" class="size-4" /></span
 				>
-					<p class="mb-2 text-xs font-medium text-[var(--dark)]">
-						Preview
-						{#if loadingPreview}
-							<span class="ml-1 text-[var(--mid)]">updating...</span>
-						{/if}
-					</p>
-					{#if sectionPreview.length > 0}
-						<div class="space-y-1">
-							{#each sectionPreview as item}
-								<div
-									class="flex items-center justify-between gap-2 rounded-md bg-white px-2.5 py-1.5 text-xs"
-								>
-									<span class="truncate {item.skipped ? 'text-[var(--mid)] line-through' : ''}">
-										{item.title}
-									</span>
-									<button
-										type="button"
-										class="shrink-0 text-[10px] font-medium text-[var(--mid)] hover:text-[var(--dark)]"
-										onclick={() => ontoggleexcluded(item.id, !item.skipped)}
-									>
-										{item.skipped ? 'Restore' : 'Skip'}
-									</button>
-								</div>
-							{/each}
-						</div>
-					{:else if !loadingPreview}
-						<p class="text-xs text-[var(--mid)]">No items match current settings.</p>
-					{/if}
-				</div>
 			{/if}
-
-			<!-- Remove row -->
-			<div class="flex items-center justify-between border-t border-[color:var(--rule)] pt-3">
-				{#if section.source !== 'richtext' && section.source !== 'featured'}
-					<button
-						type="button"
-						class="text-xs text-[var(--mid)] hover:text-[var(--dark)]"
-						onclick={() => (advancedOpen = !advancedOpen)}
-					>
-						{advancedOpen ? 'Hide advanced' : 'Advanced'}
-					</button>
-				{:else}
-					<span></span>
-				{/if}
-				<Button
-					type="button"
-					variant="ghost"
-					size="sm"
-					class="h-7 px-2 text-xs text-[var(--color-ember-700)] hover:bg-[var(--color-ember-50)] hover:text-[var(--color-ember-800)]"
-					onclick={onremove}
+		</span>
+		<span class="min-w-0 flex-1">
+			<span class="block truncate text-sm font-medium text-[var(--dark)]">{name}</span>
+			<span class="block truncate text-[0.8125rem] text-[var(--mid)]">{detail}</span>
+		</span>
+		{#if !section.visible}
+			<span class="flex shrink-0 items-center gap-1.5 text-[0.8125rem] text-[var(--mid)]"
+				><EyeOff aria-hidden="true" class="size-4" />Hidden</span
+			>
+		{/if}
+		<ChevronDown
+			aria-hidden="true"
+			class="size-4 shrink-0 text-[var(--mid)] transition-transform motion-reduce:transition-none {open
+				? 'rotate-180'
+				: ''}"
+		/>
+	</button>
+	<DropdownMenu.Root>
+		<DropdownMenu.Trigger
+			aria-label="More actions for {name}"
+			class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+			><Ellipsis class="size-4" /></DropdownMenu.Trigger
+		>
+		<DropdownMenu.Content align="end" class="w-44">
+			<DropdownMenu.Item disabled={position === 0} onSelect={() => onmove(position - 1)}
+				>Move up</DropdownMenu.Item
+			>
+			<DropdownMenu.Item disabled={position === count - 1} onSelect={() => onmove(position + 1)}
+				>Move down</DropdownMenu.Item
+			>
+			{#if count > 2}
+				<DropdownMenu.Item disabled={position === 0} onSelect={() => onmove(0)}
+					>Move to top</DropdownMenu.Item
 				>
-					<Trash2 class="mr-1 h-3 w-3" />
-					Remove
-				</Button>
-			</div>
+			{/if}
+			<DropdownMenu.Item onSelect={() => patch({ visible: !section.visible })}
+				>{section.visible ? 'Hide' : 'Show'}</DropdownMenu.Item
+			>
+			<DropdownMenu.Separator />
+			<DropdownMenu.Item onSelect={onremove}>Remove</DropdownMenu.Item>
+		</DropdownMenu.Content>
+	</DropdownMenu.Root>
+</div>
 
-			{#if advancedOpen}
-				<div class="space-y-1.5 rounded-lg border border-dashed border-[color:var(--rule)] p-3">
-					<Label class="text-xs">Excluded IDs</Label>
+{#if open}
+	<div class="grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-4 pt-1 pb-5 sm:pl-8">
+		{#if section.source !== 'container' && section.source !== 'image'}
+			<div class="space-y-1">
+				<Label for="heading-{section.id}">Heading</Label>
+				<Input
+					id="heading-{section.id}"
+					value={section.heading}
+					placeholder={section.source === 'richtext' ? 'None' : DEFAULT_HEADINGS[section.source]}
+					oninput={(event) => patch({ heading: event.currentTarget.value })}
+				/>
+			</div>
+			<ChoiceRow
+				name="layout-{section.id}"
+				label="Layout"
+				value={section.source === 'richtext'
+					? resolveSectionLayoutPreset(section)
+					: (section.layoutPreset ?? 'auto')}
+				options={SOURCE_LAYOUT_PRESETS[section.source]
+					// An announcement on Auto is a banner, so there is nothing to choose between.
+					.filter((value) => section.source !== 'richtext' || value !== 'auto')
+					.map((value) => ({
+						value,
+						label: HOMEPAGE_LAYOUT_LABELS[value]
+					}))}
+				onchange={(value) =>
+					patch({ layoutPreset: value as HomepageSectionConfig['layoutPreset'] })}
+			/>
+		{/if}
+
+		{#if section.source === 'featured'}
+			<div class="space-y-2">
+				<HomepageFeaturedSearch
+					onadd={addPick}
+					existingIds={(section.items ?? []).map((item) => item.itemId)}
+				/>
+				<ul
+					aria-label="Picks in {name}"
+					use:dragHandleZone={{
+						items: picks,
+						flipDurationMs: 200,
+						type: 'picks-' + section.id,
+						zoneTabIndex: -1,
+						dropTargetStyle: {}
+					}}
+					onconsider={(event: CustomEvent<DndEvent<(typeof picks)[number]>>) =>
+						(picks = event.detail.items)}
+					onfinalize={(event: CustomEvent<DndEvent<(typeof picks)[number]>>) =>
+						savePicks(event.detail.items)}
+				>
+					{#each picks as item (item.id)}
+						<li
+							aria-label={item.title}
+							animate:flip={{ duration: 200 }}
+							class="flex min-h-11 items-center gap-2 bg-white py-1 text-sm"
+						>
+							{@render grip(item.title)}
+							{@render picture({ id: item.itemId, coil: item.coil })}
+							<span class="min-w-0 flex-1 truncate font-medium">{item.title}</span>
+							<span class="shrink-0 text-[0.8125rem] text-[var(--mid)] max-sm:hidden"
+								>{coilLabels[item.coil]}</span
+							>
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-sm"
+								data-remove
+								aria-label="Remove {item.title}"
+								onclick={(event) => removePick(item.id, event.currentTarget.closest('ul'))}
+								><X /></Button
+							>
+						</li>
+					{/each}
+				</ul>
+				{#if !picks.length}
+					<p class="text-sm text-[var(--mid)]">Search above to choose up to 8 listings.</p>
+				{/if}
+			</div>
+		{:else if section.source === 'richtext'}
+			<div class="space-y-1" style:--format-top="7.7rem">
+				<Label for="content-{section.id}">Text</Label>
+				<RichTextEditor
+					name="content-{section.id}"
+					bind:value={() => section.content ?? '', (content) => patch({ content })}
+					mode="staff"
+					minHeight="7rem"
+					placeholder="Write the announcement"
+				/>
+			</div>
+		{:else if section.source === 'container'}
+			<ChoiceRow
+				name="columns-{section.id}"
+				label="Columns"
+				value={String(section.columns ?? 2)}
+				options={[
+					{ value: '2', label: 'Two' },
+					{ value: '3', label: 'Three' }
+				]}
+				onchange={(value) => patch({ columns: value === '3' ? 3 : 2 })}
+			/>
+			<div>
+				<div
+					role="list"
+					aria-label="Sections in {name}"
+					class="divide-y"
+					use:dragHandleZone={{
+						items: children,
+						flipDurationMs: 200,
+						type: 'columns-' + section.id,
+						zoneTabIndex: -1,
+						dropTargetStyle: {}
+					}}
+					onconsider={(event: CustomEvent<DndEvent<HomepageSectionConfig>>) =>
+						patch({ children: event.detail.items })}
+					onfinalize={(event: CustomEvent<DndEvent<HomepageSectionConfig>>) =>
+						patch({ children: event.detail.items })}
+				>
+					{#each children as child, index (child.id)}
+						<div role="listitem" class="bg-white" animate:flip={{ duration: 200 }}>
+							<HomepageSectionRow
+								section={child}
+								{previews}
+								{pictures}
+								{opened}
+								position={index}
+								count={children.length}
+								{onpicture}
+								onupdate={(next) =>
+									patch({
+										children: children.map((entry) => (entry.id === child.id ? next : entry))
+									})}
+								onmove={(to) => moveChild(index, to)}
+								onremove={() => removeChild(index)}
+							/>
+						</div>
+					{/each}
+				</div>
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger class="{buttonVariants({ variant: 'outline', size: 'sm' })} mt-2"
+						><Plus class="size-4" />Add to columns</DropdownMenu.Trigger
+					>
+					<DropdownMenu.Content align="start" class="w-48">
+						{#each CONTAINER_CHILD_SOURCES as source (source)}
+							<DropdownMenu.Item
+								onSelect={() => {
+									const child = createSection(source);
+									opened[child.id] = true;
+									patch({ children: [...children, child] });
+								}}>{SOURCE_LABELS[source]}</DropdownMenu.Item
+							>
+						{/each}
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</div>
+		{:else if section.source === 'image'}
+			{#if section.imageUrl}
+				<img
+					src={section.imageUrl}
+					alt=""
+					class="h-32 w-full max-w-md border bg-muted {section.imageRounded === false
+						? ''
+						: 'rounded-lg'} {section.imageFit === 'contain' ? 'object-contain' : 'object-cover'}"
+				/>
+			{/if}
+			<div class="grid gap-4 sm:grid-cols-2">
+				{#each imageFields as { key, label, hint } (key)}
+					<div class="space-y-1">
+						<Label for="{key}-{section.id}">{label}</Label>
+						<Input
+							id="{key}-{section.id}"
+							value={section[key] ?? ''}
+							aria-describedby={hint ? `${key}-${section.id}-hint` : undefined}
+							oninput={(event) =>
+								patch({
+									[key]:
+										key === 'imageHref'
+											? event.currentTarget.value.trim() || undefined
+											: event.currentTarget.value
+								})}
+							onchange={(event) => {
+								if (key !== 'imageAlt' && event.currentTarget.value.trim())
+									patch({ [key]: webAddress(event.currentTarget.value) });
+							}}
+						/>
+						{#if hint}<p id="{key}-{section.id}-hint" class="text-xs text-[var(--mid)]">
+								{hint}
+							</p>{/if}
+					</div>
+				{/each}
+			</div>
+			<ChoiceRow
+				name="height-{section.id}"
+				label="Height"
+				value={section.imageHeight ?? 'md'}
+				options={imageHeights}
+				onchange={(value) => patch({ imageHeight: value as HomepageSectionConfig['imageHeight'] })}
+			/>
+			<ChoiceRow
+				name="fit-{section.id}"
+				label="Fit"
+				value={section.imageFit ?? 'cover'}
+				options={[
+					{ value: 'cover', label: 'Fill the space' },
+					{ value: 'contain', label: 'Show it all' }
+				]}
+				onchange={(value) => patch({ imageFit: value as HomepageSectionConfig['imageFit'] })}
+			/>
+			<label class="flex min-h-9 w-fit items-center gap-3 text-sm font-medium">
+				<Switch
+					checked={section.imageRounded !== false}
+					onCheckedChange={(imageRounded) => patch({ imageRounded })}
+				/>Rounded corners
+			</label>
+		{:else if feed}
+			<div class="grid gap-4 sm:grid-cols-[6rem_minmax(0,1fr)_minmax(0,1fr)]">
+				<div class="space-y-1">
+					<Label for="limit-{section.id}">How many</Label>
+					<Input
+						id="limit-{section.id}"
+						type="number"
+						min="1"
+						max="12"
+						value={section.limit}
+						onchange={(event) => {
+							const limit = Math.min(
+								Math.max(Math.round(Number(event.currentTarget.value)) || 1, 1),
+								12
+							);
+							event.currentTarget.value = String(limit);
+							patch({ limit });
+						}}
+					/>
+				</div>
+				<OptionField
+					name="order-{section.id}"
+					label="Order"
+					value="{section.sortBy} {section.sortDir}"
+					empty=""
+					options={orders}
+					onchange={(order) => {
+						const [sortBy, sortDir] = order.split(' ');
+						patch({ sortBy: sortBy as SortField, sortDir: sortDir as SortDir });
+					}}
+				/>
+				<div class="space-y-1">
+					<Label for="query-{section.id}">Only with these words</Label>
+					<Input
+						id="query-{section.id}"
+						value={section.searchQuery ?? ''}
+						placeholder="Any"
+						onchange={(event) =>
+							patch({ searchQuery: event.currentTarget.value.trim() || undefined })}
+					/>
+				</div>
+			</div>
+			{#if SOURCE_HAS_DATE_FILTER[section.source]}
+				<label class="flex min-h-9 w-fit items-center gap-3 text-sm font-medium">
+					<Switch
+						checked={section.futureOnly}
+						onCheckedChange={(futureOnly) => patch({ futureOnly })}
+					/>Only upcoming
+				</label>
+			{/if}
+			<div>
+				<h3 class="text-sm font-semibold">Showing now</h3>
+				<ul>
+					{#each candidates as item (item.id)}
+						<li class="flex min-h-11 items-center gap-3 py-1 text-sm">
+							<span class={item.skipped ? 'opacity-50' : ''}>{@render picture(item)}</span>
+							<span
+								class="min-w-0 flex-1 truncate {item.skipped ? 'text-[var(--mid)]' : 'font-medium'}"
+								>{item.title}</span
+							>
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								aria-label="{item.skipped ? 'Show' : 'Skip'} {item.title}"
+								onclick={() => toggleSkipped(item.id, !item.skipped)}
+								>{item.skipped ? 'Show again' : 'Skip'}</Button
+							>
+						</li>
+					{:else}
+						<li class="py-1 text-sm text-[var(--mid)]">No published listing matches.</li>
+					{/each}
+				</ul>
+			</div>
+			<Disclosure title="Technical details">
+				<div class="space-y-1">
+					<Label for="excluded-{section.id}">IDs of skipped listings</Label>
 					<Textarea
+						id="excluded-{section.id}"
 						rows={3}
 						value={(section.excludedIds ?? []).join('\n')}
-						class="text-xs"
-						oninput={(e) =>
-							update((s) => ({
-								...s,
-								excludedIds: (e.currentTarget as HTMLTextAreaElement).value
+						onchange={(event) =>
+							patch({
+								excludedIds: event.currentTarget.value
 									.split(/\r?\n/)
-									.map((v) => v.trim())
+									.map((id) => id.trim())
 									.filter(Boolean)
-							}))}
+							})}
 					/>
-					<p class="text-[10px] text-[var(--mid)]">One ID per line</p>
+					<p class="text-xs text-[var(--mid)]">One per line</p>
 				</div>
-			{/if}
-		</div>
-	</Collapsible.Content>
-</Collapsible.Root>
+			</Disclosure>
+		{/if}
+	</div>
+{/if}

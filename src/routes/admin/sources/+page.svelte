@@ -1,438 +1,213 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { page } from '$app/stores';
-	import { enhance } from '$app/forms';
-	import { toast } from 'svelte-sonner';
-	import * as Card from '$lib/components/ui/card/index.js';
-	import * as Table from '$lib/components/ui/table/index.js';
-	import * as Dialog from '$lib/components/ui/dialog/index.js';
-	import * as Empty from '$lib/components/ui/empty/index.js';
-	import * as NativeSelect from '$lib/components/ui/native-select/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { Label } from '$lib/components/ui/label/index.js';
-	import { Textarea } from '$lib/components/ui/textarea/index.js';
-	import AdminPageHeader from '$lib/components/organisms/admin/AdminPageHeader.svelte';
-	import AdminSectionCard from '$lib/components/organisms/admin/AdminSectionCard.svelte';
-	import AdminStatCard from '$lib/components/organisms/admin/AdminStatCard.svelte';
-	import HealthBadge from '$lib/components/organisms/admin/HealthBadge.svelte';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { sourceKind } from '$lib/components/organisms/admin/kinds';
+	import AddDialog from '$lib/components/organisms/admin/AddDialog.svelte';
+	import AdminRow from '$lib/components/organisms/admin/AdminRow.svelte';
+	import CheckField from '$lib/components/organisms/admin/CheckField.svelte';
+	import FilterChoice from '$lib/components/organisms/admin/FilterChoice.svelte';
+	import ListToolbar from '$lib/components/organisms/admin/ListToolbar.svelte';
+	import OptionField from '$lib/components/organisms/admin/OptionField.svelte';
+	import Pager from '$lib/components/organisms/admin/Pager.svelte';
+	import TextField from '$lib/components/organisms/admin/TextField.svelte';
 	import StatusBadge from '$lib/components/organisms/admin/StatusBadge.svelte';
-	import { Pencil, Plus } from '@lucide/svelte';
-	import { friendly, timeAgo, sourceStatusLabel, coilLabel } from '$lib/admin/labels.js';
+	import { toOptions } from '$lib/components/organisms/admin/editor-support';
+	import { Button } from '$lib/components/ui/button/index.js';
+	import * as Empty from '$lib/components/ui/empty/index.js';
+	import {
+		coilLabel,
+		friendly,
+		healthLabel,
+		ingestionChoices,
+		sourceStatusLabel,
+		timeAgo
+	} from '$lib/admin/labels';
+	import { coils } from '$lib/admin/source-state';
+
+	const coilOptions = coils.map((coil) => ({ value: coil, label: coilLabel[coil] }));
 
 	let { data } = $props();
+	let filtersOpen = $state(false);
 
-	let searchValue = $state('');
-	let createOpen = $state(false);
-
-	$effect(() => {
-		searchValue = data.currentSearch ?? '';
-	});
-
-	const coilOptions = [
-		{ value: 'events', label: 'Events' },
-		{ value: 'funding', label: 'Funding' },
-		{ value: 'jobs', label: 'Jobs' },
-		{ value: 'red_pages', label: 'Red Pages' },
-		{ value: 'toolbox', label: 'Toolbox' }
-	];
-
-	function applyFilter(key: string, value: string) {
-		const url = new URL($page.url);
-		url.searchParams.set(key, value);
-		url.searchParams.set('page', '1');
-		goto(url);
+	function withParam(key: string, value: string) {
+		const params = new URLSearchParams(page.url.search);
+		params.delete('page');
+		if (value) params.set(key, value);
+		else params.delete(key);
+		return page.url.pathname + (params.size ? '?' + params : '');
+	}
+	function apply(key: string, value: string) {
+		filtersOpen = false;
+		goto(resolve(withParam(key, value) as '/admin/sources'));
 	}
 
-	function doSearch() {
-		const url = new URL($page.url);
-		url.searchParams.set('search', searchValue);
-		url.searchParams.set('page', '1');
-		goto(url);
-	}
-
-	function goPage(nextPage: number) {
-		const url = new URL($page.url);
-		url.searchParams.set('page', String(nextPage));
-		goto(url);
-	}
-
-	const totalPages = $derived(Math.max(1, Math.ceil(data.total / 25)));
+	const on = (value: string) => value && value !== 'all';
+	const chips = $derived(
+		[
+			{
+				key: 'state',
+				text: data.states.find(({ key }) => key === data.filters.state)?.label ?? 'Status',
+				label: 'Remove status filter'
+			},
+			{
+				key: 'coil',
+				text: friendly(coilLabel, data.filters.coil),
+				label: 'Remove content filter'
+			},
+			{
+				key: 'reviewRequired',
+				text: 'Staff review every item',
+				label: 'Remove review filter'
+			},
+			{ key: 'quarantined', text: 'On hold', label: 'Remove hold filter' },
+			{
+				key: 'status',
+				text: friendly(sourceStatusLabel, data.filters.status),
+				label: 'Remove setup filter'
+			},
+			{
+				key: 'healthStatus',
+				text: friendly(healthLabel, data.filters.healthStatus),
+				label: 'Remove health filter'
+			},
+			{
+				key: 'enabled',
+				text: data.filters.enabled === 'true' ? 'Turned on' : 'Turned off',
+				label: 'Remove on or off filter'
+			}
+		]
+			.filter(({ key }) => on(String(data.filters[key as 'state'] || '')))
+			.map(({ key, ...chip }) => ({ ...chip, href: withParam(key, '') }))
+	);
+	/** How the source being added is checked. */
+	let method = $state('manual_only');
+	const keep = $derived(
+		Object.fromEntries(
+			Object.entries(data.filters)
+				.filter(([, value]) => value)
+				.map(([key, value]) => [key, String(value)])
+		)
+	);
 </script>
 
-<div class="space-y-6">
-	<AdminPageHeader
-		eyebrow="Sources"
-		title="All sources"
-		description="Manage the registry of content sources. Each source feeds one or more content types."
+{#snippet add()}
+	<AddDialog
+		noun="source"
+		description="Start with the page or calendar that lists the items."
+		action="?/createSource"
+		done={method.startsWith('manual')
+			? undefined
+			: 'Source added. Turn on automatic checks when it is ready.'}
 	>
+		<TextField name="name" label="Name" required hint="For example, NCAI events calendar" />
+		<TextField name="sourceUrl" label="Website" type="url" required />
+		<fieldset data-label="This source brings in">
+			<legend class="mb-1 text-sm font-medium">Brings in</legend>
+			<div class="flex flex-wrap gap-x-4">
+				{#each coils as coil (coil)}
+					<CheckField name="coils" value={coil}>{coilLabel[coil]}</CheckField>
+				{/each}
+			</div>
+		</fieldset>
+		<OptionField
+			name="ingestionMethod"
+			label="How it is checked"
+			value={method}
+			required
+			options={toOptions(ingestionChoices)}
+			hint="You can change this later."
+			onchange={(value) => (method = value)}
+		/>
+	</AddDialog>
+{/snippet}
+
+<div class="space-y-3 pt-0">
+	<ListToolbar
+		title="Sources"
+		count={data.total}
+		description="Websites and calendars checked for new listings. Problems come first."
+		search={data.search}
+		searchLabel="Search sources"
+		{keep}
+		filtersLabel="Filters"
+		bind:filtersOpen
+		{chips}
+		clearHref={resolve('/admin/sources')}
+		tools={[
+			{ href: resolve('/admin/sources/health'), label: 'Needs attention' },
+			{ href: resolve('/admin/sources/review'), label: 'Import review' }
+		]}
+	>
+		{#snippet filters()}
+			<div class="px-2 py-1 text-xs font-medium text-muted-foreground">Status</div>
+			{#each [{ key: '', label: 'All', count: data.matching }, ...data.states] as state (state.key)}
+				<FilterChoice
+					label={state.label}
+					count={state.count}
+					pressed={data.filters.state === state.key}
+					onclick={() => apply('state', state.key)}
+				/>
+			{/each}
+			<div class="mt-2 space-y-2 border-t px-2 pt-2 pb-1">
+				<OptionField
+					name="coil"
+					label="Brings in"
+					value={data.filters.coil}
+					empty="Anything"
+					options={coilOptions}
+					onchange={(coil) => apply('coil', coil)}
+				/>
+				<CheckField
+					checked={data.filters.reviewRequired}
+					onchange={(event) => apply('reviewRequired', event.currentTarget.checked ? 'true' : '')}
+					>Staff review every item</CheckField
+				>
+			</div>
+		{/snippet}
 		{#snippet actions()}
-			<Button type="button" onclick={() => (createOpen = !createOpen)}>
-				<Plus class="mr-2 h-4 w-4" />
-				Add source
-			</Button>
+			{@render add()}
 		{/snippet}
-		{#snippet meta()}
-			<span>{data.healthSummary.total} sources total</span>
-			<span>{data.healthSummary.enabled} enabled</span>
-			<span>{data.healthSummary.active} active</span>
-		{/snippet}
-	</AdminPageHeader>
+	</ListToolbar>
 
-	<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-		<AdminStatCard
-			label="Total sources"
-			value={data.healthSummary.total}
-			href="/admin/sources"
-			tone="lake"
-		/>
-		<AdminStatCard
-			label="Enabled"
-			value={data.healthSummary.enabled}
-			href="/admin/sources?enabled=true"
-			tone="forest"
-		/>
-		<AdminStatCard
-			label="Active"
-			value={data.healthSummary.active}
-			href="/admin/sources?status=active"
-			tone="gold"
-		/>
-		<AdminStatCard
-			label="Flagged for review"
-			value={data.healthSummary.reviewRequired}
-			href="/admin/sources/health"
-			tone="ember"
-		/>
-	</div>
-
-	<!-- Add source dialog -->
-	<Dialog.Root bind:open={createOpen}>
-		<Dialog.Content class="max-w-2xl">
-			<Dialog.Header>
-				<Dialog.Title>Add a source</Dialog.Title>
-				<Dialog.Description>Register a new content source in the system.</Dialog.Description>
-			</Dialog.Header>
-			<form
-				method="POST"
-				action="?/createSource"
-				use:enhance={() =>
-					async ({ result, update }) => {
-						if (result.type === 'success') {
-							toast.success('Source created');
-							createOpen = false;
-						} else if (result.type === 'failure') {
-							toast.error((result.data as { error?: string })?.error ?? 'Create failed');
-						}
-						await update();
-					}}
-				class="space-y-6"
-			>
-				<div class="space-y-4">
-					<p class="text-[11px] font-bold tracking-[0.08em] text-[var(--mid)] uppercase">
-						Basic info
-					</p>
-					<div class="grid gap-4 md:grid-cols-2">
-						<div class="space-y-2">
-							<Label for="name">Name <span class="text-[var(--color-ember-600)]">*</span></Label>
-							<Input id="name" name="name" required placeholder="e.g. NCAI Events Calendar" />
-						</div>
-						<div class="space-y-2">
-							<Label for="sourceUrl"
-								>Feed or source URL <span class="text-[var(--color-ember-600)]">*</span></Label
-							>
-							<Input id="sourceUrl" name="sourceUrl" type="url" required placeholder="https://…" />
-						</div>
-					</div>
-					<div class="grid gap-4 md:grid-cols-2">
-						<div class="space-y-2">
-							<Label for="homepageUrl">Homepage URL</Label>
-							<Input id="homepageUrl" name="homepageUrl" type="url" placeholder="https://…" />
-						</div>
-						<div class="space-y-2">
-							<Label for="sourceCategory">Organization type</Label>
-							<NativeSelect.Root id="sourceCategory" name="sourceCategory">
-								<NativeSelect.Option value="">Unspecified</NativeSelect.Option>
-								<NativeSelect.Option value="government_federal"
-									>Government (Federal)</NativeSelect.Option
-								>
-								<NativeSelect.Option value="government_state"
-									>Government (State)</NativeSelect.Option
-								>
-								<NativeSelect.Option value="government_tribal"
-									>Government (Tribal)</NativeSelect.Option
-								>
-								<NativeSelect.Option value="nonprofit">Nonprofit</NativeSelect.Option>
-								<NativeSelect.Option value="foundation">Foundation</NativeSelect.Option>
-								<NativeSelect.Option value="aggregator">Aggregator</NativeSelect.Option>
-								<NativeSelect.Option value="news_media">News media</NativeSelect.Option>
-								<NativeSelect.Option value="academic">Academic</NativeSelect.Option>
-								<NativeSelect.Option value="professional_association"
-									>Professional association</NativeSelect.Option
-								>
-								<NativeSelect.Option value="private_business">Private business</NativeSelect.Option>
-								<NativeSelect.Option value="community">Community</NativeSelect.Option>
-							</NativeSelect.Root>
-						</div>
-					</div>
-					<div class="space-y-2">
-						<Label for="description">Description</Label>
-						<Textarea
-							id="description"
-							name="description"
-							rows={3}
-							placeholder="What does this source publish? Who runs it?"
-						/>
-					</div>
-				</div>
-
-				<div class="space-y-4">
-					<p class="text-[11px] font-bold tracking-[0.08em] text-[var(--mid)] uppercase">
-						How it's imported
-					</p>
-					<div class="grid gap-4 md:grid-cols-2">
-						<div class="space-y-2">
-							<Label for="ingestionMethod">Import method</Label>
-							<NativeSelect.Root id="ingestionMethod" name="ingestionMethod">
-								<NativeSelect.Option value="manual_only">Manual entry</NativeSelect.Option>
-								<NativeSelect.Option value="manual_with_reminder"
-									>Manual with reminders</NativeSelect.Option
-								>
-								<NativeSelect.Option value="rss_import">RSS feed</NativeSelect.Option>
-								<NativeSelect.Option value="ical_import">Calendar feed</NativeSelect.Option>
-								<NativeSelect.Option value="api_import">API connection</NativeSelect.Option>
-								<NativeSelect.Option value="html_scrape">Web page import</NativeSelect.Option>
-								<NativeSelect.Option value="directory_sync">Directory sync</NativeSelect.Option>
-								<NativeSelect.Option value="document_extraction"
-									>Document parsing</NativeSelect.Option
-								>
-								<NativeSelect.Option value="newsletter_triage"
-									>Email / newsletter</NativeSelect.Option
-								>
-								<NativeSelect.Option value="hybrid">Mixed methods</NativeSelect.Option>
-							</NativeSelect.Root>
-						</div>
-						<div class="space-y-2">
-							<Label>Content types</Label>
-							<div
-								class="grid grid-cols-2 gap-2 rounded-lg border border-[color:var(--rule)] p-3 text-sm"
-							>
-								{#each coilOptions as coil}
-									<label class="flex cursor-pointer items-center gap-2">
-										<input type="checkbox" name="coils" value={coil.value} class="rounded" />
-										<span>{coil.label}</span>
-									</label>
-								{/each}
-							</div>
-						</div>
-					</div>
-				</div>
-
-				<div class="space-y-3">
-					<p class="text-[11px] font-bold tracking-[0.08em] text-[var(--mid)] uppercase">
-						Settings
-					</p>
-					<div class="flex flex-wrap gap-5 text-sm">
-						<label class="flex cursor-pointer items-center gap-2">
-							<input type="checkbox" name="enabled" class="rounded" />
-							<span class="font-medium">Enable this source</span>
-						</label>
-						<label class="flex cursor-pointer items-center gap-2">
-							<input type="checkbox" name="autoApprove" class="rounded" />
-							<span class="font-medium">Auto-approve new items</span>
-						</label>
-					</div>
-				</div>
-
-				<Dialog.Footer>
-					<Button type="button" variant="outline" onclick={() => (createOpen = false)}
-						>Cancel</Button
-					>
-					<Button type="submit">Create source</Button>
-				</Dialog.Footer>
-			</form>
-		</Dialog.Content>
-	</Dialog.Root>
-
-	{#if data.sources.length === 0 && !data.currentSearch}
+	{#if data.sources.length}
+		<ul class="divide-y divide-border border-y border-border">
+			{#each data.sources as source (source.id)}
+				<AdminRow
+					href={resolve('/admin/sources/[id]', { id: source.id })}
+					title={source.name}
+					kind={sourceKind(source.coils)}
+					details={[
+						source.coils.map((coil) => coilLabel[coil]).join(', '),
+						source.lastCheckedAt && `Checked ${timeAgo(source.lastCheckedAt).toLowerCase()}`
+					]}
+				>
+					{#snippet aside()}
+						{#if source.waiting}<span class="tabular-nums">{source.waiting} to review</span>{/if}
+						<span class="sm:w-36"
+							><StatusBadge label={source.state.label} tone={source.state.tone} /></span
+						>
+					{/snippet}
+				</AdminRow>
+			{/each}
+		</ul>
+		<Pager total={data.total} current={data.page} pageSize={data.pageSize} />
+	{:else if chips.length || data.search}
+		<p class="py-10 text-center text-sm text-[var(--mid)]" role="status">
+			No sources found.
+			<a class="font-medium text-link" href={resolve('/admin/sources')}>Show all sources</a>
+		</p>
+	{:else}
 		<Empty.Root>
 			<Empty.Header>
-				<Empty.Title>No sources yet</Empty.Title>
-				<Empty.Description>Add your first source to start building the registry.</Empty.Description>
+				<h2 class="mb-1 text-lg font-semibold">No sources yet</h2>
+				<Empty.Description
+					>Add a website or calendar. New listings it finds will wait in import review.</Empty.Description
+				>
 			</Empty.Header>
 			<Empty.Content>
-				<Button type="button" onclick={() => (createOpen = true)}>
-					<Plus class="mr-2 h-4 w-4" />
-					Add source
-				</Button>
+				{@render add()}
 			</Empty.Content>
 		</Empty.Root>
-	{:else}
-		<AdminSectionCard title="Sources">
-			{#snippet children()}
-				<div class="space-y-4 px-5 py-4">
-					<!-- Search + filters -->
-					<div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-						<form
-							onsubmit={(e) => {
-								e.preventDefault();
-								doSearch();
-							}}
-							class="flex w-full max-w-md gap-2"
-						>
-							<Input type="text" bind:value={searchValue} placeholder="Search sources…" />
-							<Button type="submit" variant="secondary">Search</Button>
-						</form>
-						<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-							<NativeSelect.Root
-								value={data.currentStatus}
-								onchange={(e) => applyFilter('status', (e.target as HTMLSelectElement).value)}
-							>
-								<NativeSelect.Option value="all">All statuses</NativeSelect.Option>
-								<NativeSelect.Option value="discovered">Discovered</NativeSelect.Option>
-								<NativeSelect.Option value="configuring">Setting up</NativeSelect.Option>
-								<NativeSelect.Option value="active">Active</NativeSelect.Option>
-								<NativeSelect.Option value="paused">Paused</NativeSelect.Option>
-								<NativeSelect.Option value="deprecated">Phasing out</NativeSelect.Option>
-								<NativeSelect.Option value="disabled">Disabled</NativeSelect.Option>
-								<NativeSelect.Option value="manual_only">Manual only</NativeSelect.Option>
-							</NativeSelect.Root>
-							<NativeSelect.Root
-								value={data.currentHealthStatus}
-								onchange={(e) => applyFilter('healthStatus', (e.target as HTMLSelectElement).value)}
-							>
-								<NativeSelect.Option value="all">All health states</NativeSelect.Option>
-								<NativeSelect.Option value="healthy">Healthy</NativeSelect.Option>
-								<NativeSelect.Option value="degraded">Needs attention</NativeSelect.Option>
-								<NativeSelect.Option value="stale">Stale</NativeSelect.Option>
-								<NativeSelect.Option value="broken">Broken</NativeSelect.Option>
-								<NativeSelect.Option value="auth_required">Auth needed</NativeSelect.Option>
-								<NativeSelect.Option value="unhealthy">Unhealthy</NativeSelect.Option>
-								<NativeSelect.Option value="unknown">Unknown</NativeSelect.Option>
-							</NativeSelect.Root>
-							<NativeSelect.Root
-								value={data.currentEnabled}
-								onchange={(e) => applyFilter('enabled', (e.target as HTMLSelectElement).value)}
-							>
-								<NativeSelect.Option value="all">Enabled or disabled</NativeSelect.Option>
-								<NativeSelect.Option value="true">Enabled only</NativeSelect.Option>
-								<NativeSelect.Option value="false">Disabled only</NativeSelect.Option>
-							</NativeSelect.Root>
-							<NativeSelect.Root
-								value={data.currentCoil}
-								onchange={(e) => applyFilter('coil', (e.target as HTMLSelectElement).value)}
-							>
-								<NativeSelect.Option value="all">All content types</NativeSelect.Option>
-								{#each coilOptions as coil}
-									<NativeSelect.Option value={coil.value}>{coil.label}</NativeSelect.Option>
-								{/each}
-							</NativeSelect.Root>
-						</div>
-					</div>
-
-					<!-- Table -->
-					<div class="overflow-x-auto rounded-lg border border-[color:var(--rule)]">
-						<Table.Root class="min-w-[900px]">
-							<Table.Header>
-								<Table.Row>
-									<Table.Head>Name</Table.Head>
-									<Table.Head>Status</Table.Head>
-									<Table.Head>Health</Table.Head>
-									<Table.Head>Enabled</Table.Head>
-									<Table.Head>Content types</Table.Head>
-									<Table.Head>Owner</Table.Head>
-									<Table.Head>Last checked</Table.Head>
-									<Table.Head class="text-right">Actions</Table.Head>
-								</Table.Row>
-							</Table.Header>
-							<Table.Body>
-								{#each data.sources as source}
-									<Table.Row>
-										<Table.Cell>
-											<div class="font-medium">{source.name}</div>
-											{#if source.homepageUrl}
-												<a
-													href={source.homepageUrl}
-													target="_blank"
-													rel="noreferrer"
-													class="text-xs text-[var(--mid)] hover:underline">{source.homepageUrl}</a
-												>
-											{/if}
-										</Table.Cell>
-										<Table.Cell>
-											<StatusBadge status={source.status} />
-										</Table.Cell>
-										<Table.Cell>
-											<HealthBadge health={source.healthStatus} />
-										</Table.Cell>
-										<Table.Cell class="text-sm text-[var(--mid)]">
-											{source.enabled ? 'Yes' : 'No'}
-										</Table.Cell>
-										<Table.Cell>
-											<div class="flex flex-wrap gap-1">
-												{#if source.coils.length > 0}
-													{#each source.coils as coil}
-														<span
-															class="inline-flex rounded-full border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)] px-2 py-0.5 text-xs text-[var(--mid)]"
-														>
-															{friendly(coilLabel, coil)}
-														</span>
-													{/each}
-												{:else}
-													<span class="text-xs text-[var(--mid)]">None</span>
-												{/if}
-											</div>
-										</Table.Cell>
-										<Table.Cell class="text-sm text-[var(--mid)]">
-											{source.ownerName ?? source.ownerEmail ?? '—'}
-										</Table.Cell>
-										<Table.Cell class="text-sm text-[var(--mid)]">
-											{timeAgo(source.lastCheckedAt)}
-										</Table.Cell>
-										<Table.Cell class="text-right">
-											<Button href={`/admin/sources/${source.id}`} variant="ghost" size="icon-sm">
-												<Pencil class="h-4 w-4" />
-											</Button>
-										</Table.Cell>
-									</Table.Row>
-								{:else}
-									<Table.Row>
-										<Table.Cell colspan={8} class="h-24 text-center text-[var(--mid)]">
-											No sources match these filters.
-										</Table.Cell>
-									</Table.Row>
-								{/each}
-							</Table.Body>
-						</Table.Root>
-					</div>
-
-					<!-- Pagination -->
-					<div class="flex items-center justify-between text-sm text-[var(--mid)]">
-						<span>Showing {data.sources.length} of {data.total} sources</span>
-						<div class="flex items-center gap-2">
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								disabled={data.currentPage <= 1}
-								onclick={() => goPage(data.currentPage - 1)}
-							>
-								Previous
-							</Button>
-							<span>Page {data.currentPage} of {totalPages}</span>
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								disabled={data.currentPage >= totalPages}
-								onclick={() => goPage(data.currentPage + 1)}
-							>
-								Next
-							</Button>
-						</div>
-					</div>
-				</div>
-			{/snippet}
-		</AdminSectionCard>
 	{/if}
 </div>

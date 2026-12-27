@@ -1,23 +1,20 @@
 import { browser, dev } from '$app/environment';
 import { env } from '$env/dynamic/public';
-import posthog from 'posthog-js/lib/src/entrypoints/module.slim.es.js';
-import { SessionReplayExtensions } from 'posthog-js/lib/src/entrypoints/extension-bundles.es.js';
 import { POSTHOG_DEFAULT_HOST } from '$lib/insights/catalog';
+import { currentLocation, filterAnalyticsEvent } from '$lib/privacy/telemetry-scrub';
 
 type AnalyticsProperties = Record<string, string | number | boolean | null | undefined>;
 type AnalyticsIdentity = {
 	id: string;
 	properties?: AnalyticsProperties;
 };
-type SlimPostHogConfig = import('posthog-js/lib/src/entrypoints/module.slim.es').PostHogConfig;
+type PostHog = typeof import('posthog-js/lib/src/entrypoints/module.slim.es.js').default;
 
-let initialized = false;
+let posthog: PostHog | null = null;
+let loading: Promise<PostHog | null> | null = null;
 let consentGranted = false;
 let identifiedUser: AnalyticsIdentity | null = null;
 let personProperties: AnalyticsProperties = {};
-const sessionReplayExtensions = SessionReplayExtensions as unknown as NonNullable<
-	SlimPostHogConfig['__extensionClasses']
->;
 
 function configuredApiKey(): string | null {
 	const apiKey = env.PUBLIC_POSTHOG_KEY?.trim();
@@ -28,74 +25,77 @@ function configuredHost(): string {
 	return env.PUBLIC_POSTHOG_HOST?.trim() || POSTHOG_DEFAULT_HOST;
 }
 
-function applyIdentifiedUser() {
-	if (!initialized || !consentGranted || !identifiedUser) return;
+/**
+ * Downloads and starts PostHog. Only called once the visitor has allowed analytics, so it is
+ * not fetched or run before that, or ever on "Essential only". Session recording is never
+ * loaded: its page snapshots carry addresses (reset and invite tokens, `/orgs` pages) that
+ * `before_send` cannot reach.
+ */
+function loadPostHog(): Promise<PostHog | null> | null {
+	const apiKey = configuredApiKey();
+	if (!browser || dev || !apiKey) return null;
 
-	posthog.identify(identifiedUser.id, identifiedUser.properties);
-	if (Object.keys(personProperties).length > 0) {
-		posthog.setPersonProperties(personProperties);
-	}
+	loading ??= import('posthog-js/lib/src/entrypoints/module.slim.es.js').then(
+		({ default: client }) => {
+			client.init(apiKey, {
+				api_host: configuredHost(),
+				defaults: '2026-01-30',
+				autocapture: false,
+				capture_pageview: false,
+				capture_pageleave: false,
+				disable_surveys: true,
+				disable_web_experiments: true,
+				mask_personal_data_properties: true,
+				opt_out_capturing_by_default: true,
+				person_profiles: 'identified_only',
+				// Token pages send nothing; addresses lose their query strings and tokens.
+				before_send: (event) => filterAnalyticsEvent(event, currentLocation()),
+				disable_session_recording: true
+			});
+			posthog = client;
+			return client;
+		},
+		() => {
+			// A failed download may be retried on the next call.
+			loading = null;
+			return null;
+		}
+	);
+	return loading;
 }
 
-function initializePostHog() {
-	const apiKey = configuredApiKey();
-	if (!browser || dev || initialized || !apiKey) return;
-
-	posthog.init(apiKey, {
-		api_host: configuredHost(),
-		__extensionClasses: sessionReplayExtensions,
-		defaults: '2026-01-30',
-		autocapture: false,
-		capture_pageview: false,
-		capture_pageleave: false,
-		disable_surveys: true,
-		disable_web_experiments: true,
-		mask_personal_data_properties: true,
-		opt_out_capturing_by_default: true,
-		person_profiles: 'identified_only',
-		session_recording: {
-			maskAllInputs: true,
-			blockSelector: '[data-sensitive], [data-private]'
-		},
-		loaded() {
-			if (consentGranted) {
-				posthog.opt_in_capturing();
-				applyIdentifiedUser();
-			}
-		}
+/** Runs the call once PostHog is ready, in order, and only while analytics is still allowed. */
+function withPostHog(run: (client: PostHog) => void) {
+	if (!consentGranted) return;
+	void loadPostHog()?.then((client) => {
+		if (client && consentGranted) run(client);
 	});
-
-	initialized = true;
 }
 
 export function syncAnalyticsConsent(enabled: boolean) {
 	consentGranted = enabled;
 
-	if (!enabled && initialized) {
-		posthog.reset();
-		posthog.opt_out_capturing();
+	if (!enabled) {
+		posthog?.reset();
+		posthog?.opt_out_capturing();
 		return;
 	}
 
-	initializePostHog();
-
-	if (enabled && initialized) {
-		posthog.opt_in_capturing();
-		applyIdentifiedUser();
-	}
+	withPostHog((client) => {
+		client.opt_in_capturing();
+		if (!identifiedUser) return;
+		client.identify(identifiedUser.id, identifiedUser.properties);
+		if (Object.keys(personProperties).length > 0) client.setPersonProperties(personProperties);
+	});
 }
 
 export function captureAnalyticsEvent(event: string, properties?: AnalyticsProperties) {
-	if (!initialized || !consentGranted) return;
-	posthog.capture(event, properties);
+	withPostHog((client) => client.capture(event, properties));
 }
 
 export function identifyAnalyticsUser(id: string, properties?: AnalyticsProperties) {
 	identifiedUser = { id, properties };
-	initializePostHog();
-
-	if (!initialized || !consentGranted) return;
-	posthog.identify(id, properties);
+	withPostHog((client) => client.identify(id, properties));
 }
 
 export function updateAnalyticsPersonProperties(properties: AnalyticsProperties) {
@@ -103,15 +103,14 @@ export function updateAnalyticsPersonProperties(properties: AnalyticsProperties)
 		...personProperties,
 		...properties
 	};
-	initializePostHog();
-
-	if (!initialized || !consentGranted) return;
-	posthog.setPersonProperties(properties);
+	withPostHog((client) => client.setPersonProperties(properties));
 }
 
 export function resetAnalyticsUser() {
 	identifiedUser = null;
 	personProperties = {};
-	if (!initialized) return;
-	posthog.reset();
+	posthog?.reset();
+	// The reset also forgets the visitor's answer about analytics, and this runs on every page
+	// refresh while signed out. Their "yes" still stands, so it is not counted as a new one.
+	if (consentGranted) posthog?.opt_in_capturing({ captureEventName: false });
 }

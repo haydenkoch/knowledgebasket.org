@@ -1,15 +1,25 @@
-import { and, desc, eq, ilike, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { pageTotal } from '$lib/server/page-total';
+import { unchangedSince } from '$lib/server/edit-revision';
+import { nameWithin } from '$lib/server/name-match';
+import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
+import { matchesWords } from '$lib/server/search-fold';
 import { db } from '$lib/server/db';
 import {
 	events,
 	funding,
+	importedCandidates,
 	jobs,
+	organizationClaimRequests,
+	organizationInvites,
 	organizations,
+	orgFollows,
 	redPagesBusinesses,
 	toolboxResources,
+	userOrgMemberships,
 	venues
 } from '$lib/server/db/schema';
-import { resolveAbsoluteUrl } from '$lib/config/public-assets';
+import { isAbsoluteHttpUrl, resolveAbsoluteUrl } from '$lib/config/public-assets';
 import { stripHtml } from '$lib/utils/format';
 
 export type OrganizationRow = typeof organizations.$inferSelect;
@@ -22,6 +32,11 @@ export type OrganizationMatchInput = {
 	state?: string | null;
 	address?: string | null;
 	limit?: number;
+	/**
+	 * Also find records whose whole name is part of this one. For lists a person chooses from:
+	 * imports link the best match by themselves, so they leave this off.
+	 */
+	shorterNames?: boolean;
 };
 
 export type OrganizationMatchSuggestion = {
@@ -41,44 +56,6 @@ export type OrganizationImpact = {
 	venues: number;
 	total: number;
 };
-
-type OrganizationRowCompat = Omit<OrganizationRow, 'aliases'> & { aliases?: string[] | null };
-
-const organizationSelectWithoutAliases = {
-	id: organizations.id,
-	slug: organizations.slug,
-	name: organizations.name,
-	description: organizations.description,
-	website: organizations.website,
-	email: organizations.email,
-	phone: organizations.phone,
-	logoUrl: organizations.logoUrl,
-	orgType: organizations.orgType,
-	orgTypes: organizations.orgTypes,
-	region: organizations.region,
-	address: organizations.address,
-	city: organizations.city,
-	state: organizations.state,
-	zip: organizations.zip,
-	lat: organizations.lat,
-	lng: organizations.lng,
-	tribalAffiliation: organizations.tribalAffiliation,
-	tribalAffiliations: organizations.tribalAffiliations,
-	socialLinks: organizations.socialLinks,
-	verified: organizations.verified,
-	verifiedAt: organizations.verifiedAt,
-	verifiedById: organizations.verifiedById,
-	verificationNotes: organizations.verificationNotes,
-	createdAt: organizations.createdAt,
-	updatedAt: organizations.updatedAt
-};
-
-const organizationSelectWithAliases = {
-	...organizationSelectWithoutAliases,
-	aliases: organizations.aliases
-};
-
-let hasOrganizationAliasesColumnPromise: Promise<boolean> | null = null;
 
 function slugify(name: string): string {
 	return (
@@ -110,36 +87,12 @@ function parseAliasesInput(value?: string | string[] | null): string[] {
 	return Array.from(new Set(values.map((entry) => entry.trim()).filter(Boolean)));
 }
 
-function normalizeOrganizationRow(row: OrganizationRowCompat): OrganizationRow {
+function normalizeOrganizationRow(row: OrganizationRow): OrganizationRow {
 	return {
 		...row,
 		logoUrl: resolveAbsoluteUrl(row.logoUrl) ?? null,
 		aliases: row.aliases ?? []
 	};
-}
-
-function organizationSelection(includeAliases: boolean) {
-	return includeAliases ? organizationSelectWithAliases : organizationSelectWithoutAliases;
-}
-
-async function hasOrganizationAliasesColumn(): Promise<boolean> {
-	if (!hasOrganizationAliasesColumnPromise) {
-		hasOrganizationAliasesColumnPromise = db
-			.execute(
-				sql<{ present: number }[]>`
-					select 1 as present
-					from information_schema.columns
-					where table_schema = 'public'
-						and table_name = 'organizations'
-						and column_name = 'aliases'
-					limit 1
-				`
-			)
-			.then((rows) => rows.length > 0)
-			.catch(() => false);
-	}
-
-	return hasOrganizationAliasesColumnPromise;
 }
 
 function domainFromWebsite(value?: string | null): string | null {
@@ -166,18 +119,52 @@ async function uniqueSlug(base: string): Promise<string> {
 	}
 }
 
-function buildSearchWhere(search?: string, includeAliases = true) {
-	if (!search?.trim()) return undefined;
-	const pattern = `%${search.trim()}%`;
-	const conditions = [
-		ilike(organizations.name, pattern),
-		ilike(organizations.website, pattern),
-		ilike(organizations.email, pattern)
-	];
-	if (includeAliases) {
-		conditions.push(sql`array_to_string(${organizations.aliases}, ' ') ilike ${pattern}`);
-	}
-	return or(...conditions);
+function buildSearchWhere(search?: string) {
+	return matchesWords(search ?? '', [
+		organizations.name,
+		organizations.website,
+		organizations.email,
+		sql`array_to_string(${organizations.aliases}, ' ')`
+	]);
+}
+
+type Location = Pick<OrganizationRow, 'address' | 'city' | 'state' | 'zip' | 'lat' | 'lng'>;
+
+/**
+ * A location is one thing: never mix one organization's street with another's city or map
+ * point. The kept one's details win, and only a duplicate that agrees with them fills the gaps.
+ */
+function mergedLocation(keeper: Location, duplicates: Location[]): Partial<Location> {
+	const parts = ['address', 'city', 'state', 'zip'] as const;
+	const agree = (a: Location, b: Location) =>
+		parts.every(
+			(part) => !a[part] || !b[part] || normalizeText(a[part]) === normalizeText(b[part])
+		);
+	const donors = duplicates.filter(
+		(row) => agree(keeper, row) && (row.lat != null || parts.some((part) => row[part]))
+	);
+	const donor = donors.find((row) => row.address) ?? donors[0];
+	if (!donor) return {};
+	const merged = {
+		...keeper,
+		...Object.fromEntries(parts.map((part) => [part, keeper[part] || donor[part]]))
+	};
+	// A map point marks the address it was saved with, so only a row with this address has it.
+	const point = [keeper, ...donors].find(
+		(row) =>
+			row.lat != null &&
+			row.lng != null &&
+			normalizeText(row.address) === normalizeText(merged.address) &&
+			agree(row, merged)
+	);
+	return {
+		address: merged.address,
+		city: merged.city,
+		state: merged.state,
+		zip: merged.zip,
+		lat: point?.lat ?? null,
+		lng: point?.lng ?? null
+	};
 }
 
 function mergePreferred<T>(
@@ -191,27 +178,32 @@ export async function getOrganizations(opts?: {
 	search?: string;
 	page?: number;
 	limit?: number;
+	/** A to Z. Otherwise the most recently changed come first. */
+	byName?: boolean;
+	/** Also find the ones whose whole name is part of this one, in lower case. */
+	nameWithin?: string;
 }): Promise<{ orgs: OrganizationRow[]; total: number }> {
-	const includeAliases = await hasOrganizationAliasesColumn();
 	const page = opts?.page ?? 1;
 	const limit = opts?.limit ?? 50;
 	const offset = (page - 1) * limit;
 
-	const where = buildSearchWhere(opts?.search, includeAliases);
-
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(organizations)
-		.where(where);
-	const total = countResult?.count ?? 0;
+	const searchWhere = buildSearchWhere(opts?.search);
+	const where =
+		searchWhere && opts?.nameWithin
+			? or(searchWhere, nameWithin(organizations.name, opts.nameWithin))
+			: searchWhere;
 
 	const orgs = await db
-		.select(organizationSelection(includeAliases))
+		.select()
 		.from(organizations)
 		.where(where)
-		.orderBy(desc(organizations.updatedAt))
+		.orderBy(
+			opts?.byName ? sql`lower(${organizations.name})` : desc(organizations.updatedAt),
+			desc(organizations.id)
+		)
 		.limit(limit)
 		.offset(offset);
+	const total = await pageTotal(orgs.length, limit, offset, () => db.$count(organizations, where));
 
 	return { orgs: orgs.map((row) => normalizeOrganizationRow(row)), total };
 }
@@ -234,9 +226,8 @@ export async function getOrganizationMapPoints(opts?: {
 	search?: string;
 	limit?: number;
 }): Promise<OrganizationMapPoint[]> {
-	const includeAliases = await hasOrganizationAliasesColumn();
 	const limit = opts?.limit ?? 500;
-	const searchWhere = buildSearchWhere(opts?.search, includeAliases);
+	const searchWhere = buildSearchWhere(opts?.search);
 	const where = searchWhere
 		? and(isNotNull(organizations.lat), isNotNull(organizations.lng), searchWhere)
 		: and(isNotNull(organizations.lat), isNotNull(organizations.lng));
@@ -289,32 +280,31 @@ export async function getOrganizationMapPoints(opts?: {
 }
 
 export async function getOrganizationById(id: string): Promise<OrganizationRow | null> {
-	const includeAliases = await hasOrganizationAliasesColumn();
-	const [row] = await db
-		.select(organizationSelection(includeAliases))
-		.from(organizations)
-		.where(eq(organizations.id, id))
-		.limit(1);
+	const [row] = await db.select().from(organizations).where(eq(organizations.id, id)).limit(1);
 	return row ? normalizeOrganizationRow(row) : null;
 }
 
 export async function getOrganizationBySlug(slug: string): Promise<OrganizationRow | null> {
-	const includeAliases = await hasOrganizationAliasesColumn();
-	const [row] = await db
-		.select(organizationSelection(includeAliases))
-		.from(organizations)
-		.where(eq(organizations.slug, slug))
-		.limit(1);
+	const [row] = await db.select().from(organizations).where(eq(organizations.slug, slug)).limit(1);
 	return row ? normalizeOrganizationRow(row) : null;
 }
 
-export async function getAllOrganizations(): Promise<OrganizationRow[]> {
-	const includeAliases = await hasOrganizationAliasesColumn();
-	const rows = await db
-		.select(organizationSelection(includeAliases))
+/** Every organization, with just what a picker shows. */
+export function getOrganizationChoices() {
+	return db
+		.select({ id: organizations.id, name: organizations.name, city: organizations.city })
 		.from(organizations)
 		.orderBy(organizations.name);
-	return rows.map((row) => normalizeOrganizationRow(row));
+}
+
+/**
+ * The website is rendered as a link on the public organization page, so only
+ * web addresses are stored: a `javascript:` or `data:` value would run in a
+ * visitor's browser when clicked.
+ */
+function safeWebsite(data: { website?: string | null }): { website?: string | null } {
+	if (!data.website) return {};
+	return { website: isAbsoluteHttpUrl(data.website.trim()) ? data.website.trim() : null };
 }
 
 export async function createOrganization(
@@ -322,16 +312,16 @@ export async function createOrganization(
 		aliases?: string[] | string | null;
 	}
 ): Promise<OrganizationRow> {
-	const includeAliases = await hasOrganizationAliasesColumn();
 	const slug = await uniqueSlug(slugify(data.name));
 	const values = {
 		...data,
+		...safeWebsite(data),
 		slug
 	};
 	const [row] = await db
 		.insert(organizations)
-		.values(includeAliases ? { ...values, aliases: parseAliasesInput(data.aliases) } : values)
-		.returning(organizationSelection(includeAliases));
+		.values({ ...values, aliases: parseAliasesInput(data.aliases) })
+		.returning();
 	if (!row) throw new Error('Insert did not return row');
 	return normalizeOrganizationRow(row);
 }
@@ -340,49 +330,143 @@ export async function updateOrganization(
 	id: string,
 	data: Partial<Omit<OrganizationInsert, 'id' | 'createdAt'>> & {
 		aliases?: string[] | string | null;
-	}
-): Promise<OrganizationRow | null> {
-	const includeAliases = await hasOrganizationAliasesColumn();
+	},
+	/** The save applies only while the row is still as this editor loaded it. */
+	loadedAt?: Date,
+	/** A new name also replaces the old one on this organization's listings. */
+	{ nameOnListings = false } = {}
+): Promise<(OrganizationRow & { listingsRenamed: number }) | null> {
 	const values = {
 		...data,
+		...safeWebsite(data),
 		...(data.aliases !== undefined ? { aliases: parseAliasesInput(data.aliases) } : {})
 	};
-	const { aliases, ...valuesWithoutAliases } = values;
-	void aliases;
-	const [row] = await db
-		.update(organizations)
-		.set(includeAliases ? values : valuesWithoutAliases)
-		.where(eq(organizations.id, id))
-		.returning(organizationSelection(includeAliases));
-	return row ? normalizeOrganizationRow(row) : null;
+	return db.transaction(async (tx) => {
+		const [before] = await tx
+			.select({
+				name: organizations.name,
+				address: organizations.address,
+				city: organizations.city,
+				state: organizations.state
+			})
+			.from(organizations)
+			.where(eq(organizations.id, id))
+			.for('update');
+		// The map pin belongs to the old address. Spaces, capitals and the ZIP don't move a place.
+		const moved = (['address', 'city', 'state'] as const).some(
+			(part) =>
+				before &&
+				data[part] !== undefined &&
+				normalizeText(data[part]) !== normalizeText(before[part])
+		);
+		const [row] = await tx
+			.update(organizations)
+			.set({
+				...(moved && { lat: null, lng: null }),
+				...values
+			})
+			.where(
+				and(eq(organizations.id, id), loadedAt && unchangedSince(organizations.updatedAt, loadedAt))
+			)
+			.returning();
+		if (!row) return null;
+		const listingsRenamed = nameOnListings
+			? await renameOnListings(tx, id, before.name, row.name)
+			: 0;
+		return { ...normalizeOrganizationRow(row), listingsRenamed };
+	});
+}
+
+/**
+ * Listings keep the organization's name as their own text, for hosts and employers that are not
+ * in the directory. Where it is exactly the old name it follows the new one; other words stay.
+ */
+async function renameOnListings(
+	tx: Pick<typeof db, 'update'>,
+	organizationId: string,
+	from: string,
+	to: string
+): Promise<number> {
+	if (from === to) return 0;
+	const changed = [
+		await tx
+			.update(events)
+			.set({ hostOrg: to })
+			.where(and(eq(events.organizationId, organizationId), eq(events.hostOrg, from)))
+			.returning({ id: events.id }),
+		await tx
+			.update(funding)
+			.set({ funderName: to })
+			.where(and(eq(funding.organizationId, organizationId), eq(funding.funderName, from)))
+			.returning({ id: funding.id }),
+		await tx
+			.update(jobs)
+			.set({ employerName: to })
+			.where(and(eq(jobs.organizationId, organizationId), eq(jobs.employerName, from)))
+			.returning({ id: jobs.id }),
+		await tx
+			.update(toolboxResources)
+			.set({ sourceName: to })
+			.where(
+				and(
+					eq(toolboxResources.organizationId, organizationId),
+					eq(toolboxResources.sourceName, from)
+				)
+			)
+			.returning({ id: toolboxResources.id })
+	];
+	return changed.flat().length;
 }
 
 export async function deleteOrganization(id: string): Promise<boolean> {
-	const result = await db.delete(organizations).where(eq(organizations.id, id)).returning();
-	return result.length > 0;
+	return db.transaction(async (tx) => {
+		const result = await tx
+			.delete(organizations)
+			.where(eq(organizations.id, id))
+			.returning({ id: organizations.id });
+		// Imports waiting for review remember their matched organization by id.
+		await tx
+			.update(importedCandidates)
+			.set({ normalizedData: sql`${importedCandidates.normalizedData} - 'organization_id'` })
+			.where(
+				and(
+					inArray(importedCandidates.status, ['pending_review', 'needs_info']),
+					eq(sql`${importedCandidates.normalizedData}->>'organization_id'`, id)
+				)
+			);
+		return result.length > 0;
+	});
+}
+
+/** How many listings (and venues, if asked) name each organization, in one query for them all. */
+export async function countOrganizationListings(
+	ids: string[],
+	{ withVenues = false } = {}
+): Promise<Record<string, number>> {
+	if (!ids.length) return {};
+	const tables = [events, funding, jobs, redPagesBusinesses, toolboxResources];
+	const linked = (withVenues ? [...tables, venues] : tables).map(
+		(table) =>
+			sql`select ${table.organizationId} as id from ${table} where ${inArray(table.organizationId, ids)}`
+	);
+	const rows = await db.execute<{ id: string; count: number }>(
+		sql`select id, count(*)::int as count from (${sql.join(linked, sql` union all `)}) linked group by id`
+	);
+	return Object.fromEntries([...rows].map(({ id, count }) => [id, count]));
 }
 
 export async function getOrganizationImpact(id: string): Promise<OrganizationImpact> {
-	const [eventCount, fundingCount, jobCount, redPagesCount, toolboxCount, venueCount] =
-		await Promise.all([
-			countEventsByOrganization(id),
-			countFundingByOrganization(id),
-			countJobsByOrganization(id),
-			countRedPagesByOrganization(id),
-			countToolboxByOrganization(id),
-			countVenuesByOrganization(id)
-		]);
-
-	return {
-		organizationId: id,
-		events: eventCount,
-		funding: fundingCount,
-		jobs: jobCount,
-		redPages: redPagesCount,
-		toolbox: toolboxCount,
-		venues: venueCount,
-		total: eventCount + fundingCount + jobCount + redPagesCount + toolboxCount + venueCount
-	};
+	const count = (table: PgTable & { organizationId: PgColumn }) =>
+		sql`(select count(*)::int from ${table} where ${eq(table.organizationId, id)})`;
+	const [counts] = await db.execute<Omit<OrganizationImpact, 'organizationId' | 'total'>>(sql`select
+		${count(events)} as events,
+		${count(funding)} as funding,
+		${count(jobs)} as jobs,
+		${count(redPagesBusinesses)} as "redPages",
+		${count(toolboxResources)} as toolbox,
+		${count(venues)} as venues`);
+	const total = Object.values(counts!).reduce((sum, listings) => sum + listings, 0);
+	return { organizationId: id, ...counts!, total };
 }
 
 export async function suggestOrganizationMatches(
@@ -393,75 +477,67 @@ export async function suggestOrganizationMatches(
 	const normalizedCity = normalizeText(input.city);
 	const normalizedState = normalizeText(input.state);
 	const domain = domainFromWebsite(input.website);
-	const terms = [input.name, input.website, input.city, input.state]
-		.filter(Boolean)
-		.join(' ')
-		.trim();
-
+	// Search by name alone: no column holds "name website city state" as one
+	// phrase, so searching for all of them matched nothing. Scoring uses the rest.
 	const { orgs } = await getOrganizations({
-		search: terms || input.name || input.website || '',
+		search: input.name || input.website || '',
+		nameWithin: input.shorterNames ? normalizedName : undefined,
 		limit: Math.max(input.limit ?? 8, 12)
 	});
 
-	const suggestions = await Promise.all(
-		orgs.map(async (organization) => {
-			let score = 0;
-			const reasons: string[] = [];
-			const orgName = normalizeText(organization.name);
-			const orgAliases = normalizeAliases(organization.aliases);
-			const orgDomain = domainFromWebsite(organization.website);
-			const orgCity = normalizeText(organization.city);
-			const orgState = normalizeText(organization.state);
-			const orgAddress = normalizeText(organization.address);
+	const suggestions = orgs.flatMap((organization) => {
+		let score = 0;
+		const reasons: string[] = [];
+		const orgName = normalizeText(organization.name);
+		const orgAliases = normalizeAliases(organization.aliases);
+		const orgDomain = domainFromWebsite(organization.website);
+		const orgCity = normalizeText(organization.city);
+		const orgState = normalizeText(organization.state);
+		const orgAddress = normalizeText(organization.address);
 
-			if (normalizedName && orgName === normalizedName) {
-				score += 7;
-				reasons.push('Same name');
-			} else if (normalizedName && orgAliases.includes(normalizedName)) {
-				score += 6;
-				reasons.push('Matches an alternate name');
-			} else if (
-				normalizedName &&
-				(orgName.includes(normalizedName) || normalizedName.includes(orgName))
-			) {
-				score += 4;
-				reasons.push('Very similar name');
-			}
+		if (normalizedName && orgName === normalizedName) {
+			score += 7;
+			reasons.push('Same name');
+		} else if (normalizedName && orgAliases.includes(normalizedName)) {
+			score += 6;
+			reasons.push('Matches an alternate name');
+		} else if (
+			normalizedName &&
+			(orgName.includes(normalizedName) || normalizedName.includes(orgName))
+		) {
+			score += 4;
+			reasons.push('Very similar name');
+		}
 
-			if (domain && orgDomain === domain) {
-				score += 5;
-				reasons.push('Same website domain');
-			}
+		if (domain && orgDomain === domain) {
+			score += 5;
+			reasons.push('Same website domain');
+		}
 
-			if (normalizedCity && orgCity && normalizedCity === orgCity) {
-				score += 2;
-				reasons.push('Same city');
-			}
+		if (normalizedCity && orgCity && normalizedCity === orgCity) {
+			score += 2;
+			reasons.push('Same city');
+		}
 
-			if (normalizedState && orgState && normalizedState === orgState) {
-				score += 1;
-				reasons.push('Same state');
-			}
+		if (normalizedState && orgState && normalizedState === orgState) {
+			score += 1;
+			reasons.push('Same state');
+		}
 
-			if (normalizedAddress && orgAddress && normalizedAddress === orgAddress) {
-				score += 3;
-				reasons.push('Same address');
-			}
+		if (normalizedAddress && orgAddress && normalizedAddress === orgAddress) {
+			score += 3;
+			reasons.push('Same address');
+		}
 
-			if (score <= 0) return null;
-
-			const impact = await getOrganizationImpact(organization.id);
-			return {
-				organization,
-				score,
-				reasons,
-				usageCount: impact.total
-			} satisfies OrganizationMatchSuggestion;
-		})
+		return score > 0 ? [{ organization, score, reasons }] : [];
+	});
+	const usage = await countOrganizationListings(
+		suggestions.map(({ organization }) => organization.id),
+		{ withVenues: true }
 	);
 
 	return suggestions
-		.filter((entry): entry is OrganizationMatchSuggestion => Boolean(entry))
+		.map((entry) => ({ ...entry, usageCount: usage[entry.organization.id] ?? 0 }))
 		.sort((left, right) => right.score - left.score || right.usageCount - left.usageCount)
 		.slice(0, input.limit ?? 6);
 }
@@ -470,14 +546,20 @@ export async function mergeOrganizations(
 	keeperId: string,
 	mergeIds: string[]
 ): Promise<OrganizationRow | null> {
-	const includeAliases = await hasOrganizationAliasesColumn();
 	const ids = Array.from(new Set(mergeIds.filter((id) => id && id !== keeperId)));
 	if (ids.length === 0) return getOrganizationById(keeperId);
 
 	return db.transaction(async (tx) => {
-		const selection = organizationSelection(includeAliases);
+		// Accepting an invite and approving a claim lock the organization first too, so no one
+		// joins one of these while its members move.
+		await tx
+			.select({ id: organizations.id })
+			.from(organizations)
+			.where(inArray(organizations.id, [keeperId, ...ids]))
+			.orderBy(organizations.id)
+			.for('no key update');
 		const [keeperRaw] = await tx
-			.select(selection)
+			.select()
 			.from(organizations)
 			.where(eq(organizations.id, keeperId))
 			.limit(1);
@@ -485,7 +567,7 @@ export async function mergeOrganizations(
 		const keeper = normalizeOrganizationRow(keeperRaw);
 
 		const mergeRows = (
-			await tx.select(selection).from(organizations).where(inArray(organizations.id, ids))
+			await tx.select().from(organizations).where(inArray(organizations.id, ids))
 		).map((row) => normalizeOrganizationRow(row));
 		if (mergeRows.length === 0) return keeper;
 
@@ -509,21 +591,26 @@ export async function mergeOrganizations(
 			logoUrl: mergePreferred(keeper.logoUrl, mergeRows.find((row) => row.logoUrl)?.logoUrl),
 			orgType: mergePreferred(keeper.orgType, mergeRows.find((row) => row.orgType)?.orgType),
 			region: mergePreferred(keeper.region, mergeRows.find((row) => row.region)?.region),
-			address: mergePreferred(keeper.address, mergeRows.find((row) => row.address)?.address),
-			city: mergePreferred(keeper.city, mergeRows.find((row) => row.city)?.city),
-			state: mergePreferred(keeper.state, mergeRows.find((row) => row.state)?.state),
-			zip: mergePreferred(keeper.zip, mergeRows.find((row) => row.zip)?.zip),
-			lat: mergePreferred(keeper.lat, mergeRows.find((row) => row.lat != null)?.lat),
-			lng: mergePreferred(keeper.lng, mergeRows.find((row) => row.lng != null)?.lng),
+			...mergedLocation(keeper, mergeRows),
+			tribalAffiliation: mergePreferred(
+				keeper.tribalAffiliation,
+				mergeRows.find((row) => row.tribalAffiliation)?.tribalAffiliation
+			),
+			// undefined leaves the kept organization's own value in place.
+			tribalAffiliations: keeper.tribalAffiliations?.length
+				? undefined
+				: mergeRows.find((row) => row.tribalAffiliations?.length)?.tribalAffiliations,
+			orgTypes: keeper.orgTypes?.length
+				? undefined
+				: mergeRows.find((row) => row.orgTypes?.length)?.orgTypes,
+			socialLinks: Object.keys(keeper.socialLinks ?? {}).length
+				? undefined
+				: mergeRows.find((row) => Object.keys(row.socialLinks ?? {}).length)?.socialLinks,
 			aliases: nextAliases
 		};
-		const { aliases, ...mergedValuesWithoutAliases } = mergedValues;
-		void aliases;
 
-		await tx
-			.update(organizations)
-			.set(includeAliases ? mergedValues : mergedValuesWithoutAliases)
-			.where(eq(organizations.id, keeperId));
+		await tx.update(organizations).set(mergedValues).where(eq(organizations.id, keeperId));
+		for (const row of mergeRows) await renameOnListings(tx, row.id, row.name, keeper.name);
 		await tx
 			.update(venues)
 			.set({ organizationId: keeperId })
@@ -548,61 +635,80 @@ export async function mergeOrganizations(
 			.update(toolboxResources)
 			.set({ organizationId: keeperId })
 			.where(inArray(toolboxResources.organizationId, ids));
+		// Deleting an organization cascades to these rows, so move them first.
+		// A user keeps one membership or follow: the kept organization's row wins, with the higher
+		// role of the two when both are active. A removal on either side never changes the other.
+		// Locked first, so a removal happening now either counts here or waits for the merge.
+		// In id order, as accepting an invite locks them.
+		await tx
+			.select({ id: userOrgMemberships.id })
+			.from(userOrgMemberships)
+			.where(inArray(userOrgMemberships.organizationId, [keeperId, ...ids]))
+			.orderBy(userOrgMemberships.id)
+			.for('update');
+		for (const id of ids) {
+			for (const [role, lower] of [
+				['admin', ['editor']],
+				['owner', ['editor', 'admin']]
+			] as const) {
+				const holders = tx
+					.select({ userId: userOrgMemberships.userId })
+					.from(userOrgMemberships)
+					.where(
+						and(
+							eq(userOrgMemberships.organizationId, id),
+							eq(userOrgMemberships.status, 'active'),
+							eq(userOrgMemberships.role, role)
+						)
+					);
+				await tx
+					.update(userOrgMemberships)
+					.set({ role })
+					.where(
+						and(
+							eq(userOrgMemberships.organizationId, keeperId),
+							eq(userOrgMemberships.status, 'active'),
+							inArray(userOrgMemberships.role, lower),
+							inArray(userOrgMemberships.userId, holders)
+						)
+					);
+			}
+			for (const table of [userOrgMemberships, orgFollows]) {
+				const keptUsers = tx
+					.select({ userId: table.userId })
+					.from(table)
+					.where(eq(table.organizationId, keeperId));
+				await tx
+					.delete(table)
+					.where(and(eq(table.organizationId, id), inArray(table.userId, keptUsers)));
+				await tx
+					.update(table)
+					.set({ organizationId: keeperId })
+					.where(eq(table.organizationId, id));
+			}
+		}
+		await tx
+			.update(organizationClaimRequests)
+			.set({ organizationId: keeperId })
+			.where(inArray(organizationClaimRequests.organizationId, ids));
+		await tx
+			.update(organizationInvites)
+			.set({ organizationId: keeperId })
+			.where(inArray(organizationInvites.organizationId, ids));
+		// Imports waiting for review remember their matched organization by id.
+		await tx
+			.update(importedCandidates)
+			.set({
+				normalizedData: sql`jsonb_set(${importedCandidates.normalizedData}, '{organization_id}', to_jsonb(${keeperId}::text))`
+			})
+			.where(inArray(sql`${importedCandidates.normalizedData}->>'organization_id'`, ids));
 		await tx.delete(organizations).where(inArray(organizations.id, ids));
 
 		const [updated] = await tx
-			.select(selection)
+			.select()
 			.from(organizations)
 			.where(eq(organizations.id, keeperId))
 			.limit(1);
 		return updated ? normalizeOrganizationRow(updated) : keeper;
 	});
-}
-
-async function countEventsByOrganization(id: string) {
-	const [result] = await db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(events)
-		.where(eq(events.organizationId, id));
-	return result?.count ?? 0;
-}
-
-async function countFundingByOrganization(id: string) {
-	const [result] = await db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(funding)
-		.where(eq(funding.organizationId, id));
-	return result?.count ?? 0;
-}
-
-async function countJobsByOrganization(id: string) {
-	const [result] = await db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(jobs)
-		.where(eq(jobs.organizationId, id));
-	return result?.count ?? 0;
-}
-
-async function countRedPagesByOrganization(id: string) {
-	const [result] = await db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(redPagesBusinesses)
-		.where(eq(redPagesBusinesses.organizationId, id));
-	return result?.count ?? 0;
-}
-
-async function countToolboxByOrganization(id: string) {
-	const [result] = await db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(toolboxResources)
-		.where(eq(toolboxResources.organizationId, id));
-	return result?.count ?? 0;
-}
-
-async function countVenuesByOrganization(id: string) {
-	const [result] = await db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(venues)
-		.where(eq(venues.organizationId, id));
-	return result?.count ?? 0;
 }

@@ -4,10 +4,9 @@
 	import Store from '@lucide/svelte/icons/store';
 	import Briefcase from '@lucide/svelte/icons/briefcase';
 	import Wrench from '@lucide/svelte/icons/wrench';
-	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import type { CoilKey } from '$lib/data/kb';
-	import { PUBLIC_SEARCH_PRESETS, buildScopedSearchHref } from '$lib/search/public-search-presets';
+	import { publicSearchPresets, buildScopedSearchHref } from '$lib/search/public-search-presets';
 
 	type NavigateHandler = (href: string) => void | Promise<void>;
 	type ScopeChangeHandler = (scope: CoilKey) => void;
@@ -25,6 +24,8 @@
 		onNavigate?: NavigateHandler;
 		onScopeChange?: ScopeChangeHandler;
 	} = $props();
+
+	const presets = publicSearchPresets();
 
 	const presetIcons: Record<CoilKey, typeof CalendarDays> = {
 		events: CalendarDays,
@@ -50,8 +51,7 @@
 	});
 
 	const activePresetConfig = $derived(
-		PUBLIC_SEARCH_PRESETS.find((preset) => preset.scope === activePreset) ??
-			PUBLIC_SEARCH_PRESETS[0]
+		presets.find((preset) => preset.scope === activePreset) ?? presets[0]
 	);
 
 	function setActivePreset(scope: CoilKey) {
@@ -62,7 +62,7 @@
 	function handlePresetRowKeydown(event: KeyboardEvent, scope: CoilKey) {
 		if (event.key === 'Tab' && !event.shiftKey) {
 			event.preventDefault();
-			setActivePreset(scope);
+			activePreset = scope;
 			queueMicrotask(() => firstSuggestionEl?.focus());
 		}
 	}
@@ -103,18 +103,18 @@
 		<div
 			class="-mx-2 flex gap-1 overflow-x-auto px-2 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
 		>
-			{#each PUBLIC_SEARCH_PRESETS as preset}
+			{#each presets as preset}
 				{@const Icon = presetIcons[preset.scope]}
 				{@const isActive = activePreset === preset.scope}
 				<button
 					type="button"
-					class="inline-flex shrink-0 items-center gap-1.5 rounded-[0.35rem] border px-2.5 py-1.5 text-[11px] font-semibold transition-colors {isActive
+					class="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-sm font-semibold transition-colors {isActive
 						? 'border-[var(--color-lakebed-900)] bg-[var(--color-lakebed-900)] text-white'
 						: 'border-[color:var(--rule)] bg-white text-[var(--mid)]'}"
 					onclick={() => setActivePreset(preset.scope)}
 				>
 					<Icon
-						class="h-3 w-3"
+						class="size-3.5"
 						style={isActive ? 'color: white' : `color: ${presetColors[preset.scope]}`}
 					/>
 					{preset.label}
@@ -127,7 +127,7 @@
 				{#each activePresetConfig.quickLinks as link}
 					<a
 						href={link.href}
-						class="rounded-[0.3rem] bg-[color-mix(in_srgb,var(--color-lakebed-950)_6%,white)] px-2 py-1 text-[10px] font-semibold tracking-[0.02em] text-[var(--dark)] no-underline transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_12%,white)] hover:no-underline"
+						class="rounded-md bg-[color-mix(in_srgb,var(--color-lakebed-950)_6%,white)] px-2 py-1.5 text-sm font-semibold text-[var(--dark)] no-underline transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_12%,white)] hover:no-underline"
 						title={link.hint}
 						onmousedown={(event) => event.preventDefault()}
 						onclick={(event) => void handleNavigate(event, link.href)}
@@ -144,7 +144,7 @@
 					<a
 						use:firstSuggestionAction={i === 0}
 						href={buildScopedSearchHref(suggestion.term, activePresetConfig.scope)}
-						class="group flex items-center gap-2 rounded-[0.4rem] px-2 py-1.5 no-underline transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_7%,white)] hover:no-underline"
+						class="group flex min-h-8 items-center gap-2 rounded-md px-2 py-1.5 no-underline transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_7%,white)] hover:no-underline"
 						onmousedown={(event) => event.preventDefault()}
 						onclick={(event) =>
 							void handleNavigate(
@@ -153,11 +153,8 @@
 							)}
 					>
 						<SearchIcon class="h-3.5 w-3.5 shrink-0 text-[var(--mid)]" />
-						<span class="truncate text-[13px] font-medium text-[var(--dark)]">
+						<span class="truncate text-sm font-medium text-[var(--dark)]">
 							{suggestion.label}
-						</span>
-						<span class="ml-auto truncate font-mono text-[10px] text-[var(--mid)]/70 tabular-nums">
-							{suggestion.term}
 						</span>
 					</a>
 				</li>
@@ -165,38 +162,32 @@
 		</ul>
 	</div>
 {:else}
-	<div class="grid gap-0 md:grid-cols-[164px_minmax(0,1fr)]">
+	<div class="grid gap-0 md:grid-cols-[190px_minmax(0,1fr)]">
 		<div
 			class="border-b border-[color:var(--rule)] p-1.5 md:border-r md:border-b-0 md:bg-[color-mix(in_srgb,var(--color-lakebed-950)_3%,white)]"
 		>
 			<div class="space-y-0.5">
-				{#each PUBLIC_SEARCH_PRESETS as preset}
+				{#each presets as preset}
 					{@const Icon = presetIcons[preset.scope]}
 					{@const isActive = activePreset === preset.scope}
 					<button
 						type="button"
-						class="flex w-full items-center gap-2 rounded-[0.4rem] px-2 py-1.5 text-left transition-colors {isActive
+						class="flex min-h-8 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors {isActive
 							? 'bg-white shadow-[0_1px_0_rgba(15,23,42,0.05),0_0_0_1px_rgba(15,23,42,0.06)]'
 							: 'hover:bg-white/70'}"
 						onclick={() => setActivePreset(preset.scope)}
-						onmouseenter={() => setActivePreset(preset.scope)}
-						onfocus={() => setActivePreset(preset.scope)}
+						onmouseenter={() => (activePreset = preset.scope)}
+						onfocus={() => (activePreset = preset.scope)}
 						onkeydown={(event) => handlePresetRowKeydown(event, preset.scope)}
 					>
 						<Icon class="h-3.5 w-3.5 shrink-0" style={`color: ${presetColors[preset.scope]}`} />
 						<span
-							class="flex-1 truncate text-[13px] font-semibold {isActive
+							class="flex-1 truncate text-sm font-semibold {isActive
 								? 'text-[var(--dark)]'
 								: 'text-[var(--mid)]'}"
 						>
 							{preset.label}
 						</span>
-						{#if isActive}
-							<span
-								class="h-1.5 w-1.5 shrink-0 rounded-full"
-								style={`background: ${presetColors[preset.scope]}`}
-							></span>
-						{/if}
 					</button>
 				{/each}
 			</div>
@@ -208,7 +199,7 @@
 					{#each activePresetConfig.quickLinks as link}
 						<a
 							href={link.href}
-							class="inline-flex items-center rounded-[0.3rem] bg-[color-mix(in_srgb,var(--color-lakebed-950)_6%,white)] px-2 py-1 text-[10px] font-semibold tracking-[0.02em] text-[var(--dark)] no-underline transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_12%,white)] hover:no-underline"
+							class="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-lakebed-950)_6%,white)] px-2 py-1.5 text-sm font-semibold text-[var(--dark)] no-underline transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_12%,white)] hover:no-underline"
 							title={link.hint}
 							onmousedown={(event) => event.preventDefault()}
 							onclick={(event) => void handleNavigate(event, link.href)}
@@ -225,7 +216,7 @@
 						<a
 							use:firstSuggestionAction={i === 0}
 							href={buildScopedSearchHref(suggestion.term, activePresetConfig.scope)}
-							class="group flex items-center gap-2 rounded-[0.4rem] px-2 py-1.5 no-underline transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_7%,white)] hover:no-underline"
+							class="group flex min-h-8 items-center gap-2 rounded-md px-2 py-1.5 no-underline transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_7%,white)] hover:no-underline"
 							onmousedown={(event) => event.preventDefault()}
 							onclick={(event) =>
 								void handleNavigate(
@@ -234,17 +225,9 @@
 								)}
 						>
 							<SearchIcon class="h-3.5 w-3.5 shrink-0 text-[var(--mid)]" />
-							<span class="truncate text-[13px] font-medium text-[var(--dark)]">
+							<span class="truncate text-sm font-medium text-[var(--dark)]">
 								{suggestion.label}
 							</span>
-							<span
-								class="ml-auto hidden truncate font-mono text-[10px] text-[var(--mid)]/70 tabular-nums sm:inline"
-							>
-								{suggestion.term}
-							</span>
-							<ArrowUpRight
-								class="h-3 w-3 shrink-0 text-[var(--mid)]/0 transition-colors group-hover:text-[var(--mid)]"
-							/>
 						</a>
 					</li>
 				{/each}

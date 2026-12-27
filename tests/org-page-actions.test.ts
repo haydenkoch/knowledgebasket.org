@@ -15,6 +15,7 @@ const getUserOrganizationMembership = vi.fn<
 const getUserOrganizationClaimStatus = vi.fn<
 	(userId: string | undefined, organizationId: string) => Promise<string | null>
 >(async () => null);
+const listOrganizationMembers = vi.fn<() => Promise<{ role: string }[]>>(async () => []);
 const createOrganizationClaimRequest = vi.fn(async () => ({ id: 'claim-1' }));
 const cancelOrganizationClaimRequest = vi.fn(async () => ({ id: 'claim-1' }));
 const followOrganization = vi.fn(async () => ({ id: 'follow-1' }));
@@ -54,6 +55,7 @@ vi.mock('../src/lib/server/organization-access', () => ({
 		role === 'editor' || role === 'admin' || role === 'owner',
 	getUserOrganizationMembership,
 	getUserOrganizationClaimStatus,
+	listOrganizationMembers,
 	createOrganizationClaimRequest,
 	cancelOrganizationClaimRequest
 }));
@@ -107,6 +109,24 @@ describe('organization public page actions', () => {
 			})
 		);
 		expect(result).toEqual({ success: true });
+	});
+
+	it('refuses an empty claim and tells the page when the organization has an owner', async () => {
+		const mod = await import('../src/routes/o/[slug]/+page.server');
+		const form = new FormData();
+		form.set('evidence', '   ');
+		const result = await mod.actions.createClaim({
+			locals: { user: { id: 'user-1', email: 'hello@example.com' } },
+			params: { slug: 'river-house' },
+			request: new Request('http://localhost', { method: 'POST', body: form })
+		} as never);
+		expect(result).toMatchObject({ status: 400 });
+		expect(createOrganizationClaimRequest).not.toHaveBeenCalled();
+
+		const event = { params: { slug: 'river-house' }, locals: {} } as never;
+		expect((await mod.load(event)).hasOwner).toBe(false);
+		listOrganizationMembers.mockResolvedValueOnce([{ role: 'editor' }, { role: 'owner' }]);
+		expect((await mod.load(event)).hasOwner).toBe(true);
 	});
 
 	it('toggles follows based on current state', async () => {

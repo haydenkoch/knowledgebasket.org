@@ -20,7 +20,13 @@ import type {
 } from './types';
 import { absoluteUrl } from './shared';
 import { normalizeUrl } from './dedupe';
-import { fetchSafeOutboundResource, normalizePublicHttpUrl } from '$lib/server/url-safety';
+import {
+	fetchSafeOutboundResource,
+	normalizePublicHttpUrl,
+	readBodyWithLimit
+} from '$lib/server/url-safety';
+
+const MAX_DETAIL_HTML_BYTES = 5 * 1024 * 1024;
 
 type DetailEnrichmentArtifacts = {
 	records: NormalizedRecord[];
@@ -142,7 +148,7 @@ async function fetchDetailHtml(url: string) {
 		throw new Error(`HTML enrichment returned HTTP ${response.status}`);
 	}
 
-	return response.text();
+	return new TextDecoder().decode(await readBodyWithLimit(response, MAX_DETAIL_HTML_BYTES));
 }
 
 function extractDetailArtifacts(
@@ -158,7 +164,6 @@ function extractDetailArtifacts(
 } {
 	const $ = load(html);
 	let fieldProvenance: FieldProvenanceMap = {};
-	let urlRoles: UrlRoleMap = {};
 	let imageCandidates: ImageCandidate[] = [];
 
 	const extractedFields: Partial<Record<DetailEnrichmentField, string | null>> = {};
@@ -230,7 +235,7 @@ function extractDetailArtifacts(
 		});
 	}
 
-	const heuristicFields = extractEventPageHeuristics($, detailUrl);
+	const heuristicFields = extractEventPageHeuristics($);
 	for (const [field, value] of Object.entries(heuristicFields.extractedFields) as Array<
 		[DetailEnrichmentField, string | null]
 	>) {
@@ -238,7 +243,6 @@ function extractDetailArtifacts(
 		if (!extractedFields[field]) extractedFields[field] = value;
 	}
 	fieldProvenance = mergeFieldProvenance(fieldProvenance, heuristicFields.fieldProvenance);
-	urlRoles = mergeUrlRoles(urlRoles, heuristicFields.urlRoles);
 
 	imageCandidates = addMetaImages(imageCandidates, $, detailUrl);
 	imageCandidates = addInlineImages(imageCandidates, $, detailUrl);
@@ -256,8 +260,10 @@ function extractDetailArtifacts(
 	}
 
 	const structured = extractStructuredData($, detailUrl);
+	extractedFields.organization_name ??= structured.organizerName;
+	extractedFields.location_name ??= structured.locationName;
 	fieldProvenance = mergeFieldProvenance(fieldProvenance, structured.fieldProvenance);
-	urlRoles = structured.urlRoles;
+	let urlRoles = structured.urlRoles;
 	imageCandidates = [...imageCandidates, ...structured.imageCandidates];
 
 	if (!extractedFields.image_url) {
@@ -300,10 +306,9 @@ function extractDetailArtifacts(
 	};
 }
 
-function extractEventPageHeuristics($: ReturnType<typeof load>, detailUrl: string) {
+function extractEventPageHeuristics($: ReturnType<typeof load>) {
 	let extractedFields: Partial<Record<DetailEnrichmentField, string | null>> = {};
 	let fieldProvenance: FieldProvenanceMap = {};
-	let urlRoles: UrlRoleMap = {};
 
 	const bodyText = cleanText($('body').text()) ?? '';
 	const detailsText =
@@ -326,7 +331,9 @@ function extractEventPageHeuristics($: ReturnType<typeof load>, detailUrl: strin
 
 	const isoDateMatch = detailsText.match(/\bDate:\s*(\d{4}-\d{2}-\d{2})\b/i);
 	if (isoDateMatch?.[1]) {
-		const normalizedDate = `${isoDateMatch[1]}T07:00:00.000Z`;
+		// The page gives a day and no time: an all-day event, stored as that
+		// calendar day at UTC midnight (see applyExtractedFields).
+		const normalizedDate = `${isoDateMatch[1]}T00:00:00.000Z`;
 		extractedFields.start_date = normalizedDate;
 		fieldProvenance = addFieldProvenance(fieldProvenance, 'start_date', {
 			value: normalizedDate,
@@ -388,43 +395,7 @@ function extractEventPageHeuristics($: ReturnType<typeof load>, detailUrl: strin
 		}
 	}
 
-	const organizerWebsite = normalizeDetailUrl(
-		$('a')
-			.filter(
-				(_, el) => cleanText($(el).text())?.toLowerCase().includes('organizer website') ?? false
-			)
-			.first()
-			.attr('href'),
-		detailUrl
-	);
-	if (organizerWebsite) {
-		urlRoles = addUrlEvidence(urlRoles, {
-			url: organizerWebsite,
-			role: 'organizer',
-			source: 'detail_page',
-			confidence: 0.9,
-			extracted: true
-		});
-	}
-
-	const venueWebsite = normalizeDetailUrl(
-		$('a')
-			.filter((_, el) => cleanText($(el).text())?.toLowerCase().includes('venue website') ?? false)
-			.first()
-			.attr('href'),
-		detailUrl
-	);
-	if (venueWebsite) {
-		urlRoles = addUrlEvidence(urlRoles, {
-			url: venueWebsite,
-			role: 'venue',
-			source: 'detail_page',
-			confidence: 0.88,
-			extracted: true
-		});
-	}
-
-	return { extractedFields, fieldProvenance, urlRoles };
+	return { extractedFields, fieldProvenance };
 }
 
 function extractField(
@@ -535,6 +506,8 @@ function extractStructuredData($: ReturnType<typeof load>, detailUrl: string) {
 	);
 	let imageCandidates: ImageCandidate[] = [];
 	let structuredDataCount = 0;
+	let organizerName: string | null = null;
+	let locationName: string | null = null;
 
 	$('script[type="application/ld+json"]').each((_, element) => {
 		const raw = $(element).html();
@@ -570,10 +543,11 @@ function extractStructuredData($: ReturnType<typeof load>, detailUrl: string) {
 
 			const organizer = asObject(event.organizer);
 			if (organizer) {
-				const organizerName = readString(organizer.name);
-				if (organizerName) {
+				const name = readString(organizer.name);
+				if (name) {
+					organizerName ??= name;
 					fieldProvenance = addFieldProvenance(fieldProvenance, 'organization_name', {
-						value: organizerName,
+						value: name,
 						source: 'structured_data',
 						confidence: 0.9
 					});
@@ -593,10 +567,11 @@ function extractStructuredData($: ReturnType<typeof load>, detailUrl: string) {
 
 			const location = asObject(event.location);
 			if (location) {
-				const locationName = readString(location.name);
-				if (locationName) {
+				const name = readString(location.name);
+				if (name) {
+					locationName ??= name;
 					fieldProvenance = addFieldProvenance(fieldProvenance, 'location_name', {
-						value: locationName,
+						value: name,
 						source: 'structured_data',
 						confidence: 0.9
 					});
@@ -632,7 +607,14 @@ function extractStructuredData($: ReturnType<typeof load>, detailUrl: string) {
 		}
 	});
 
-	return { fieldProvenance, urlRoles, imageCandidates, structuredDataCount };
+	return {
+		fieldProvenance,
+		urlRoles,
+		imageCandidates,
+		structuredDataCount,
+		organizerName: organizerName as string | null,
+		locationName: locationName as string | null
+	};
 }
 
 function classifyPageLinks($: ReturnType<typeof load>, detailUrl: string) {
@@ -672,7 +654,6 @@ function classifyPageLinks($: ReturnType<typeof load>, detailUrl: string) {
 				lcUrl.includes('ticket')
 			)
 				role = 'registration';
-			else if (lcUrl !== detailUrl && !lcUrl.includes('google.com/maps')) role = 'canonical_item';
 		}
 
 		if (!role) return;
@@ -733,6 +714,8 @@ function applyExtractedFields(
 			(typeof currentValue === 'string' && currentValue.trim().length === 0);
 		if (shouldReplace) {
 			(next as Record<string, unknown>)[field] = value;
+			// A timed event at midnight would leave "upcoming" as its own day began.
+			if (field === 'start_date' && next.coil === 'events') next.is_all_day = true;
 		}
 	}
 

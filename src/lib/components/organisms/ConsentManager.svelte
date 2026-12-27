@@ -1,7 +1,5 @@
 <script lang="ts">
-	import { browser } from '$app/environment';
-	import { onMount } from 'svelte';
-	import * as Card from '$lib/components/ui/card/index.js';
+	import { onMount, tick } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import Checkbox from '$lib/components/ui/checkbox/checkbox.svelte';
 	import { buttonVariants } from '$lib/components/ui/button/index.js';
@@ -32,7 +30,7 @@
 	};
 
 	let open = $state(false);
-	let bannerEl = $state<HTMLDivElement | null>(null);
+	const choiceButton = buttonVariants({ variant: 'outline', class: 'px-2' });
 	let mounted = $state(false);
 	let consent = $state(getConsent());
 	let consentResolved = $state(false);
@@ -53,6 +51,9 @@
 	}
 
 	function persistSelection(source: 'banner' | 'preferences') {
+		// Read before saving: saving announces the choice, which already hides the banner.
+		const bannerWasShowing = showBanner;
+		const fromDialog = open;
 		consent = saveConsent(
 			{
 				preferences,
@@ -63,6 +64,18 @@
 		);
 		consentResolved = true;
 		closePrivacyChoices();
+		// The banner disappears with the choice. Keep keyboard focus on the page instead of losing it.
+		if (!bannerWasShowing) return;
+		if (fromDialog) focusPageOnDialogClose = true;
+		else void tick().then(focusPage);
+	}
+
+	// Set when the dialog was opened from the banner, whose "Customize" button no longer exists.
+	let focusPageOnDialogClose = false;
+
+	function focusPage() {
+		if (document.activeElement === document.body)
+			document.getElementById('main')?.focus({ preventScroll: true });
 	}
 
 	function acceptAll() {
@@ -79,38 +92,19 @@
 		persistSelection('banner');
 	}
 
-	function syncBannerOffset() {
-		if (!browser) return;
-		const offset = showBanner && bannerEl ? `${bannerEl.offsetHeight}px` : '0px';
-		document.documentElement.style.setProperty('--kb-consent-banner-offset', offset);
-	}
-
-	$effect(() => {
-		if (!browser) return;
-
-		const visible = showBanner;
-		const node = bannerEl;
-		if (!visible || !node) {
-			document.documentElement.style.setProperty('--kb-consent-banner-offset', '0px');
-			return;
-		}
-
-		syncBannerOffset();
-		const observer = new ResizeObserver(() => {
-			syncBannerOffset();
-		});
+	function syncBannerOffset(node: HTMLElement) {
+		const style = document.documentElement.style;
+		const update = () => style.setProperty('--kb-consent-banner-offset', `${node.offsetHeight}px`);
+		update();
+		const observer = new ResizeObserver(update);
 		observer.observe(node);
-		window.addEventListener('resize', syncBannerOffset);
-
 		return () => {
 			observer.disconnect();
-			window.removeEventListener('resize', syncBannerOffset);
-			document.documentElement.style.setProperty('--kb-consent-banner-offset', '0px');
+			style.removeProperty('--kb-consent-banner-offset');
 		};
-	});
+	}
 
 	onMount(() => {
-		if (!browser) return;
 		mounted = true;
 		syncFromStoredConsent();
 
@@ -132,50 +126,32 @@
 		return () => {
 			window.removeEventListener(CONSENT_UPDATED_EVENT, handleConsentUpdated);
 			unsubscribe();
-			document.documentElement.style.setProperty('--kb-consent-banner-offset', '0px');
 		};
 	});
 </script>
 
 {#if showBanner}
-	<div bind:this={bannerEl} class="fixed inset-x-0 bottom-0 z-50 px-4 pb-4 sm:px-6">
-		<Card.Root class="mx-auto max-w-4xl border-border/70 bg-background/98 shadow-2xl backdrop-blur">
-			<Card.Content class="flex flex-col gap-4 p-5 sm:flex-row sm:items-end sm:justify-between">
-				<div class="max-w-2xl space-y-2">
-					<p class="text-xs font-semibold tracking-[0.16em] text-muted-foreground uppercase">
-						Cookie and privacy notice
-					</p>
-					<h2 class="text-lg font-semibold">
-						Choose how Knowledge Basket uses cookies and browser storage
-					</h2>
-					<p class="text-sm leading-6 text-muted-foreground">
-						Essential cookies keep sign-in and security working. Preference, analytics, and
-						marketing technologies stay off until you opt in, and you can reopen these choices any
-						time.
-					</p>
-				</div>
-				<div class="flex flex-wrap gap-3">
-					<button
-						type="button"
-						class={buttonVariants({ variant: 'outline' })}
-						onclick={() => privacyChoicesOpen.set(true)}
-					>
-						Customize
-					</button>
-					<button
-						type="button"
-						class={buttonVariants({ variant: 'outline' })}
-						onclick={rejectNonEssential}
-					>
-						Reject non-essential
-					</button>
-					<button type="button" class={buttonVariants({ variant: 'default' })} onclick={acceptAll}>
-						Accept all
-					</button>
-				</div>
-			</Card.Content>
-		</Card.Root>
-	</div>
+	<aside
+		{@attach syncBannerOffset}
+		aria-label="Cookie and privacy notice"
+		class="fixed inset-x-0 bottom-0 z-50 max-h-[50dvh] overflow-y-auto border-t bg-background"
+	>
+		<div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2.5 px-4 py-3">
+			<p class="flex-[1_1_18rem] text-sm">
+				We use essential cookies. Preferences, analytics and marketing stay off unless you allow
+				them.
+			</p>
+			<div class="flex flex-wrap gap-2">
+				<button type="button" class={choiceButton} onclick={() => privacyChoicesOpen.set(true)}>
+					Customize
+				</button>
+				<button type="button" class={choiceButton} onclick={rejectNonEssential}
+					>Essential only</button
+				>
+				<button type="button" class={choiceButton} onclick={acceptAll}>Accept all</button>
+			</div>
+		</div>
+	</aside>
 {/if}
 
 <Dialog.Root
@@ -188,7 +164,15 @@
 		}
 	}
 >
-	<Dialog.Content class="max-w-xl">
+	<Dialog.Content
+		class="max-w-xl"
+		onCloseAutoFocus={(event) => {
+			if (!focusPageOnDialogClose) return;
+			focusPageOnDialogClose = false;
+			event.preventDefault();
+			document.getElementById('main')?.focus({ preventScroll: true });
+		}}
+	>
 		<Dialog.Header>
 			<Dialog.Title>Privacy choices</Dialog.Title>
 			<Dialog.Description>
@@ -197,27 +181,24 @@
 			</Dialog.Description>
 		</Dialog.Header>
 
-		<div class="space-y-4">
-			<div class="rounded-xl border border-border/70 bg-muted/30 p-4">
+		<div class="divide-y divide-border border-y border-border">
+			<div class="py-4">
 				<div class="flex items-start justify-between gap-4">
 					<div>
-						<p class="font-medium">Essential cookies</p>
+						<p class="font-semibold">Essential cookies</p>
 						<p class="mt-1 text-sm text-muted-foreground">
 							Authentication, session security, CSRF protection, and other core site operations.
 						</p>
 					</div>
-					<span
-						class="rounded-full bg-foreground px-2.5 py-1 text-xs font-semibold text-background"
-					>
-						Required
-					</span>
+					<span class="shrink-0 text-sm text-muted-foreground">Always on</span>
 				</div>
 			</div>
 
-			{#each editableCategories as category}
-				<div class="rounded-xl border border-border/70 p-4">
+			{#each editableCategories as category (category)}
+				<div class="py-4">
 					<div class="flex items-start gap-3">
 						<Checkbox
+							class="mt-1"
 							id={`consent-${category}`}
 							checked={category === 'preferences'
 								? preferences
@@ -231,10 +212,10 @@
 							}}
 						/>
 						<div class="space-y-1">
-							<label class="cursor-pointer font-medium" for={`consent-${category}`}>
+							<label class="cursor-pointer font-semibold" for={`consent-${category}`}>
 								{categoryLabels[category]}
 							</label>
-							<p class="text-sm leading-6 text-muted-foreground">
+							<p class="text-sm text-muted-foreground">
 								{categoryDescriptions[category]}
 							</p>
 						</div>
@@ -243,7 +224,9 @@
 			{/each}
 
 			{#if consent.globalPrivacyControl}
-				<p class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+				<p
+					class="my-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+				>
 					Global Privacy Control was detected in this browser. Marketing choices remain off unless
 					you explicitly change them.
 				</p>

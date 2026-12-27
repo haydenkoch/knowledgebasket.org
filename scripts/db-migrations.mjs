@@ -143,6 +143,9 @@ async function main() {
 		const result = await sql.begin('isolation level read committed', async (tx) => {
 			// Serialize baseline and migrate across deploys, including ledger creation.
 			await tx`select pg_catalog.pg_advisory_xact_lock(5432, 3)`;
+			// A migration waiting on a table lock queues every later read behind it. Give up
+			// instead of freezing the live site behind one long-running transaction.
+			await tx`set local lock_timeout = '5s'`;
 			await tx`set local search_path = public`;
 			const rows = await readLedger(tx);
 			const applied = appliedCount(rows, migrations);

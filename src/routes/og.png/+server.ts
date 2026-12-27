@@ -1,22 +1,37 @@
 import type { RequestHandler } from './$types';
-import sharp from 'sharp';
-import { getSeoThemePalette, type SeoTheme } from '$lib/seo/site';
+import { Resvg, initResvg } from '@cf-wasm/resvg';
+import { read } from '$app/server';
+import bold from '@expo-google-fonts/lato/700Bold/Lato_700Bold.ttf?inline';
+import regular from '@expo-google-fonts/lato/400Regular/Lato_400Regular.ttf?inline';
+import { heroes } from '$lib/assets/heroes';
+import mark from '$lib/assets/logo.png';
+import home from '$lib/assets/og/home.jpg';
+import events from '$lib/assets/og/events.jpg';
+import funding from '$lib/assets/og/funding.jpg';
+import jobs from '$lib/assets/og/jobs.jpg';
+import redpages from '$lib/assets/og/redpages.jpg';
+import toolbox from '$lib/assets/og/toolbox.jpg';
+import { SEO_SITE_NAME } from '$lib/seo/site';
+import { encodeOpaquePng } from '$lib/server/png';
+
+// resvg cannot decode WebP, so link previews use 1200×630 JPEG crops of the hero photos.
+const photos = { home, events, funding, jobs, redpages, toolbox };
 
 const WIDTH = 1200;
 const HEIGHT = 630;
-const ALLOWED_THEMES = new Set<SeoTheme>([
-	'site',
-	'about',
-	'open-source',
-	'events',
-	'funding',
-	'jobs',
-	'redpages',
-	'toolbox',
-	'organization',
-	'venue',
-	'neutral'
-]);
+const MARGIN = 60;
+const TEXT = '#fffdf6';
+
+const fontBuffer = (dataUri: string) => Buffer.from(dataUri.split(',')[1], 'base64');
+const options = {
+	font: {
+		fontBuffers: [fontBuffer(bold), fontBuffer(regular)],
+		defaultFontFamily: 'Lato',
+		loadSystemFonts: false
+	}
+};
+const svg = (body: string, width = WIDTH, height = HEIGHT) =>
+	`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${body}</svg>`;
 
 function escapeXml(value: string): string {
 	return value
@@ -28,163 +43,130 @@ function escapeXml(value: string): string {
 }
 
 function sanitizeText(value: string | null, fallback: string, maxLength: number): string {
-	const normalized = value?.replace(/\s+/g, ' ').trim();
-	if (!normalized) return fallback;
+	const normalized = value?.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+	if (!normalized || /^\p{Default_Ignorable_Code_Point}+$/u.test(normalized)) return fallback;
 	return normalized.length > maxLength
 		? `${normalized.slice(0, maxLength - 1).trimEnd()}…`
 		: normalized;
 }
 
-function normalizeTheme(value: string | null): SeoTheme {
-	return value && ALLOWED_THEMES.has(value as SeoTheme) ? (value as SeoTheme) : 'site';
-}
-
-function wrapText(value: string, maxChars: number, maxLines: number): string[] {
-	const words = value.split(/\s+/).filter(Boolean);
+function wrap(value: string, capacity: number): string[] {
 	const lines: string[] = [];
-	let current = '';
-
-	for (const word of words) {
-		const next = current ? `${current} ${word}` : word;
-		if (next.length <= maxChars || !current) {
-			current = next;
-			continue;
-		}
-		lines.push(current);
-		current = word;
-		if (lines.length === maxLines - 1) break;
+	const remaining = Array.from(value);
+	while (remaining.length > capacity) {
+		const space = remaining.lastIndexOf(' ', capacity);
+		lines.push(
+			remaining
+				.splice(0, space > capacity / 2 ? space + 1 : capacity)
+				.join('')
+				.trim()
+		);
 	}
+	if (remaining.length) lines.push(remaining.join(''));
+	return lines;
+}
 
-	if (current) {
-		const remainingWords = words.slice(lines.join(' ').split(/\s+/).filter(Boolean).length);
-		let lastLine = current;
-		if (remainingWords.length > 0) {
-			lastLine = `${current} ${remainingWords.join(' ')}`.trim();
-		}
-		if (lastLine.length > maxChars) {
-			lastLine = `${lastLine.slice(0, maxChars - 1).trimEnd()}…`;
-		}
-		lines.push(lastLine);
+// Text is laid out from the bottom up so a long title never displaces the caption.
+// Long text reflows at a smaller size first; the measured glyphs are then fitted to the band.
+function textLayer(
+	value: string,
+	size: number,
+	weight: 400 | 700,
+	bottom: number,
+	height: number,
+	left = MARGIN
+) {
+	const width = WIDTH - left - MARGIN;
+	let fontSize = size;
+	let lines = wrap(value, Math.floor(width / (fontSize * 0.55)));
+	while (fontSize > size * 0.4 && lines.length * fontSize * 1.12 > height) {
+		fontSize *= 0.9;
+		lines = wrap(value, Math.floor(width / (fontSize * 0.55)));
 	}
-
-	return lines.slice(0, maxLines);
-}
-
-function renderTitleLines(lines: string[]): string {
-	const startY = lines.length > 3 ? 244 : lines.length === 1 ? 304 : 278;
-	return lines
-		.map((line, index) => {
-			const y = startY + index * 78;
-			return `<text x="104" y="${y}" fill="var(--text)" font-family="Iowan Old Style, Georgia, 'Times New Roman', serif" font-size="66" font-weight="700" letter-spacing="-1.8">${escapeXml(line)}</text>`;
-		})
-		.join('');
-}
-
-function formatThemeLabel(theme: SeoTheme): string {
-	return theme === 'redpages' ? 'RED PAGES' : theme.replace(/-/g, ' ').toUpperCase();
-}
-
-function renderWovenMotif(accent: string): string {
-	const tiles = [
-		{ x: 0, y: 0, fill: accent, opacity: 0.88 },
-		{ x: 92, y: 0, fill: '#ffffff', opacity: 0.12 },
-		{ x: 184, y: 0, fill: accent, opacity: 0.28 },
-		{ x: 0, y: 92, fill: '#ffffff', opacity: 0.12 },
-		{ x: 92, y: 92, fill: accent, opacity: 0.22 },
-		{ x: 184, y: 92, fill: '#ffffff', opacity: 0.12 },
-		{ x: 0, y: 184, fill: accent, opacity: 0.3 },
-		{ x: 92, y: 184, fill: '#ffffff', opacity: 0.12 },
-		{ x: 184, y: 184, fill: accent, opacity: 0.92 }
-	]
+	const text = lines
 		.map(
-			(tile) =>
-				`<rect x="${tile.x}" y="${tile.y}" width="72" height="72" rx="22" fill="${tile.fill}" opacity="${tile.opacity}" />`
+			(line, index) =>
+				`<text y="${fontSize * (index + 1) * 1.12}" fill="${TEXT}" font-family="Lato" font-weight="${weight}" font-size="${fontSize}">${escapeXml(line)}</text>`
 		)
 		.join('');
-
-	return `
-  <g transform="translate(876 134)">
-    <rect x="0" y="0" width="256" height="256" rx="42" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.14)" />
-    <g transform="translate(26 26)">
-      ${tiles}
-    </g>
-    <circle cx="206" cy="206" r="58" fill="none" stroke="${accent}" stroke-width="10" opacity="0.45" />
-    <circle cx="54" cy="206" r="14" fill="${accent}" opacity="0.95" />
-  </g>`;
+	const measure = new Resvg(svg(text, WIDTH * 3, HEIGHT * 3), options);
+	const bounds = measure.innerBBox();
+	try {
+		if (!bounds) return { svg: '', top: bottom };
+		const scale = Math.min(1, width / bounds.width, height / bounds.height);
+		const top = bottom - bounds.height * scale;
+		return {
+			svg: `<g transform="translate(${left - bounds.x * scale} ${top - bounds.y * scale}) scale(${scale})">${text}</g>`,
+			top
+		};
+	} finally {
+		bounds?.free();
+		measure.free();
+	}
 }
 
-function buildOgSvg(params: {
-	title: string;
-	eyebrow: string;
-	meta: string;
-	theme: SeoTheme;
-}): string {
-	const palette = getSeoThemePalette(params.theme);
-	const titleLines = wrapText(params.title, 24, 4);
-	const themeLabel = formatThemeLabel(params.theme);
-	return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${escapeXml(params.title)}">
-  <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="${palette.background}" />
-      <stop offset="100%" stop-color="${palette.panel}" />
-    </linearGradient>
-    <linearGradient id="panelGlow" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.12" />
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.03" />
-    </linearGradient>
-    <radialGradient id="halo" cx="100%" cy="0%" r="90%">
-      <stop offset="0%" stop-color="${palette.accent}" stop-opacity="0.34" />
-      <stop offset="55%" stop-color="${palette.accent}" stop-opacity="0.10" />
-      <stop offset="100%" stop-color="${palette.accent}" stop-opacity="0" />
-    </radialGradient>
-    <pattern id="weave" x="0" y="0" width="48" height="48" patternUnits="userSpaceOnUse">
-      <path d="M0 24 H48 M24 0 V48" stroke="rgba(255,255,255,0.06)" stroke-width="1" />
-      <path d="M0 0 L48 48 M48 0 L0 48" stroke="rgba(255,255,255,0.03)" stroke-width="1" />
-    </pattern>
-    <style>
-      :root {
-        --text: ${palette.text};
-        --muted: ${palette.muted};
-        --accent: ${palette.accent};
-      }
-    </style>
-  </defs>
-  <rect width="${WIDTH}" height="${HEIGHT}" rx="36" fill="url(#bg)" />
-  <rect width="${WIDTH}" height="${HEIGHT}" rx="36" fill="url(#weave)" />
-  <rect width="${WIDTH}" height="${HEIGHT}" rx="36" fill="url(#halo)" />
-  <rect x="36" y="36" width="1128" height="558" rx="32" fill="rgba(255,255,255,0.03)" stroke="rgba(255,255,255,0.1)" />
-  <rect x="72" y="72" width="720" height="486" rx="32" fill="url(#panelGlow)" stroke="rgba(255,255,255,0.08)" />
-  <rect x="828" y="72" width="300" height="486" rx="32" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.08)" />
-  <circle cx="1086" cy="92" r="140" fill="${palette.accent}" opacity="0.12" />
-  <rect x="104" y="108" width="360" height="46" rx="23" fill="rgba(255,255,255,0.08)" />
-  <circle cx="136" cy="131" r="8" fill="var(--accent)" />
-  <text x="158" y="139" fill="var(--muted)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="700" letter-spacing="2.4">${escapeXml(params.eyebrow.toUpperCase())}</text>
-  <rect x="980" y="106" width="118" height="40" rx="20" fill="rgba(255,255,255,0.08)" />
-  <text x="1039" y="133" text-anchor="middle" fill="var(--accent)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="700" letter-spacing="2.2">${escapeXml(themeLabel)}</text>
-  ${renderTitleLines(titleLines)}
-  <text x="104" y="472" fill="var(--muted)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="500">${escapeXml(params.meta)}</text>
-  <rect x="104" y="516" width="640" height="1" fill="rgba(255,255,255,0.18)" />
-  <text x="104" y="554" fill="var(--accent)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" letter-spacing="3.4">${escapeXml('KNOWLEDGE BASKET')}</text>
-  <text x="396" y="554" fill="var(--muted)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="600" letter-spacing="1.4">${escapeXml('INDIGENOUS-LED OPPORTUNITIES, DIRECTORY, AND RESOURCES')}</text>
-  ${renderWovenMotif(palette.accent)}
-  <text x="852" y="446" fill="var(--muted)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" letter-spacing="2">${escapeXml('SHARE PREVIEW')}</text>
-  <text x="852" y="484" fill="var(--text)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="700">${escapeXml('1200 × 630 PNG')}</text>
-  <text x="852" y="518" fill="var(--muted)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="500">${escapeXml('Optimized for social cards and link unfurls')}</text>
-</svg>`;
+async function dataUri(url: string, type: string) {
+	const bytes = Buffer.from(await read(url).arrayBuffer());
+	return `data:${type};base64,${bytes.toString('base64')}`;
 }
 
 export const GET: RequestHandler = async ({ url }) => {
-	const title = sanitizeText(url.searchParams.get('title'), 'Knowledge Basket', 120);
-	const eyebrow = sanitizeText(url.searchParams.get('eyebrow'), 'Knowledge Basket', 48);
+	const theme = url.searchParams.get('theme') ?? '';
+	const key = Object.hasOwn(photos, theme) ? (theme as keyof typeof photos) : 'home';
+	const { shade } = heroes[key];
+	const title = sanitizeText(url.searchParams.get('title'), SEO_SITE_NAME, 120);
+	const eyebrow =
+		title === SEO_SITE_NAME
+			? 'Indigenous Futures Society'
+			: sanitizeText(url.searchParams.get('eyebrow'), SEO_SITE_NAME, 48);
 	const meta = sanitizeText(
 		url.searchParams.get('meta'),
 		'Indigenous-led opportunities, directories, and practical resources',
 		96
 	);
-	const theme = normalizeTheme(url.searchParams.get('theme'));
-	const svg = buildOgSvg({ title, eyebrow, meta, theme });
-	const png = await sharp(Buffer.from(svg)).png().toBuffer();
+
+	await initResvg.ensure();
+	const [photo, logo] = await Promise.all([
+		dataUri(photos[key], 'image/jpeg'),
+		dataUri(mark, 'image/png')
+	]);
+	const caption = textLayer(meta, 35, 400, HEIGHT - MARGIN, 88);
+	const heading = textLayer(title, 92, 700, caption.top - 42, 254);
+	const label = textLayer(eyebrow, 33, 700, 102, 56, 176);
+	const fade = heading.top / HEIGHT;
+
+	const card = new Resvg(
+		svg(`
+		<defs>
+			<linearGradient id="shade" x2="0" y2="1">
+				<stop stop-color="${shade}" stop-opacity=".92"/>
+				<stop offset=".16" stop-color="${shade}" stop-opacity=".67"/>
+				<stop offset="${fade * 0.6}" stop-color="${shade}" stop-opacity=".05"/>
+				<stop offset="${fade}" stop-color="${shade}" stop-opacity=".74"/>
+				<stop offset="1" stop-color="${shade}"/>
+			</linearGradient>
+		</defs>
+		<image href="${photo}" width="${WIDTH}" height="${HEIGHT}" preserveAspectRatio="xMidYMid slice"/>
+		<rect width="100%" height="100%" fill="url(#shade)"/>
+		<image href="${logo}" x="${MARGIN - 9}" y="32" width="108" height="108"/>
+		${label.svg}
+		${heading.svg}
+		${caption.svg}
+	`),
+		options
+	);
+	let png: Uint8Array;
+	try {
+		const image = card.render();
+		try {
+			// Same pixels, about a quarter fewer bytes than the renderer's own PNG.
+			png = encodeOpaquePng(image.pixels, image.width, image.height) ?? image.asPng();
+		} finally {
+			image.free();
+		}
+	} finally {
+		card.free();
+	}
 
 	return new Response(new Uint8Array(png), {
 		headers: {

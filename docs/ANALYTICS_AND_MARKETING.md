@@ -7,7 +7,7 @@ This repo now treats PostHog as an explicit, low-noise analytics integration ins
 - Consent gate: PostHog only starts after the visitor opts into analytics cookies.
 - Development gate: the client does not initialize while `pnpm dev` is running.
 - Explicit events only: generic click autocapture, automatic pageviews, and automatic pageleave capture are disabled.
-- Replay safety: session replay stays available after consent, with masked inputs and optional extra blocking via `[data-sensitive]` and `[data-private]`.
+- No session replay: PostHog session recording and Sentry replay are both off, because their page snapshots carry addresses (reset and invite tokens, `/orgs` pages) that the event filters cannot reach.
 
 ### Identified person properties
 

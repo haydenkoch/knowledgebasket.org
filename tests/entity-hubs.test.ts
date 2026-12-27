@@ -18,6 +18,12 @@ vi.mock('../src/lib/server/organizations', () => ({
 	getOrganizationById: mocks.getOrganizationById
 }));
 
+// The page asks whether the organization has an owner; the made-up id is not in the database.
+vi.mock('../src/lib/server/organization-access', async (original) => ({
+	...(await original<typeof import('../src/lib/server/organization-access')>()),
+	listOrganizationMembers: async () => []
+}));
+
 vi.mock('../src/lib/server/venues', () => ({
 	getVenueBySlug: mocks.getVenueBySlug,
 	getVenuesByOrganizationId: mocks.getVenuesByOrganizationId

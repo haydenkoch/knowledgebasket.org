@@ -40,6 +40,8 @@ const KNOWN_TOKENS = new Map<string, string>([
 export function formatToolboxLabel(value: string | null | undefined): string | null {
 	const trimmed = value?.trim();
 	if (!trimmed) return null;
+	if (/^text\/html$/i.test(trimmed)) return 'Web page';
+	if (/^application\/pdf$/i.test(trimmed)) return 'PDF';
 
 	return trimmed
 		.split(/(\s+|\/|-)/)
@@ -93,10 +95,6 @@ export function getToolboxHostLabel(url: string | null | undefined): string | nu
 	}
 }
 
-export function isPdfLikeUrl(url: string | null | undefined): boolean {
-	return Boolean(url && /\.pdf(?:$|[?#])/i.test(url));
-}
-
 export function getToolboxPrimaryActionLabel(
 	item: ToolboxItem,
 	options?: { hasPdfPreview?: boolean }
@@ -115,17 +113,4 @@ export function getToolboxPrimaryActionLabel(
 		default:
 			return 'Open resource';
 	}
-}
-
-export function getToolboxPreviewEyebrow(item: ToolboxItem): string {
-	return (
-		formatToolboxLabel(item.mediaType) ??
-		formatToolboxLabel(item.resourceType) ??
-		getToolboxHostLabel(item.externalUrl) ??
-		'Resource'
-	);
-}
-
-export function getToolboxSecondaryMeta(item: ToolboxItem): string | null {
-	return formatToolboxLabel(item.resourceType) ?? getToolboxHostLabel(item.externalUrl);
 }

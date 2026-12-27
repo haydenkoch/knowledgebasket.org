@@ -6,62 +6,84 @@ import path from 'node:path';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+type DevServer = { baseUrl: string; stop: () => Promise<void> };
+
+/**
+ * A running app to test over HTTP. Files that need no special settings share one server for the
+ * whole run (see `shared-dev-server.ts`), so its rate limits count requests from all of them.
+ * Pass `envOverrides`, even an empty object, to get a server of your own.
+ */
 export async function startDevServer(
 	port: number,
+	envOverrides?: Record<string, string>
+): Promise<DevServer> {
+	const shared = process.env.SHARED_DEV_SERVER;
+	if (!shared || envOverrides) return launchDevServer(port, envOverrides);
+
+	const response = await fetch(shared);
+	const answer = await response.text();
+	if (!response.ok) throw new Error(answer);
+	return { baseUrl: answer, stop: async () => {} };
+}
+
+export async function launchDevServer(
+	port: number,
 	envOverrides: Record<string, string> = {}
-): Promise<{
-	baseUrl: string;
-	process: ChildProcess;
-	stop: () => Promise<void>;
-}> {
+): Promise<DevServer> {
 	const assignedPort = await findAvailablePort(port);
 	const baseUrl = `http://127.0.0.1:${assignedPort}`;
 	const child = spawn(
-		'pnpm',
-		['exec', 'vite', 'dev', '--host', '127.0.0.1', '--port', String(assignedPort), '--strictPort'],
+		process.execPath,
+		[
+			'--import',
+			'./tests/helpers/exit-with-parent.mjs',
+			path.join(repoRoot, 'node_modules/vite/bin/vite.js'),
+			'dev',
+			'--host',
+			'127.0.0.1',
+			'--port',
+			String(assignedPort),
+			'--strictPort'
+		],
 		{
 			cwd: repoRoot,
 			env: {
 				...process.env,
+				TEST_DEV_SERVER: '1',
 				ORIGIN: baseUrl,
 				PUBLIC_ASSET_BASE_URL: `${baseUrl}/assets`,
 				...envOverrides
 			},
-			stdio: ['ignore', 'pipe', 'pipe']
+			stdio: ['ignore', 'pipe', 'pipe', 'ipc']
 		}
 	);
 
 	let output = '';
-	child.stdout.on('data', (chunk) => {
+	child.stdout?.on('data', (chunk) => {
 		output += chunk.toString();
 	});
-	child.stderr.on('data', (chunk) => {
+	child.stderr?.on('data', (chunk) => {
 		output += chunk.toString();
 	});
 
-	const started = await waitForServer(baseUrl, child, () => output);
-	if (!started) {
-		throw new Error(`Dev server failed to start on ${baseUrl}\n${output}`);
+	async function stop() {
+		if (child.exitCode !== null || child.signalCode !== null) return;
+		const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+		child.kill('SIGTERM');
+		const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
+		await exited;
+		clearTimeout(timer);
 	}
 
-	return {
-		baseUrl,
-		process: child,
-		stop: async () => {
-			if (!child.killed) {
-				child.kill('SIGTERM');
-			}
-
-			await Promise.race([
-				new Promise<void>((resolve) => {
-					child.once('exit', () => resolve());
-				}),
-				delay(5000).then(() => {
-					if (!child.killed) child.kill('SIGKILL');
-				})
-			]);
+	try {
+		if (!(await waitForServer(baseUrl, child, () => output))) {
+			throw new Error(`Dev server failed to start on ${baseUrl}\n${output}`);
 		}
-	};
+		return { baseUrl, stop };
+	} catch (error) {
+		await stop();
+		throw error;
+	}
 }
 
 async function findAvailablePort(preferredPort: number): Promise<number> {

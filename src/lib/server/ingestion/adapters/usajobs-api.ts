@@ -7,7 +7,7 @@ import {
 	selectSourceUrl,
 	splitTags
 } from '../shared';
-import { extractPath } from '../shared';
+import { extractPath, sha256 } from '../shared';
 import type {
 	AdapterConfig,
 	ConfigValidationResult,
@@ -37,11 +37,11 @@ export const usaJobsApiAdapter: IngestionAdapter = {
 
 	async fetch(source): Promise<FetchResult> {
 		const config = source.adapterConfig as UsaJobsConfig;
+		const url = selectSourceUrl(source, config);
 		const headers = {
 			Host: 'data.usajobs.gov',
-			...resolveAdapterHeaders(config.headers)
+			...resolveAdapterHeaders(config.headers, url)
 		};
-		const url = selectSourceUrl(source, config);
 		const items: unknown[] = [];
 		const pageSize = Number(config.pagination?.page_size ?? 100);
 		const maxPages = Number(config.pagination?.max_pages ?? 3);
@@ -73,7 +73,7 @@ export const usaJobsApiAdapter: IngestionAdapter = {
 			httpStatusCode: lastFetch?.httpStatusCode ?? 200,
 			responseTimeMs: lastFetch?.responseTimeMs ?? 0,
 			rawContent,
-			contentHash: lastFetch?.contentHash ?? null,
+			contentHash: sha256(rawContent),
 			contentSizeBytes: Buffer.byteLength(rawContent, 'utf8'),
 			errorMessage: null,
 			errorCategory: null,
@@ -143,7 +143,7 @@ export const usaJobsApiAdapter: IngestionAdapter = {
 					tags: splitTags(fields.JobCategory),
 					region: readString(firstLocation.LocationName),
 					image_url: null,
-					job_type: mapJobType(readString(fields.PositionSchedule)),
+					job_type: mapJobType(readNames(fields.PositionSchedule)),
 					salary_min: parseNumberLike(firstSalary.MinimumRange),
 					salary_max: parseNumberLike(firstSalary.MaximumRange),
 					salary_period: mapSalaryPeriod(readString(firstSalary.RateIntervalCode)),
@@ -175,11 +175,18 @@ export const usaJobsApiAdapter: IngestionAdapter = {
 
 	validateConfig(config, source): ConfigValidationResult {
 		const errors: string[] = [];
-		const headers = resolveAdapterHeaders((config as UsaJobsConfig).headers);
+		let url = '';
+		let headers: Record<string, string> = {};
 		try {
-			new URL(selectSourceUrl(source as SourceRecord, config));
+			url = selectSourceUrl(source as SourceRecord, config);
+			new URL(url);
 		} catch {
 			errors.push('USAJobs adapter requires a valid API URL.');
+		}
+		try {
+			headers = resolveAdapterHeaders((config as UsaJobsConfig).headers, url);
+		} catch (error) {
+			errors.push((error as Error).message);
 		}
 		if (!headers['Authorization-Key']) {
 			errors.push('USAJobs adapter requires Authorization-Key via adapter config headers.');
@@ -197,6 +204,17 @@ function readRecord(value: unknown) {
 
 function readString(value: unknown): string | null {
 	return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/** USAJOBS sends a list such as [{ Name: 'Part-time', Code: '2' }]; plain text works too. */
+function readNames(value: unknown): string | null {
+	return (
+		[value]
+			.flat()
+			.map((entry) => readString(entry) ?? readString(readRecord(entry).Name))
+			.filter(Boolean)
+			.join(' ') || null
+	);
 }
 
 function mapJobType(value: string | null): NormalizedJob['job_type'] {

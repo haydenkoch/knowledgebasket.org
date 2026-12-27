@@ -1,5 +1,9 @@
 import { error, fail, type Actions } from '@sveltejs/kit';
+import { eq, inArray, max } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
+import { db } from '$lib/server/db';
+import { session, user } from '$lib/server/db/auth.schema';
+import { getPublicAssetBaseUrl } from '$lib/config/public-assets';
 import {
 	ADMIN_USERS_PAGE_SIZE,
 	adminBanUser,
@@ -11,6 +15,7 @@ import {
 	normalizeManageableUserRole,
 	toAdminUsersErrorMessage
 } from '$lib/server/admin-users';
+import { adminActions, adminLoad } from '$lib/server/access-control';
 
 function requireSiteAdmin(locals: App.Locals) {
 	if (!locals.user) {
@@ -30,9 +35,26 @@ function parseBanDuration(value: string): number | undefined {
 	return Math.floor(parsed);
 }
 
-export const load: PageServerLoad = async ({ locals, url }) => {
+/** People can set their own photo address, so only the site's and Google's photos load for staff. */
+function trustedPhoto(image: string | null | undefined, origin: string): string | null {
+	if (!image) return null;
+	try {
+		const photo = new URL(image, origin);
+		if (
+			photo.origin === origin ||
+			(photo.protocol === 'https:' && photo.hostname.endsWith('.googleusercontent.com')) ||
+			photo.origin === new URL(getPublicAssetBaseUrl()).origin
+		)
+			return photo.href;
+	} catch {
+		// Not an address, or this site has no asset store.
+	}
+	return null;
+}
+
+export const load: PageServerLoad = adminLoad(async ({ locals, url }) => {
 	const currentAdmin = requireSiteAdmin(locals);
-	const search = url.searchParams.get('q')?.trim() ?? '';
+	const search = (url.searchParams.get('search') ?? url.searchParams.get('q'))?.trim() ?? '';
 	const page = Number(url.searchParams.get('page') ?? '1');
 	const users = await listAdminManagedUsers({
 		search,
@@ -40,15 +62,35 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		pageSize: ADMIN_USERS_PAGE_SIZE
 	});
 
+	const people = users.users.length
+		? await db
+				.select({ id: user.id, image: user.image, lastSeen: max(session.updatedAt) })
+				.from(user)
+				.leftJoin(session, eq(session.userId, user.id))
+				.where(
+					inArray(
+						user.id,
+						users.users.map(({ id }) => id)
+					)
+				)
+				.groupBy(user.id)
+		: [];
+
 	return {
 		...users,
-		currentAdminId: currentAdmin.id,
-		rangeStart: users.total === 0 ? 0 : (users.page - 1) * users.pageSize + 1,
-		rangeEnd: users.total === 0 ? 0 : Math.min(users.page * users.pageSize, users.total)
+		users: users.users.map((entry) => {
+			const person = people.find(({ id }) => id === entry.id);
+			return {
+				...entry,
+				image: trustedPhoto(person?.image, url.origin),
+				lastSeen: person?.lastSeen ?? null
+			};
+		}),
+		currentAdminId: currentAdmin.id
 	};
-};
+});
 
-export const actions: Actions = {
+export const actions: Actions = adminActions({
 	setRole: async ({ locals, request }) => {
 		const admin = requireSiteAdmin(locals);
 		const formData = await request.formData();
@@ -70,7 +112,7 @@ export const actions: Actions = {
 			});
 		} catch (err) {
 			return fail(400, {
-				error: toAdminUsersErrorMessage(err, 'Unable to update user permissions right now.')
+				error: toAdminUsersErrorMessage(err, 'The role was not changed. Try again.')
 			});
 		}
 
@@ -92,7 +134,7 @@ export const actions: Actions = {
 			});
 		} catch (err) {
 			return fail(400, {
-				error: toAdminUsersErrorMessage(err, 'Unable to send a password reset right now.')
+				error: toAdminUsersErrorMessage(err, 'The password reset was not sent. Try again.')
 			});
 		}
 
@@ -103,7 +145,7 @@ export const actions: Actions = {
 		const formData = await request.formData();
 		const userId = String(formData.get('userId') ?? '').trim();
 
-		if (!userId) return fail(400, { error: 'Choose a user whose sessions should be revoked.' });
+		if (!userId) return fail(400, { error: 'Choose a user to sign out.' });
 		if (userId === admin.id) {
 			return fail(400, { error: 'Use the account settings page to manage your own sessions.' });
 		}
@@ -115,7 +157,7 @@ export const actions: Actions = {
 			});
 		} catch (err) {
 			return fail(400, {
-				error: toAdminUsersErrorMessage(err, 'Unable to revoke sessions right now.')
+				error: toAdminUsersErrorMessage(err, 'They were not signed out. Try again.')
 			});
 		}
 
@@ -128,9 +170,9 @@ export const actions: Actions = {
 		const reason = String(formData.get('banReason') ?? '').trim();
 		const duration = parseBanDuration(String(formData.get('banDuration') ?? '').trim());
 
-		if (!userId) return fail(400, { error: 'Choose a user to ban.' });
+		if (!userId) return fail(400, { error: 'Choose a user to disable.' });
 		if (userId === admin.id) {
-			return fail(400, { error: 'You cannot ban your own account.' });
+			return fail(400, { error: 'You cannot disable your own account.' });
 		}
 
 		try {
@@ -142,7 +184,7 @@ export const actions: Actions = {
 			});
 		} catch (err) {
 			return fail(400, {
-				error: toAdminUsersErrorMessage(err, 'Unable to ban that user right now.')
+				error: toAdminUsersErrorMessage(err, 'The account was not disabled. Try again.')
 			});
 		}
 
@@ -162,10 +204,10 @@ export const actions: Actions = {
 			});
 		} catch (err) {
 			return fail(400, {
-				error: toAdminUsersErrorMessage(err, 'Unable to restore that user right now.')
+				error: toAdminUsersErrorMessage(err, 'Access was not restored. Try again.')
 			});
 		}
 
 		return { success: 'User access restored.' };
 	}
-};
+});

@@ -1,7 +1,7 @@
 import { captureAnalyticsEvent } from '$lib/insights/provider.client';
 
 type ContentType = 'event' | 'funding' | 'redpage' | 'job' | 'toolbox' | 'organization';
-type SubmissionType = 'event' | 'funding' | 'redpage' | 'toolbox';
+type SubmissionType = 'event' | 'funding' | 'job' | 'redpage' | 'toolbox';
 type SearchSurface = 'global' | 'autocomplete';
 type SearchScope = 'all' | 'events' | 'funding' | 'redpages' | 'jobs' | 'toolbox';
 
@@ -228,24 +228,10 @@ export function trackJobInterestChanged(options: {
 
 export function trackNotificationPreferencesSaved(options: {
 	emailSubmissionUpdates: boolean;
-	emailOrgActivity: boolean;
-	emailFollowedOrgs: boolean;
-	emailBookmarkReminders: boolean;
-	emailNewsletter: boolean;
 	inAppSubmissionUpdates: boolean;
-	inAppOrgActivity: boolean;
-	inAppFollowedOrgs: boolean;
-	inAppBookmarkReminders: boolean;
 }) {
 	captureAnalyticsEvent('notification_preferences_saved', {
 		email_submission_updates: options.emailSubmissionUpdates,
-		email_org_activity: options.emailOrgActivity,
-		email_followed_orgs: options.emailFollowedOrgs,
-		email_bookmark_reminders: options.emailBookmarkReminders,
-		email_newsletter: options.emailNewsletter,
-		in_app_submission_updates: options.inAppSubmissionUpdates,
-		in_app_org_activity: options.inAppOrgActivity,
-		in_app_followed_orgs: options.inAppFollowedOrgs,
-		in_app_bookmark_reminders: options.inAppBookmarkReminders
+		in_app_submission_updates: options.inAppSubmissionUpdates
 	});
 }

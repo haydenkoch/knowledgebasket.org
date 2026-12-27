@@ -1,8 +1,12 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
 import { fail } from '@sveltejs/kit';
+import { isAbsoluteHttpUrl } from '$lib/config/public-assets';
 import type { Actions } from './$types';
 import { createResource } from '$lib/server/toolbox';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
 import { buildSubmissionAdminNotes } from '$lib/server/submission-notes';
+
+export const load = async () => ({ choices: listingChoices('toolbox', await getAllOptions()) });
 
 type ToolboxSubmitDeps = {
 	createResource: (data: Parameters<typeof createResource>[0]) => Promise<unknown>;
@@ -16,12 +20,6 @@ export function _createToolboxSubmitActions(deps: ToolboxSubmitDeps = { createRe
 				RATE_LIMIT_POLICIES.publicSubmit,
 				'/toolbox/submit'
 			);
-			if (!rateLimit.allowed) {
-				return fail(429, {
-					error: `Too many submissions. Please wait ${rateLimit.retryAfterSeconds} seconds and try again.`
-				});
-			}
-
 			const { request, locals } = event;
 			const formData = await request.formData();
 			const resource_title = formData.get('resource_title')?.toString().trim() ?? '';
@@ -44,10 +42,34 @@ export function _createToolboxSubmitActions(deps: ToolboxSubmitDeps = { createRe
 				email
 			};
 
+			if (!rateLimit.allowed) {
+				return fail(429, {
+					error: `Too many submissions. Please wait ${rateLimit.retryAfterSeconds} seconds and try again.`,
+					values
+				});
+			}
+
+			// The form was opened signed in but the session has since ended. Saving
+			// now would detach the submission from the account that wrote it.
+			if (formData.get('signed_in') && !locals.user) {
+				return fail(401, {
+					error:
+						'You were signed out before this was sent, so it has not been submitted. Sign in again in another tab, then press Submit. Nothing you typed has been lost.',
+					values
+				});
+			}
+
 			if (!resource_title || !url || !description || !contact_name || !email) {
 				return fail(400, {
 					error:
 						'Please fill in all required fields: Resource title, URL, Description, Your name, and Your email.',
+					values
+				});
+			}
+
+			if (!isAbsoluteHttpUrl(url)) {
+				return fail(400, {
+					error: 'URL must be a full link starting with http:// or https://.',
 					values
 				});
 			}

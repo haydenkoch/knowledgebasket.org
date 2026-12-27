@@ -5,7 +5,10 @@ import {
 	absoluteUrl,
 	cleanText,
 	fetchText,
+	parseDateDetail,
+	parseDateField,
 	parseDateLike,
+	requireEventDate,
 	selectSourceUrl,
 	splitTags
 } from '../shared';
@@ -39,6 +42,7 @@ type HtmlSelectorConfig = AdapterConfig & {
 	maxItems?: number;
 	__sourceSlug?: string;
 	__sourceUrl?: string;
+	__fetchUrl?: string | null;
 };
 
 type HtmlNode = Parameters<CheerioAPI>[0];
@@ -63,7 +67,9 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 		try {
 			const cfg = config as HtmlSelectorConfig;
 			const $ = load(rawContent);
-			const baseUrl = cfg.baseUrl ?? cfg.__sourceUrl ?? '';
+			// Relative links belong to the page that was fetched (see selectSourceUrl).
+			const baseUrl =
+				cfg.baseUrl ?? (readString(cfg.fetchUrl) || cfg.__fetchUrl || cfg.__sourceUrl || '');
 			const items = (
 				cfg.itemSelector
 					? $(cfg.itemSelector)
@@ -98,7 +104,7 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 		}
 	},
 
-	async normalize(items, coil): Promise<NormalizeResult> {
+	async normalize(items, coil, config): Promise<NormalizeResult> {
 		const records: Array<
 			NormalizedEvent | NormalizedFunding | NormalizedJob | NormalizedRedPagesEntry
 		> = [];
@@ -106,7 +112,7 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 
 		items.forEach((item, index) => {
 			try {
-				if (coil === 'events') records.push(normalizeEvent(item));
+				if (coil === 'events') records.push(normalizeEvent(item, config));
 				else if (coil === 'funding') records.push(normalizeFunding(item));
 				else if (coil === 'jobs') records.push(normalizeJob(item));
 				else if (coil === 'red_pages') records.push(normalizeRedPages(item));
@@ -155,9 +161,12 @@ function extractItem($: CheerioAPI, element: HtmlNode, config: HtmlSelectorConfi
 			const raw = extractRuleValue(target, rule);
 			fields[key] = applyTransform(raw, rule.transform);
 		}
-		const sourceItemUrl = normalizeUrl(
-			absoluteUrl(readString(fields.url) ?? readString(fields.link), config.baseUrl ?? '')
-		);
+		// Pages often link items with relative hrefs; resolve them so stored links work.
+		for (const key of ['url', 'link']) {
+			const value = readString(fields[key]);
+			if (value) fields[key] = absoluteUrl(value, config.baseUrl ?? '');
+		}
+		const sourceItemUrl = normalizeUrl(readString(fields.url) ?? readString(fields.link));
 		return {
 			fields,
 			sourceItemId: readString(fields.id) ?? sourceItemUrl,
@@ -217,7 +226,7 @@ function applyTransform(value: unknown, transform: FieldRule['transform']) {
 		case 'lowercase':
 			return value.toLowerCase().trim();
 		case 'parse_date':
-			return parseDateLike(value);
+			return parseDateField(value);
 		case 'strip_html':
 			return cleanText(value);
 		case 'trim':
@@ -226,9 +235,10 @@ function applyTransform(value: unknown, transform: FieldRule['transform']) {
 	}
 }
 
-function normalizeEvent(item: ParsedItem): NormalizedEvent {
+function normalizeEvent(item: ParsedItem, config?: AdapterConfig): NormalizedEvent {
 	const title = readString(item.fields.title) ?? 'Untitled event';
-	const startDate = parseDateLike(item.fields.date) ?? new Date().toISOString();
+	const date = parseDateDetail(item.fields.date);
+	const startDate = requireEventDate(date?.iso ?? null, config);
 	const location = readString(item.fields.location);
 	return {
 		coil: 'events',
@@ -242,16 +252,18 @@ function normalizeEvent(item: ParsedItem): NormalizedEvent {
 		image_url: null,
 		start_date: startDate,
 		end_date: null,
-		start_time: startDate,
+		start_time: startDate || null,
 		end_time: null,
+		is_all_day: Boolean(date?.dateOnly),
 		timezone: null,
 		location_name: location,
 		location_address: location,
 		location_city: null,
 		location_state: null,
 		location_zip: null,
-		is_virtual: !location,
-		virtual_url: !location ? normalizeUrl(readString(item.fields.url)) : null,
+		// A missing location is unknown, not online.
+		is_virtual: false,
+		virtual_url: null,
 		is_recurring: false,
 		recurrence_rule: null,
 		event_type: splitTags(item.fields.category)[0] ?? null,
@@ -308,7 +320,8 @@ function normalizeJob(item: ParsedItem): NormalizedJob {
 		location_state: null,
 		is_remote: false,
 		is_hybrid: false,
-		closing_date: parseDateLike(item.fields.deadline ?? item.fields.date),
+		// The page's date is when the job was posted, never when it closes.
+		closing_date: parseDateLike(item.fields.deadline),
 		posted_date: parseDateLike(item.fields.date),
 		indian_preference: false,
 		department: null,

@@ -2,20 +2,14 @@
 
 import 'dotenv/config';
 import postgres from 'postgres';
-import {
-	CreateBucketCommand,
-	HeadBucketCommand,
-	PutBucketPolicyCommand,
-	PutObjectCommand,
-	S3Client
-} from '@aws-sdk/client-s3';
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 const {
 	DATABASE_URL,
-	MINIO_ENDPOINT,
-	MINIO_ACCESS_KEY,
-	MINIO_SECRET_KEY,
-	MINIO_BUCKET,
+	R2_ENDPOINT,
+	R2_ACCESS_KEY_ID,
+	R2_SECRET_ACCESS_KEY,
+	R2_BUCKET,
 	PUBLIC_ASSET_BASE_URL
 } = process.env;
 
@@ -25,14 +19,14 @@ if (!DATABASE_URL) {
 }
 
 if (
-	!MINIO_ENDPOINT ||
-	!MINIO_ACCESS_KEY ||
-	!MINIO_SECRET_KEY ||
-	!MINIO_BUCKET ||
+	!R2_ENDPOINT ||
+	!R2_ACCESS_KEY_ID ||
+	!R2_SECRET_ACCESS_KEY ||
+	!R2_BUCKET ||
 	!PUBLIC_ASSET_BASE_URL
 ) {
 	console.error(
-		'MinIO env vars not set. Need: MINIO_ENDPOINT, MINIO_ACCESS_KEY, MINIO_SECRET_KEY, MINIO_BUCKET, PUBLIC_ASSET_BASE_URL'
+		'R2 env vars not set. Need: R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, PUBLIC_ASSET_BASE_URL'
 	);
 	process.exit(1);
 }
@@ -42,12 +36,12 @@ const USER_AGENT =
 
 const db = postgres(DATABASE_URL);
 const s3 = new S3Client({
-	region: 'us-east-1',
-	endpoint: MINIO_ENDPOINT,
+	region: 'auto',
+	endpoint: R2_ENDPOINT,
 	forcePathStyle: true,
 	credentials: {
-		accessKeyId: MINIO_ACCESS_KEY,
-		secretAccessKey: MINIO_SECRET_KEY
+		accessKeyId: R2_ACCESS_KEY_ID,
+		secretAccessKey: R2_SECRET_ACCESS_KEY
 	}
 });
 
@@ -65,7 +59,8 @@ const logoMappings = [
 	},
 	{
 		objectKey: 'logos/jobs/united-indian-health-services.png',
-		remoteUrl: 'https://uihs.org/wp-content/uploads/2021/11/logo-01.png',
+		remoteUrl:
+			'https://uihs.org/wp-content/uploads/2026/03/uihs-rectangular-logo-e1773377429522-225x88.png',
 		target: { table: 'jobs', column: 'employer_name', value: 'United Indian Health Services' }
 	},
 	{
@@ -156,37 +151,6 @@ const logoMappings = [
 	}
 ];
 
-function buildPublicBucketPolicy(bucket) {
-	return JSON.stringify({
-		Version: '2012-10-17',
-		Statement: [
-			{
-				Sid: 'PublicReadGetObject',
-				Effect: 'Allow',
-				Principal: '*',
-				Action: ['s3:GetObject'],
-				Resource: [`arn:aws:s3:::${bucket}/*`]
-			}
-		]
-	});
-}
-
-async function ensureBucket() {
-	try {
-		await s3.send(new HeadBucketCommand({ Bucket: MINIO_BUCKET }));
-	} catch {
-		await s3.send(new CreateBucketCommand({ Bucket: MINIO_BUCKET }));
-		console.log(`Created bucket: ${MINIO_BUCKET}`);
-	}
-
-	await s3.send(
-		new PutBucketPolicyCommand({
-			Bucket: MINIO_BUCKET,
-			Policy: buildPublicBucketPolicy(MINIO_BUCKET)
-		})
-	);
-}
-
 function normalizePublicAssetBaseUrl(value) {
 	return String(value).trim().replace(/\/+$/, '');
 }
@@ -225,7 +189,7 @@ async function uploadRemoteAsset(objectKey, remoteUrl) {
 
 	await s3.send(
 		new PutObjectCommand({
-			Bucket: MINIO_BUCKET,
+			Bucket: R2_BUCKET,
 			Key: objectKey,
 			Body: body,
 			ContentType: contentType,
@@ -297,7 +261,6 @@ async function verifyTargetCounts() {
 }
 
 async function main() {
-	await ensureBucket();
 	const summary = [];
 
 	for (const mapping of logoMappings) {

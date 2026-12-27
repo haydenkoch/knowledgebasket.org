@@ -1,532 +1,301 @@
 <script lang="ts">
-	import { page } from '$app/stores';
-	import { goto } from '$app/navigation';
-	import { enhance } from '$app/forms';
-	import type { SubmitFunction } from '@sveltejs/kit';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import CircleCheck from '@lucide/svelte/icons/circle-check';
+	import Eye from '@lucide/svelte/icons/eye';
 	import { toast } from 'svelte-sonner';
-	import * as Tabs from '$lib/components/ui/tabs/index.js';
-	import * as Table from '$lib/components/ui/table/index.js';
+	import { applyAction, enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
+	import * as Empty from '$lib/components/ui/empty/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import AdminPageHeader from '$lib/components/organisms/admin/AdminPageHeader.svelte';
-	import AdminSectionCard from '$lib/components/organisms/admin/AdminSectionCard.svelte';
-	import AdminStatCard from '$lib/components/organisms/admin/AdminStatCard.svelte';
-	import StatusBadge from '$lib/components/organisms/admin/StatusBadge.svelte';
-	import {
-		ArrowUpRight,
-		Check,
-		Clock3,
-		Inbox,
-		SendHorizontal,
-		ShieldAlert,
-		X
-	} from '@lucide/svelte';
+	import { Textarea } from '$lib/components/ui/textarea/index.js';
+	import FilterChoice from '$lib/components/organisms/admin/FilterChoice.svelte';
+	import ImportReview from '$lib/components/organisms/admin/ImportReview.svelte';
+	import ListToolbar from '$lib/components/organisms/admin/ListToolbar.svelte';
+	import Pager from '$lib/components/organisms/admin/Pager.svelte';
+	import ReviewPreview from '$lib/components/organisms/admin/ReviewPreview.svelte';
+	import { fieldIn, keepFocus, lostText } from '$lib/components/organisms/admin/editor-support';
+	import ReviewSplit from '$lib/components/organisms/admin/ReviewSplit.svelte';
+	import { justDecided, markDecided, shortTitle, type ReviewEntry } from '$lib/admin/review';
+	import type { PageProps } from './$types';
 
-	let { data } = $props();
+	let { data }: PageProps = $props();
 
-	const snapshot = $derived(data.snapshot);
+	let split = $state<ReturnType<typeof ReviewSplit>>();
+	let selected = $state('');
+	let open = $state(false);
+	let filtersOpen = $state(false);
+	let busy = $state(false);
+	let problem = $state('');
+	let rejecting = $state(false);
 
-	function setTab(nextTab: string) {
-		const url = new URL($page.url);
-		url.searchParams.set('tab', nextTab);
-		goto(url, { keepFocus: true, noScroll: true });
+	const waiting = () => data.sections.flatMap(({ items }) => items.map(({ id }) => id));
+	// Coming back from the editor returns to the item that was open, or the one after it if that
+	// one is done.
+	export const snapshot = {
+		capture: () => ({ order: waiting().slice(Math.max(0, waiting().indexOf(selected))), open }),
+		restore: (saved: { order: string[]; open: boolean }) => {
+			const left = waiting();
+			selected = saved.order.find((id) => left.includes(id)) ?? left.at(-1) ?? '';
+			open = saved.open && !!selected;
+			if (selected) void keepFocus(() => document.getElementById('review-title'));
+		}
+	};
+
+	const everything = $derived(data.counts.reduce((sum, { count }) => sum + count, 0));
+	const filters = $derived([
+		{ tab: 'all', title: 'Everything', count: everything },
+		...data.counts
+	]);
+	const filter = $derived(
+		data.tab === 'all'
+			? undefined
+			: (data.counts.find(({ tab }) => tab === data.tab)?.title ?? 'Submissions')
+	);
+	const showSources = $derived(!!data.sourceIssues && ['all', 'sources'].includes(data.tab));
+
+	function choose(tab: string) {
+		filtersOpen = false;
+		selected = '';
+		open = false;
+		return goto(resolve(tab === 'all' ? '/admin' : `/admin?tab=${tab}`));
 	}
-
-	function formEnhance(label: string): SubmitFunction {
-		return () => {
-			return async ({ result, update }) => {
-				if (result.type === 'success') toast.success(`${label} updated`);
+	async function decided(message: string, href?: ReviewEntry['href']) {
+		problem = '';
+		await split?.settle();
+		toast.success(message, {
+			action: href ? { label: 'Open', onClick: () => goto(resolve(href)) } : undefined
+		});
+	}
+	function review(entry: ReviewEntry): SubmitFunction {
+		return ({ formData, cancel, submitter }) => {
+			if (busy || justDecided()) return cancel();
+			busy = true;
+			problem = '';
+			const word = formData.get('decision') === 'reject' ? 'rejected' : 'published';
+			return async ({ result }) => {
+				// Stays busy until the next item is in place, so a second click cannot land on this one.
+				if (result.type !== 'success') busy = false;
+				// The question stays open until the answer is saved, so a typed reason is never lost.
+				if (
+					['success', 'redirect'].includes(result.type) ||
+					('status' in result && result.status === 409)
+				)
+					rejecting = false;
+				if (result.type === 'success')
+					await decided(`“${shortTitle(entry.title)}” ${word}`, entry.href).finally(() => {
+						busy = false;
+						markDecided();
+					});
 				else if (result.type === 'failure') {
-					toast.error((result.data as { error?: string })?.error ?? `Unable to update ${label}`);
-				}
-				await update();
+					const error = String(result.data?.error ?? 'That decision was not saved. Try again.');
+					if (result.status !== 409) {
+						problem = error;
+						return void keepFocus(() => submitter);
+					}
+					// Someone else decided it first, so move on to what is left.
+					await split?.settle();
+					toast.error(error);
+				} else if (result.type === 'error') {
+					// The default handling would replace the inbox with an error page.
+					problem = lostText(result);
+					void keepFocus(() => submitter);
+				} else await applyAction(result);
 			};
 		};
 	}
-
-	const submissionSections = $derived(
-		snapshot.sections.filter((section) =>
-			['funding', 'jobs', 'redpages', 'toolbox'].includes(section.key)
-		)
-	);
-
-	const sourceSection = $derived(
-		snapshot.sections.find((section) => section.key === 'source_candidates')
-	);
-	const eventSection = $derived(snapshot.sections.find((section) => section.key === 'events'));
+	$effect(() => {
+		void selected;
+		problem = '';
+	});
 </script>
 
 <svelte:head>
-	<title>Admin | Knowledge Basket</title>
+	<title>Inbox | KB Admin</title>
 </svelte:head>
 
-<div class="space-y-8">
-	<AdminPageHeader
-		eyebrow="Moderation"
-		title="Work queue"
-		description="Start here to triage imports, events, and non-event submissions from one place. The goal is to make the next moderator action obvious without bouncing between overlapping admin homes."
+{#snippet notice(href: '/admin/privacy' | '/admin/sources/health', text: string, dot: string)}
+	<a
+		href={resolve(href)}
+		class="flex min-h-10 items-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-[var(--color-granite-50)]"
+		><span aria-hidden="true" class="mr-1.5 size-2 rounded-full {dot}"></span>{text}<ChevronRight
+			class="ml-auto size-4 text-[var(--mid)]"
+		/></a
 	>
-		{#snippet actions()}
-			<Button href="/admin/sources/review" variant="secondary">
-				<SendHorizontal class="mr-2 h-4 w-4" />
-				Source review
-			</Button>
-			<Button href="/admin/events?status=pending">
-				<Inbox class="mr-2 h-4 w-4" />
-				Event queue
-			</Button>
-		{/snippet}
-		{#snippet meta()}
-			<span>{snapshot.metrics.totalAttention} total items need attention</span>
-			<span>{snapshot.metrics.highPrioritySources} high-priority source candidates</span>
-			<span>{snapshot.metrics.pendingSubmissions} pending non-event submissions</span>
-		{/snippet}
-	</AdminPageHeader>
+{/snippet}
 
-	<div class="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-		<AdminStatCard
-			label="Needs attention"
-			value={snapshot.metrics.totalAttention}
-			description="Open review work across every queue"
-			href="/admin"
-			tone="lake"
-		/>
-		<AdminStatCard
-			label="Source backlog"
-			value={snapshot.metrics.sourceQueue}
-			description={`${snapshot.metrics.needsInfoSources} need follow-up`}
-			href="/admin/sources/review?status=open"
-			tone="gold"
-		/>
-		<AdminStatCard
-			label="Event review"
-			value={snapshot.metrics.pendingEvents}
-			description="Pending event submissions"
-			href="/admin/events?status=pending"
-			tone="forest"
-		/>
-		<AdminStatCard
-			label="Public submissions"
-			value={snapshot.metrics.pendingSubmissions}
-			description="Funding, jobs, businesses, and resources"
-			href="/admin/funding?status=pending"
-			tone="ember"
-		/>
-		<AdminStatCard
-			label="Source follow-up"
-			value={snapshot.metrics.brokenSources + snapshot.metrics.staleSources}
-			description="Broken/auth-required and stale sources"
-			href="/admin/sources/health"
-			tone="stone"
-		/>
+{#snippet notices()}
+	<div class="border-b border-border py-1">
+		{#if data.privacyCount}{@render notice(
+				'/admin/privacy',
+				`${data.privacyCount} privacy ${data.privacyCount === 1 ? 'request' : 'requests'}`,
+				'bg-[var(--color-ember-600)]'
+			)}{/if}
+		{#if showSources}{@render notice(
+				'/admin/sources/health',
+				`${data.sourceIssues} ${data.sourceIssues === 1 ? 'source needs' : 'sources need'} attention`,
+				'bg-[var(--color-flicker-600)]'
+			)}{/if}
 	</div>
+{/snippet}
 
-	<Tabs.Root value={data.tab} onValueChange={setTab}>
-		<Tabs.List class="w-full justify-start overflow-auto">
-			<Tabs.Trigger value="all">Everything</Tabs.Trigger>
-			<Tabs.Trigger value="sources">Imports</Tabs.Trigger>
-			<Tabs.Trigger value="events">Events</Tabs.Trigger>
-			<Tabs.Trigger value="submissions">Submissions</Tabs.Trigger>
-		</Tabs.List>
+<ReviewSplit
+	bind:this={split}
+	bind:selected
+	bind:open
+	{busy}
+	name="Inbox"
+	groups={data.sections.map((section) => ({
+		...section,
+		title: data.sections.length > 1 ? section.title : undefined,
+		href: resolve(section.href)
+	}))}
+	offset={data.pageSize ? (data.page - 1) * data.pageSize : 0}
+	before={data.privacyCount || showSources ? notices : undefined}
+	footer={data.pageSize && data.total > data.pageSize ? pager : undefined}
+>
+	{#snippet header()}
+		<ListToolbar
+			title="Inbox"
+			count={data.total}
+			filtersLabel="Filters"
+			bind:filtersOpen
+			chips={filter
+				? [{ text: filter, href: resolve('/admin'), label: 'Remove filter ' + filter }]
+				: []}
+		>
+			{#snippet filters()}{@render kinds()}{/snippet}
+		</ListToolbar>
+		{#if data.privacyCount === null}
+			<p role="alert" class="text-sm text-destructive">
+				Privacy requests could not be counted. <a
+					class="font-medium text-link"
+					href={resolve('/admin/privacy')}>Open privacy requests</a
+				>
+			</p>
+		{/if}
+	{/snippet}
 
-		<Tabs.Content value="all" class="mt-6 space-y-6">
-			{#if sourceSection}
-				<AdminSectionCard title={sourceSection.title} description={sourceSection.description}>
-					{#snippet actions()}
-						<Button href={sourceSection.href} variant="secondary">Open full queue</Button>
-					{/snippet}
-					{#snippet children()}
-						<div class="overflow-x-auto">
-							<Table.Root>
-								<Table.Header>
-									<Table.Row>
-										<Table.Head>Candidate</Table.Head>
-										<Table.Head>Source</Table.Head>
-										<Table.Head>Status</Table.Head>
-										<Table.Head class="w-[260px]">Actions</Table.Head>
-									</Table.Row>
-								</Table.Header>
-								<Table.Body>
-									{#each sourceSection.items as item}
-										<Table.Row>
-											<Table.Cell class="align-top">
-												<div class="space-y-1">
-													<a href={item.href} class="font-medium text-primary hover:underline">
-														{item.title}
-													</a>
-													{#if item.excerpt}
-														<p class="max-w-xl text-sm leading-5 text-[var(--mid)]">
-															{item.excerpt}
-														</p>
-													{/if}
-												</div>
-											</Table.Cell>
-											<Table.Cell class="align-top">
-												<div class="space-y-1 text-sm text-[var(--mid)]">
-													{#each item.meta.slice(0, 2) as meta}
-														<div>{meta}</div>
-													{/each}
-												</div>
-											</Table.Cell>
-											<Table.Cell class="align-top">
-												<div class="flex flex-wrap gap-2">
-													<StatusBadge status={item.status} />
-													{#if item.priority && item.priority !== 'normal'}
-														<span
-															class="inline-flex items-center rounded-full border border-[color:color-mix(in_srgb,var(--color-ember-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-ember-50)_90%,white)] px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] text-[var(--color-ember-900)] uppercase"
-														>
-															High priority
-														</span>
-													{/if}
-												</div>
-											</Table.Cell>
-											<Table.Cell class="align-top">
-												<div class="flex flex-wrap items-center gap-2">
-													<form
-														method="POST"
-														action="?/review"
-														use:enhance={formEnhance('Candidate')}
-													>
-														<input type="hidden" name="kind" value={item.kind} />
-														<input type="hidden" name="id" value={item.id} />
-														<input type="hidden" name="decision" value="approve" />
-														<Button type="submit" size="sm">
-															<Check class="mr-1.5 h-3.5 w-3.5" />
-															Approve
-														</Button>
-													</form>
-													<form
-														method="POST"
-														action="?/review"
-														use:enhance={formEnhance('Candidate')}
-													>
-														<input type="hidden" name="kind" value={item.kind} />
-														<input type="hidden" name="id" value={item.id} />
-														<input type="hidden" name="decision" value="needs_info" />
-														<Button type="submit" size="sm" variant="secondary">
-															<Clock3 class="mr-1.5 h-3.5 w-3.5" />
-															Needs info
-														</Button>
-													</form>
-													<a
-														href={item.href}
-														class="text-sm font-medium text-primary hover:underline"
-													>
-														Review details
-													</a>
-												</div>
-											</Table.Cell>
-										</Table.Row>
-									{/each}
-								</Table.Body>
-							</Table.Root>
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-			{/if}
+	{#snippet empty()}
+		<Empty.Root>
+			<CircleCheck
+				aria-hidden="true"
+				class="mb-3 size-10 text-[var(--color-pinyon-600)]"
+				strokeWidth={1.5}
+			/>
+			<Empty.Header>
+				<h2 class="mb-1 text-lg font-semibold">
+					{filter ? `No ${filter.toLowerCase()} waiting` : 'All caught up'}
+				</h2>
+				<Empty.Description
+					>New submissions and imports appear here when they need a decision.</Empty.Description
+				>
+			</Empty.Header>
+			{#if filter}<Empty.Content
+					><Button variant="outline" size="sm" href={resolve('/admin')}>Show everything</Button
+					></Empty.Content
+				>{/if}
+		</Empty.Root>
+	{/snippet}
 
-			{#if eventSection}
-				<AdminSectionCard title={eventSection.title} description={eventSection.description}>
-					{#snippet actions()}
-						<Button href={eventSection.href} variant="secondary">Open event queue</Button>
-					{/snippet}
-					{#snippet children()}
-						<div class="divide-y divide-[color:var(--rule)]">
-							{#each eventSection.items as item}
-								<div
-									class="flex flex-col gap-4 px-5 py-4 xl:flex-row xl:items-center xl:justify-between"
-								>
-									<div class="space-y-1">
-										<a href={item.href} class="font-medium text-primary hover:underline"
-											>{item.title}</a
-										>
-										{#if item.excerpt}
-											<p class="max-w-3xl text-sm leading-5 text-[var(--mid)]">{item.excerpt}</p>
-										{/if}
-										<p class="text-sm text-[var(--mid)]">{item.meta.join(' · ')}</p>
-									</div>
-									<div class="flex flex-wrap items-center gap-2">
-										<StatusBadge status={item.status} />
-										<form method="POST" action="?/review" use:enhance={formEnhance('Event')}>
-											<input type="hidden" name="kind" value={item.kind} />
-											<input type="hidden" name="id" value={item.id} />
-											<input type="hidden" name="decision" value="approve" />
-											<Button type="submit" size="sm">
-												<Check class="mr-1.5 h-3.5 w-3.5" />
-												Approve
-											</Button>
-										</form>
-										<form method="POST" action="?/review" use:enhance={formEnhance('Event')}>
-											<input type="hidden" name="kind" value={item.kind} />
-											<input type="hidden" name="id" value={item.id} />
-											<input type="hidden" name="decision" value="reject" />
-											<Button type="submit" size="sm" variant="outline">
-												<X class="mr-1.5 h-3.5 w-3.5" />
-												Reject
-											</Button>
-										</form>
-										<a href={item.href} class="text-sm font-medium text-primary hover:underline">
-											Open
-										</a>
-									</div>
-								</div>
-							{/each}
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-			{/if}
-
-			<AdminSectionCard
-				title="Pending public submissions"
-				description="Use this work queue to decide which content area needs attention next, then finish moderation in the dedicated route for that coil."
+	{#snippet preview(entry)}
+		{#if entry.kind === 'source_candidates'}
+			<ImportReview {entry} bind:busy onsaved={(message) => decided(message, entry.href)} />
+		{:else}
+			<ReviewPreview {entry}>
+				{#snippet note()}
+					{#if entry.issue}<p class="mt-3 text-sm font-medium text-[var(--color-ember-800)]">
+							{entry.issue}
+						</p>{/if}
+				{/snippet}
+			</ReviewPreview>
+			{#if problem && !rejecting}<p role="alert" class="py-2 text-sm text-destructive">
+					{problem}
+				</p>{/if}
+			<form
+				method="POST"
+				action="?/review"
+				use:enhance={review(entry)}
+				aria-label={entry.title}
+				class="sticky bottom-0 z-10 flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-white py-3"
 			>
-				{#snippet children()}
-					<div class="grid gap-5 px-5 py-5 xl:grid-cols-2">
-						{#each submissionSections as section}
-							<div
-								class="rounded-[20px] border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/45"
+				<input type="hidden" name="kind" value={entry.kind} />
+				<input type="hidden" name="id" value={entry.id} />
+				<Button
+					type="button"
+					variant="ghost"
+					class="-ml-2"
+					disabled={busy}
+					onclick={() => {
+						problem = '';
+						rejecting = true;
+					}}>Reject…</Button
+				>
+				<span class="ml-auto"></span>
+				{#if entry.previewHref}<Button
+						variant="ghost"
+						href={resolve(entry.previewHref)}
+						target="_blank"
+						rel="noreferrer"
+						aria-label="Preview listing"
+						title="Preview listing"
+						class="max-lg:size-9 max-lg:p-0 lg:max-xl:hidden"
+						><Eye /><span class="hidden xl:inline">Preview</span></Button
+					>{/if}
+				<Button
+					href={resolve(entry.href) + (entry.fix ? `#${fieldIn(entry.fix) ?? ''}` : '')}
+					variant={entry.issue ? 'default' : 'outline'}
+					>{entry.issue ? 'Fix listing' : 'Edit first'}</Button
+				>
+				{#if !entry.issue}<Button
+						type="submit"
+						name="decision"
+						value="approve"
+						class="min-w-24"
+						disabled={busy}>{busy ? 'Saving…' : 'Publish'}</Button
+					>{/if}
+			</form>
+			<AlertDialog.Root bind:open={rejecting}>
+				<AlertDialog.Content {busy}>
+					<AlertDialog.Header>
+						<AlertDialog.Title class="wrap-anywhere">Reject “{entry.title}”?</AlertDialog.Title>
+						<AlertDialog.Description>
+							It stays off the site. A contributor who submitted it is emailed that it was declined.
+						</AlertDialog.Description>
+					</AlertDialog.Header>
+					<form method="POST" action="?/review" use:enhance={review(entry)} class="space-y-3">
+						<input type="hidden" name="kind" value={entry.kind} />
+						<input type="hidden" name="id" value={entry.id} />
+						<input type="hidden" name="decision" value="reject" />
+						<label for="reject-reason" class="text-sm font-medium">Reason (optional)</label>
+						<Textarea id="reject-reason" name="note" rows={2} aria-describedby="reject-hint" />
+						<p id="reject-hint" class="text-xs text-[var(--mid)]">
+							Kept with the listing for staff
+						</p>
+						{#if problem}<p role="alert" class="text-sm text-destructive">{problem}</p>{/if}
+						<AlertDialog.Footer>
+							<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+							<AlertDialog.Action type="submit" aria-disabled={busy}
+								>{busy ? 'Rejecting…' : 'Reject'}</AlertDialog.Action
 							>
-								<div
-									class="flex items-center justify-between gap-3 border-b border-[color:var(--rule)] px-4 py-3"
-								>
-									<div>
-										<h3 class="font-serif text-lg font-semibold text-[var(--dark)]">
-											{section.title}
-										</h3>
-										<p class="text-sm text-[var(--mid)]">{section.count} waiting for review</p>
-									</div>
-									<div class="flex items-center gap-2">
-										<StatusBadge status="pending" />
-										<Button href={section.href} variant="secondary" size="sm">Open queue</Button>
-									</div>
-								</div>
-								<div class="divide-y divide-[color:var(--rule)]">
-									{#if section.items.length === 0}
-										<div class="px-4 py-5 text-sm text-[var(--mid)]">No pending items.</div>
-									{:else}
-										{#each section.items as item}
-											<div class="space-y-3 px-4 py-4">
-												<div class="space-y-1">
-													{#if item.href}
-														<a href={item.href} class="font-medium text-primary hover:underline">
-															{item.title}
-														</a>
-													{:else}
-														<p class="font-medium text-[var(--dark)]">{item.title}</p>
-													{/if}
-													{#if item.excerpt}
-														<p class="text-sm leading-5 text-[var(--mid)]">{item.excerpt}</p>
-													{/if}
-													<p class="text-sm text-[var(--mid)]">{item.meta.join(' · ')}</p>
-												</div>
-												<div class="flex flex-wrap items-center gap-2">
-													<StatusBadge status={item.status} />
-													{#if item.href}
-														<Button href={item.href} size="sm">Open item</Button>
-													{/if}
-													<Button href={section.href} size="sm" variant="outline">
-														Open queue
-													</Button>
-												</div>
-											</div>
-										{/each}
-									{/if}
-								</div>
-							</div>
-						{/each}
-					</div>
-				{/snippet}
-			</AdminSectionCard>
-		</Tabs.Content>
+						</AlertDialog.Footer>
+					</form>
+				</AlertDialog.Content>
+			</AlertDialog.Root>
+		{/if}
+	{/snippet}
+</ReviewSplit>
 
-		<Tabs.Content value="sources" class="mt-6 space-y-6">
-			<AdminSectionCard
-				title="Source candidates"
-				description="Imported records waiting on normalization, merge decisions, or manual review."
-			>
-				{#snippet actions()}
-					<Button href="/admin/sources/review" variant="secondary">Open full source queue</Button>
-				{/snippet}
-				{#snippet children()}
-					<div class="grid gap-5 px-5 py-5 xl:grid-cols-[1.2fr_0.8fr]">
-						<div class="space-y-4">
-							{#each sourceSection?.items ?? [] as item}
-								<div class="rounded-[18px] border border-[color:var(--rule)] bg-white p-4">
-									<div class="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-										<div class="space-y-1">
-											<a href={item.href} class="font-medium text-primary hover:underline"
-												>{item.title}</a
-											>
-											<p class="text-sm text-[var(--mid)]">{item.meta.join(' · ')}</p>
-											{#if item.excerpt}
-												<p class="text-sm leading-5 text-[var(--mid)]">{item.excerpt}</p>
-											{/if}
-										</div>
-										<div class="flex flex-wrap gap-2">
-											<StatusBadge status={item.status} />
-											{#if item.priority}
-												<span
-													class="inline-flex items-center rounded-full border border-[color:var(--rule)] px-2.5 py-1 text-[11px] font-semibold uppercase"
-												>
-													{item.priority}
-												</span>
-											{/if}
-										</div>
-									</div>
-								</div>
-							{/each}
-						</div>
-						<div
-							class="rounded-[20px] border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/45 p-4"
-						>
-							<p class="font-serif text-lg font-semibold text-[var(--dark)]">Source queue health</p>
-							<div class="mt-4 space-y-3 text-sm text-[var(--mid)]">
-								<div class="flex items-start gap-3">
-									<ShieldAlert class="mt-0.5 h-4 w-4 text-[var(--color-ember-900)]" />
-									<p>{snapshot.metrics.highPrioritySources} candidates are marked high priority.</p>
-								</div>
-								<div class="flex items-start gap-3">
-									<Clock3 class="mt-0.5 h-4 w-4 text-[var(--color-flicker-900)]" />
-									<p>{snapshot.metrics.needsInfoSources} candidates are waiting on more context.</p>
-								</div>
-								<div class="flex items-start gap-3">
-									<ArrowUpRight class="mt-0.5 h-4 w-4 text-[var(--color-lakebed-900)]" />
-									<p>
-										{snapshot.metrics.reviewRequiredSources} sources are flagged for review at the source
-										level.
-									</p>
-								</div>
-							</div>
-						</div>
-					</div>
-				{/snippet}
-			</AdminSectionCard>
-		</Tabs.Content>
+{#snippet pager()}
+	<Pager total={data.total} current={data.page} pageSize={data.pageSize ?? 25} />
+{/snippet}
 
-		<Tabs.Content value="events" class="mt-6">
-			<AdminSectionCard
-				title="Pending event moderation"
-				description="Approve, reject, or open records for deeper editing."
-			>
-				{#snippet children()}
-					<div class="divide-y divide-[color:var(--rule)]">
-						{#each eventSection?.items ?? [] as item}
-							<div
-								class="flex flex-col gap-4 px-5 py-4 xl:flex-row xl:items-center xl:justify-between"
-							>
-								<div class="space-y-1">
-									<a href={item.href} class="font-medium text-primary hover:underline"
-										>{item.title}</a
-									>
-									{#if item.excerpt}
-										<p class="max-w-3xl text-sm leading-5 text-[var(--mid)]">{item.excerpt}</p>
-									{/if}
-									<p class="text-sm text-[var(--mid)]">{item.meta.join(' · ')}</p>
-								</div>
-								<div class="flex flex-wrap items-center gap-2">
-									<StatusBadge status={item.status} />
-									<form method="POST" action="?/review" use:enhance={formEnhance('Event')}>
-										<input type="hidden" name="kind" value={item.kind} />
-										<input type="hidden" name="id" value={item.id} />
-										<input type="hidden" name="decision" value="approve" />
-										<Button type="submit" size="sm">Approve</Button>
-									</form>
-									<form method="POST" action="?/review" use:enhance={formEnhance('Event')}>
-										<input type="hidden" name="kind" value={item.kind} />
-										<input type="hidden" name="id" value={item.id} />
-										<input type="hidden" name="decision" value="reject" />
-										<Button type="submit" size="sm" variant="outline">Reject</Button>
-									</form>
-									<a href={item.href} class="text-sm font-medium text-primary hover:underline"
-										>Edit</a
-									>
-								</div>
-							</div>
-						{/each}
-					</div>
-				{/snippet}
-			</AdminSectionCard>
-		</Tabs.Content>
-
-		<Tabs.Content value="submissions" class="mt-6">
-			<AdminSectionCard
-				title="Pending non-event submissions"
-				description="A triage view across the non-event coils. Use these cards to decide which queue to enter next, then finish moderation in the dedicated admin routes."
-			>
-				{#snippet children()}
-					<div class="grid gap-5 px-5 py-5 xl:grid-cols-2">
-						{#each submissionSections as section}
-							<div
-								class="rounded-[20px] border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/45"
-							>
-								<div class="border-b border-[color:var(--rule)] px-4 py-3">
-									<div class="flex items-center justify-between gap-3">
-										<div>
-											<h3 class="font-serif text-lg font-semibold text-[var(--dark)]">
-												{section.title}
-											</h3>
-											<p class="text-sm text-[var(--mid)]">{section.description}</p>
-										</div>
-										<div class="flex items-center gap-2">
-											<StatusBadge status="pending" />
-											<Button href={section.href} variant="secondary" size="sm">Open queue</Button>
-										</div>
-									</div>
-								</div>
-								<div class="divide-y divide-[color:var(--rule)]">
-									{#if section.items.length === 0}
-										<div class="px-4 py-5 text-sm text-[var(--mid)]">No pending items.</div>
-									{:else}
-										{#each section.items as item}
-											<div class="space-y-3 px-4 py-4">
-												<div class="space-y-1">
-													{#if item.href}
-														<a href={item.href} class="font-medium text-primary hover:underline"
-															>{item.title}</a
-														>
-													{:else}
-														<p class="font-medium text-[var(--dark)]">{item.title}</p>
-													{/if}
-													{#if item.excerpt}
-														<p class="text-sm leading-5 text-[var(--mid)]">{item.excerpt}</p>
-													{/if}
-													<p class="text-sm text-[var(--mid)]">{item.meta.join(' · ')}</p>
-												</div>
-												<div class="flex flex-wrap items-center gap-2">
-													<StatusBadge status={item.status} />
-													{#if item.href}
-														<Button href={item.href} size="sm">Open item</Button>
-													{/if}
-													<Button href={section.href} size="sm" variant="outline">Open queue</Button
-													>
-												</div>
-											</div>
-										{/each}
-									{/if}
-								</div>
-							</div>
-						{/each}
-					</div>
-				{/snippet}
-			</AdminSectionCard>
-		</Tabs.Content>
-	</Tabs.Root>
-
-	<AdminSectionCard
-		title="Queue breakdown"
-		description="Every active review queue, grouped by the content areas moderators are actually working through."
-	>
-		{#snippet children()}
-			<div class="grid gap-4 px-5 py-5 md:grid-cols-2 xl:grid-cols-3">
-				{#each snapshot.queueTotals as queue}
-					<AdminStatCard
-						label={queue.label}
-						value={queue.count}
-						description={queue.description}
-						href={queue.href}
-						tone={queue.tone}
-					/>
-				{/each}
-			</div>
-		{/snippet}
-	</AdminSectionCard>
-</div>
+{#snippet kinds()}
+	<div>
+		{#each filters as { tab, title, count } (tab)}
+			<FilterChoice label={title} {count} pressed={data.tab === tab} onclick={() => choose(tab)} />
+		{/each}
+	</div>
+{/snippet}

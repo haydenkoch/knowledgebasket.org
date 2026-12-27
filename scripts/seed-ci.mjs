@@ -22,6 +22,21 @@ if (remoteHosts.length > 0 && process.env.SEED_CI_ALLOW_REMOTE !== '1') {
 	process.exit(1);
 }
 
+// Dates are relative to seed time so fixtures never expire.
+function inDays(days, hours = 0, minutes = 0, seconds = 0) {
+	const now = new Date();
+	return new Date(
+		Date.UTC(
+			now.getUTCFullYear(),
+			now.getUTCMonth(),
+			now.getUTCDate() + days,
+			hours,
+			minutes,
+			seconds
+		)
+	);
+}
+
 async function upsertOrganization() {
 	const rows = await sql`
 		INSERT INTO organizations (
@@ -96,8 +111,8 @@ async function seedEvents(organizationId) {
 			${'https://example.com/events/tribal-stewardship-summit'},
 			${'Knowledge Basket CI Collective'},
 			${'conference'},
-			${new Date('2026-07-15T16:00:00.000Z')},
-			${new Date('2026-07-17T00:00:00.000Z')},
+			${inDays(30, 16)},
+			${inDays(32)},
 			${'published'},
 			${'seed:ci'},
 			${organizationId},
@@ -128,7 +143,7 @@ async function seedFunding(organizationId) {
 			title: 'Tribal Resilience Grant',
 			description:
 				'Support for tribal climate resilience, emergency preparedness, and local infrastructure planning.',
-			deadline: new Date('2026-08-15T23:59:59.000Z'),
+			deadline: inDays(61, 23, 59, 59),
 			region: 'National',
 			applyUrl: 'https://example.com/funding/tribal-resilience-grant'
 		},
@@ -137,7 +152,7 @@ async function seedFunding(organizationId) {
 			title: 'Language Revitalization Fund',
 			description:
 				'Flexible funding for Indigenous language apprenticeships, curriculum design, and archive access.',
-			deadline: new Date('2026-08-18T23:59:59.000Z'),
+			deadline: inDays(64, 23, 59, 59),
 			region: 'National',
 			applyUrl: 'https://example.com/funding/language-revitalization-fund'
 		},
@@ -146,7 +161,7 @@ async function seedFunding(organizationId) {
 			title: 'Food Sovereignty Microgrant',
 			description:
 				'Seed support for tribal growers, community freezers, and Indigenous-led food distribution projects.',
-			deadline: new Date('2026-08-20T23:59:59.000Z'),
+			deadline: inDays(66, 23, 59, 59),
 			region: 'Northwest',
 			applyUrl: 'https://example.com/funding/food-sovereignty-microgrant'
 		},
@@ -155,7 +170,7 @@ async function seedFunding(organizationId) {
 			title: 'Digital Archives Award',
 			description:
 				'Project support for digitization, metadata cleanup, and community-controlled archival access.',
-			deadline: new Date('2026-08-22T23:59:59.000Z'),
+			deadline: inDays(68, 23, 59, 59),
 			region: 'National',
 			applyUrl: 'https://example.com/funding/digital-archives-award'
 		},
@@ -164,7 +179,7 @@ async function seedFunding(organizationId) {
 			title: 'Youth Leadership Fellowship',
 			description:
 				'Supports stipends, travel, and facilitation for Indigenous youth civic and cultural leadership cohorts.',
-			deadline: new Date('2026-08-24T23:59:59.000Z'),
+			deadline: inDays(70, 23, 59, 59),
 			region: 'Southwest',
 			applyUrl: 'https://example.com/funding/youth-leadership-fellowship'
 		},
@@ -173,7 +188,7 @@ async function seedFunding(organizationId) {
 			title: 'Housing Readiness Grant',
 			description:
 				'Planning funds for tribal housing pipeline development, site readiness, and community consultation.',
-			deadline: new Date('2026-08-26T23:59:59.000Z'),
+			deadline: inDays(72, 23, 59, 59),
 			region: 'National',
 			applyUrl: 'https://example.com/funding/housing-readiness-grant'
 		},
@@ -182,7 +197,7 @@ async function seedFunding(organizationId) {
 			title: 'Community Health Innovation Award',
 			description:
 				'Supports Indigenous-led health coordination, telehealth access, and culturally grounded prevention work.',
-			deadline: new Date('2026-08-28T23:59:59.000Z'),
+			deadline: inDays(74, 23, 59, 59),
 			region: 'Great Plains',
 			applyUrl: 'https://example.com/funding/community-health-innovation-award'
 		}
@@ -261,12 +276,12 @@ async function seedJobs(organizationId) {
 			${'Coordinate tribal knowledge systems, program reporting, and searchable content operations.'},
 			${'Knowledge Basket CI Collective'},
 			${organizationId},
-			${'full_time'},
+			${'full-time'},
 			${'hybrid'},
 			${'Sacramento, CA'},
 			${'California'},
 			${'https://example.com/jobs/tribal-data-steward'},
-			${new Date('2026-08-31T23:59:59.000Z')},
+			${inDays(77, 23, 59, 59)},
 			${true},
 			${'published'},
 			${'seed:ci'},

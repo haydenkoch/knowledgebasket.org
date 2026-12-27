@@ -16,6 +16,7 @@ Knowledge Basket does not currently use a deep `docs/specs/**` or `docs/tasks/**
 
 For implementation truth, use:
 
+- [Web Worker](../wrangler.jsonc) and [ingestion Worker](../ingestion/worker.ts)
 - `src/routes/**`
 - `src/lib/server/**`
 - `src/lib/server/db/schema/**`
@@ -28,6 +29,10 @@ For implementation truth, use:
   - source-of-truth rules for current-state behavior
 - `docs/ADR-002-curated-beta-coils.md`
   - product framing for non-event coils as curated beta surfaces
+- `docs/ADR-003-abandon-wordpress-migration.md`
+  - why Postgres and SvelteKit stay the stack and the WordPress work is archived
+- `docs/ADMIN_UI.md`
+  - shared admin page parts, layout, words and behavior
 - `docs/DESIGN_SYSTEM.md`
   - design direction and UI guidance
 - `docs/PERFORMANCE.md`

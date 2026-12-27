@@ -25,6 +25,7 @@ describe('marketing email templates', () => {
 		expect(message.subject).toContain('follow');
 		expect(message.html).toContain('Community Gathering');
 		expect(message.html).toContain('Manage preferences');
+		expect(message.html).not.toMatch(/<a (?![^>]*text-decoration:none)/);
 		expect(message.text).toContain('https://example.com/events/community-gathering');
 	});
 

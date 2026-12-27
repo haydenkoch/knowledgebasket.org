@@ -1,9 +1,11 @@
-import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, desc, eq, notLike, sql } from 'drizzle-orm';
 import { APIError } from 'better-auth/api';
 import { auth } from '$lib/server/auth';
 import { db } from '$lib/server/db';
 import { user as userTable } from '$lib/server/db/auth.schema';
 import { USER_ROLES, type UserRole } from '$lib/data/kb';
+import { buildDeletedEmail } from '$lib/server/privacy';
+import { matchesWords } from '$lib/server/search-fold';
 
 export const ADMIN_USERS_PAGE_SIZE = 20;
 
@@ -11,28 +13,7 @@ export const MANAGEABLE_USER_ROLES = USER_ROLES satisfies readonly UserRole[];
 
 export type ManageableUserRole = (typeof MANAGEABLE_USER_ROLES)[number];
 
-export type AdminManagedUser = Pick<
-	typeof userTable.$inferSelect,
-	| 'id'
-	| 'name'
-	| 'email'
-	| 'emailVerified'
-	| 'role'
-	| 'banned'
-	| 'banReason'
-	| 'banExpires'
-	| 'createdAt'
-	| 'updatedAt'
->;
-
 type UntypedAuthApiMethod = (args: unknown) => Promise<unknown>;
-
-function buildSearchClause(search: string) {
-	if (!search) return undefined;
-
-	const pattern = `%${search}%`;
-	return or(ilike(userTable.name, pattern), ilike(userTable.email, pattern));
-}
 
 function normalizePage(value: string | null | undefined): number {
 	const parsed = Number(value ?? '1');
@@ -52,14 +33,6 @@ export function toAdminUsersErrorMessage(error: unknown, fallback: string): stri
 	return fallback;
 }
 
-export function buildAdminUsersHref(search: string, page: number): string {
-	const params = new URLSearchParams();
-	if (search) params.set('q', search);
-	if (page > 1) params.set('page', String(page));
-	const query = params.toString();
-	return query ? `/admin/users?${query}` : '/admin/users';
-}
-
 async function callUntypedAuthApi<T>(methodName: string, args: unknown): Promise<T> {
 	const method = (auth.api as Record<string, UntypedAuthApiMethod | undefined>)[methodName];
 	if (!method) {
@@ -77,29 +50,19 @@ export async function listAdminManagedUsers(input: {
 	const search = input.search.trim();
 	const page = input.page ? normalizePage(String(input.page)) : 1;
 	const pageSize = input.pageSize ?? ADMIN_USERS_PAGE_SIZE;
-	const where = buildSearchClause(search);
-	const totalRowsPromise = db
-		.select({ count: sql<number>`count(*)::int` })
+	const where = and(
+		matchesWords(search, [userTable.name, userTable.email]),
+		// Someone who deleted their account leaves an emptied row behind.
+		notLike(userTable.email, buildDeletedEmail('%'))
+	);
+	const [{ total, adminCount, bannedCount }] = await db
+		.select({
+			total: sql<number>`count(*)::int`,
+			adminCount: sql<number>`count(*) filter (where ${eq(userTable.role, 'admin')})::int`,
+			bannedCount: sql<number>`count(*) filter (where ${eq(userTable.banned, true)})::int`
+		})
 		.from(userTable)
 		.where(where);
-	const adminRowsPromise = db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(userTable)
-		.where(and(where, eq(userTable.role, 'admin')));
-	const bannedRowsPromise = db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(userTable)
-		.where(and(where, eq(userTable.banned, true)));
-
-	const [totalRows, adminRows, bannedRows] = await Promise.all([
-		totalRowsPromise,
-		adminRowsPromise,
-		bannedRowsPromise
-	]);
-
-	const total = totalRows[0]?.count ?? 0;
-	const adminCount = adminRows[0]?.count ?? 0;
-	const bannedCount = bannedRows[0]?.count ?? 0;
 	const totalPages = Math.max(1, Math.ceil(total / pageSize));
 	const safePage = Math.min(page, totalPages);
 	const offset = (safePage - 1) * pageSize;
@@ -124,7 +87,11 @@ export async function listAdminManagedUsers(input: {
 		.offset(offset);
 
 	return {
-		users,
+		// A ban that has run out is only cleared at the next sign-in, but it is already over.
+		users: users.map((user) => ({
+			...user,
+			banned: Boolean(user.banned && !(user.banExpires && user.banExpires <= new Date()))
+		})),
 		search,
 		page: safePage,
 		pageSize,

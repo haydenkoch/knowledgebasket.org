@@ -1,158 +1,117 @@
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { getObjectStorageHealth } from '$lib/server/object-storage';
+import { uploadImage } from '$lib/server/upload';
+import { GET } from '../src/routes/uploads/[...path]/+server';
 
-// A local S3-compatible stand-in for MinIO: the AWS SDK sends real signed requests to it.
-type StoredObject = { body: Buffer; contentType: string | undefined };
-
-const storageEnv = vi.hoisted(() => ({}) as Record<string, string | undefined>);
-
-vi.mock('$env/dynamic/private', () => ({ env: storageEnv }));
-vi.mock('$env/dynamic/public', () => ({
-	env: { PUBLIC_ASSET_BASE_URL: 'https://assets.example.com/kb-uploads' }
+const bucket = vi.hoisted(() => ({ put: vi.fn(), head: vi.fn(), get: vi.fn() }));
+vi.mock('$app/server', () => ({
+	getRequestEvent: () => ({ platform: { env: { UPLOADS: bucket } } })
 }));
-
-const BUCKET = 'kb-uploads';
-const buckets = new Set<string>();
-const policies = new Map<string, string>();
-const objects = new Map<string, StoredObject>();
-const requests: string[] = [];
-let server: http.Server;
-
-function decodeAwsChunked(body: Buffer): Buffer {
-	const parts: Buffer[] = [];
-	let offset = 0;
-	while (offset < body.length) {
-		const lineEnd = body.indexOf('\r\n', offset);
-		const size = Number.parseInt(body.subarray(offset, lineEnd).toString().split(';')[0], 16);
-		if (!size) break;
-		parts.push(body.subarray(lineEnd + 2, lineEnd + 2 + size));
-		offset = lineEnd + 2 + size + 2;
-	}
-	return Buffer.concat(parts);
+// Who may read a file is covered in unpublished-media-access.test.ts.
+vi.mock('$lib/server/media-access', () => ({
+	mediaAudience: async () => 'public',
+	PUBLIC_MEDIA_PREFIXES: [],
+	PUBLIC_EDGE_SECONDS: 300
+}));
+vi.mock('$env/dynamic/public', () => ({
+	env: { PUBLIC_ASSET_BASE_URL: 'https://kb.example.com/uploads' }
+}));
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0]);
+const WEBP = new Uint8Array([...Buffer.from('RIFF\0\0\0\0WEBPVP8 ')]);
+async function read(path: string, headers: Record<string, string> = {}) {
+	return GET({
+		params: { path },
+		url: new URL('https://kb.example.com/uploads/' + path),
+		request: new Request('https://kb.example.com/uploads/' + path, { headers }),
+		platform: { env: { UPLOADS: bucket } }
+	} as unknown as Parameters<typeof GET>[0]);
 }
 
-function sendXmlError(res: http.ServerResponse, status: number, code: string) {
-	res.writeHead(status, { 'content-type': 'application/xml' });
-	res.end(
-		`<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>${code}</Message><RequestId>test</RequestId></Error>`
-	);
-}
-
-function startS3Stub(): Promise<number> {
-	server = http.createServer((req, res) => {
-		const chunks: Buffer[] = [];
-		req.on('data', (chunk) => chunks.push(chunk));
-		req.on('end', () => {
-			const url = new URL(req.url ?? '/', 'http://localhost');
-			const [, bucket, ...keyParts] = url.pathname.split('/');
-			const key = decodeURIComponent(keyParts.join('/'));
-			const method = req.method ?? 'GET';
-			requests.push(`${method} /${bucket}${key ? `/${key}` : ''}${url.search}`);
-
-			if (!req.headers.authorization?.startsWith('AWS4-HMAC-SHA256')) {
-				return sendXmlError(res, 403, 'AccessDenied');
-			}
-
-			let body: Buffer = Buffer.concat(chunks);
-			if (String(req.headers['content-encoding'] ?? '').includes('aws-chunked')) {
-				body = decodeAwsChunked(body);
-			}
-
-			if (!key) {
-				if (method === 'HEAD') {
-					res.writeHead(buckets.has(bucket) ? 200 : 404);
-					return res.end();
-				}
-				if (method === 'PUT' && url.searchParams.has('policy')) {
-					policies.set(bucket, body.toString('utf8'));
-					res.writeHead(204);
-					return res.end();
-				}
-				if (method === 'PUT') {
-					buckets.add(bucket);
-					res.writeHead(200);
-					return res.end();
-				}
-			}
-
-			if (!buckets.has(bucket)) return sendXmlError(res, 404, 'NoSuchBucket');
-
-			if (method === 'PUT') {
-				objects.set(key, { body, contentType: req.headers['content-type'] });
-				res.writeHead(200, { etag: '"test-etag"' });
-				return res.end();
-			}
-			if (method === 'GET') {
-				const object = objects.get(key);
-				if (!object) return sendXmlError(res, 404, 'NoSuchKey');
-				res.writeHead(200, {
-					'content-type': object.contentType ?? 'application/octet-stream',
-					'content-length': String(object.body.length),
-					etag: '"test-etag"',
-					'last-modified': new Date('2026-01-01T00:00:00Z').toUTCString()
-				});
-				return res.end(object.body);
-			}
-
-			sendXmlError(res, 405, 'MethodNotAllowed');
+describe('private R2 uploads', () => {
+	beforeEach(() => vi.resetAllMocks());
+	it('writes valid images to the binding and returns a site URL', async () => {
+		const url = await uploadImage(new File([PNG], 'a.png', { type: 'image/png' }), 'jobs');
+		expect(url).toMatch(/^https:\/\/kb\.example\.com\/uploads\/jobs\/.+\.png$/);
+		expect(bucket.put).toHaveBeenCalledWith(url.split('/uploads/')[1], expect.any(Uint8Array), {
+			httpMetadata: { contentType: 'image/png', cacheControl: expect.stringContaining('immutable') }
 		});
+		bucket.put.mockRejectedValueOnce(new Error('upload failed'));
+		await expect(
+			uploadImage(new File([PNG], 'a.png', { type: 'image/png' }), 'jobs')
+		).rejects.toThrow('upload failed');
 	});
-
-	return new Promise((resolve) => {
-		server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port));
+	it('rejects active content before storage', async () => {
+		await expect(
+			uploadImage(new File(['a'], 'a.html', { type: 'text/html' }), 'jobs')
+		).rejects.toThrow('JPG');
+		expect(bucket.put).not.toHaveBeenCalled();
 	});
-}
-
-describe('object storage (S3 / MinIO client)', () => {
-	beforeAll(async () => {
-		const port = await startS3Stub();
-		Object.assign(storageEnv, {
-			MINIO_ENDPOINT: `http://127.0.0.1:${port}`,
-			MINIO_ACCESS_KEY: 'test-access-key',
-			MINIO_SECRET_KEY: 'test-secret-key',
-			MINIO_BUCKET: BUCKET
+	it('rejects files whose bytes do not match the declared image type', async () => {
+		for (const [bytes, type] of [
+			[Buffer.from('<svg onload=alert(1)>'), 'image/png'],
+			[Buffer.from('%PDF-1.4'), 'image/jpeg'],
+			[PNG, 'image/webp'],
+			[JPEG, 'image/png']
+		] as const) {
+			await expect(uploadImage(new File([bytes], 'x', { type }), 'events')).rejects.toThrow(
+				'does not open as a picture'
+			);
+		}
+		expect(bucket.put).not.toHaveBeenCalled();
+		for (const [bytes, type] of [
+			[PNG, 'image/png'],
+			[JPEG, 'image/jpeg'],
+			[WEBP, 'image/webp']
+		] as const) {
+			await uploadImage(new File([bytes], 'x', { type }), 'events');
+		}
+		expect(bucket.put).toHaveBeenCalledTimes(3);
+	});
+	it('checks availability without writing or requiring a logo', async () => {
+		bucket.head.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('offline'));
+		expect(await getObjectStorageHealth()).toEqual({ configured: true, available: true });
+		expect(await getObjectStorageHealth()).toEqual({ configured: true, available: false });
+		expect(bucket.put).not.toHaveBeenCalled();
+	});
+	it('streams byte ranges and handles conditional reads', async () => {
+		const object = {
+			httpMetadata: { contentType: 'image/png' },
+			size: 4,
+			uploaded: new Date(),
+			httpEtag: '"abc"'
+		};
+		bucket.get
+			.mockResolvedValueOnce({
+				...object,
+				body: new Response('bc').body,
+				range: { offset: 1, length: 2 }
+			})
+			.mockResolvedValueOnce(object);
+		const response = await read('jobs/a.png', { range: 'bytes=1-2' });
+		expect(response.status).toBe(206);
+		expect(response.headers.get('content-range')).toBe('bytes 1-2/4');
+		expect(await response.text()).toBe('bc');
+		expect((await read('jobs/a.png', { 'if-none-match': '"abc"' })).status).toBe(304);
+	});
+	it('serves a full response even if R2 reports a range for the whole object', async () => {
+		bucket.get.mockResolvedValueOnce({
+			uploaded: new Date(),
+			httpEtag: '"abc"',
+			body: new Response('abc').body,
+			size: 3,
+			range: { offset: 0, length: 3 }
 		});
+		const response = await read('jobs/file');
+		expect(response.status).toBe(200);
+		expect(response.headers.has('content-range')).toBe(false);
+		expect(response.headers.get('content-disposition')).toBe('attachment');
+		expect(await response.text()).toBe('abc');
 	});
-
-	afterAll(async () => {
-		await new Promise<void>((resolve) => server.close(() => resolve()));
-	});
-
-	it('creates the bucket, uploads an object and reads it back', async () => {
-		const { putUploadObject, getUploadObject } = await import('../src/lib/server/object-storage');
-		const payload = new TextEncoder().encode('hello from the uploads test');
-
-		const publicUrl = await putUploadObject('uploads/test/hello.txt', payload, 'text/plain');
-
-		expect(publicUrl).toBe('https://assets.example.com/kb-uploads/uploads/test/hello.txt');
-		expect(buckets.has(BUCKET)).toBe(true);
-		expect(JSON.parse(policies.get(BUCKET) ?? '{}').Statement[0].Action).toEqual(['s3:GetObject']);
-		expect(objects.get('uploads/test/hello.txt')?.body.toString('utf8')).toBe(
-			'hello from the uploads test'
-		);
-		expect(objects.get('uploads/test/hello.txt')?.contentType).toBe('text/plain');
-
-		const object = await getUploadObject('uploads/test/hello.txt');
-		expect(new TextDecoder().decode(object.body)).toBe('hello from the uploads test');
-		expect(object.contentType).toBe('text/plain');
-		expect(object.contentLength).toBe(payload.length);
-		expect(object.etag).toBe('"test-etag"');
-	});
-
-	it('maps a missing key to "Object not found"', async () => {
-		const { getUploadObject } = await import('../src/lib/server/object-storage');
-
-		await expect(getUploadObject('uploads/missing.txt')).rejects.toThrow('Object not found');
-	});
-
-	it('reports healthy storage once the bucket is ready', async () => {
-		const { getObjectStorageHealth } = await import('../src/lib/server/object-storage');
-
-		await expect(getObjectStorageHealth()).resolves.toEqual({
-			configured: true,
-			available: true,
-			bucket: BUCKET
-		});
+	it('rejects malformed keys and missing objects', async () => {
+		await expect(read('../admin')).rejects.toMatchObject({ status: 400 });
+		expect(bucket.get).not.toHaveBeenCalled();
+		bucket.get.mockResolvedValueOnce(null);
+		await expect(read('missing')).rejects.toMatchObject({ status: 404 });
 	});
 });

@@ -1,188 +1,48 @@
-import {
-	CreateBucketCommand,
-	GetObjectCommand,
-	HeadBucketCommand,
-	NoSuchKey,
-	PutObjectCommand,
-	PutBucketPolicyCommand,
-	S3Client,
-	S3ServiceException
-} from '@aws-sdk/client-s3';
-import { env } from '$env/dynamic/private';
+import { getRequestEvent } from '$app/server';
 import { buildPublicAssetUrl } from '$lib/config/public-assets';
-
-const DEFAULT_REGION = 'us-east-1';
-
-let bucketReadyPromise: Promise<void> | null = null;
-
-export type ObjectStorageHealth = {
-	configured: boolean;
-	available: boolean;
-	bucket: string | null;
-	error?: string;
-};
-
-function getBucketName(): string {
-	const bucket = env.MINIO_BUCKET?.trim();
-	if (!bucket) throw new Error('MINIO_BUCKET is not configured');
-	return bucket;
-}
-
-function buildPublicBucketPolicy(bucket: string): string {
-	return JSON.stringify({
-		Version: '2012-10-17',
-		Statement: [
-			{
-				Sid: 'PublicReadGetObject',
-				Effect: 'Allow',
-				Principal: '*',
-				Action: ['s3:GetObject'],
-				Resource: [`arn:aws:s3:::${bucket}/*`]
-			}
-		]
-	});
-}
-
-export function isObjectStorageConfigured(): boolean {
-	return !!(
-		env.MINIO_ENDPOINT?.trim() &&
-		env.MINIO_ACCESS_KEY?.trim() &&
-		env.MINIO_SECRET_KEY?.trim() &&
-		env.MINIO_BUCKET?.trim()
-	);
-}
-
-function getObjectStorageClient(): S3Client {
-	if (!isObjectStorageConfigured()) {
-		throw new Error('Object storage is not configured');
-	}
-
-	return new S3Client({
-		region: DEFAULT_REGION,
-		endpoint: env.MINIO_ENDPOINT,
-		forcePathStyle: true,
-		credentials: {
-			accessKeyId: env.MINIO_ACCESS_KEY ?? '',
-			secretAccessKey: env.MINIO_SECRET_KEY ?? ''
-		}
-	});
-}
-
-async function ensureBucket(): Promise<void> {
-	if (bucketReadyPromise) {
-		return bucketReadyPromise;
-	}
-
-	bucketReadyPromise = (async () => {
-		const client = getObjectStorageClient();
-		const bucket = getBucketName();
-
-		try {
-			await client.send(new HeadBucketCommand({ Bucket: bucket }));
-		} catch (error) {
-			if (!(error instanceof S3ServiceException) || error.$metadata.httpStatusCode !== 404) {
-				throw error;
-			}
-			await client.send(new CreateBucketCommand({ Bucket: bucket }));
-		}
-
-		await client.send(
-			new PutBucketPolicyCommand({
-				Bucket: bucket,
-				Policy: buildPublicBucketPolicy(bucket)
-			})
-		);
-	})();
-
-	try {
-		await bucketReadyPromise;
-	} catch (error) {
-		bucketReadyPromise = null;
-		throw error;
-	}
-}
-
-export function buildUploadUrl(objectKey: string): string {
-	return buildPublicAssetUrl(objectKey);
-}
 
 export async function putUploadObject(
 	objectKey: string,
 	body: Uint8Array,
 	contentType: string
 ): Promise<string> {
-	await ensureBucket();
-	const client = getObjectStorageClient();
-	const bucket = getBucketName();
-
-	await client.send(
-		new PutObjectCommand({
-			Bucket: bucket,
-			Key: objectKey,
-			Body: body,
-			ContentType: contentType,
-			CacheControl: 'public, max-age=31536000, immutable'
-		})
-	);
-
-	return buildUploadUrl(objectKey);
+	const bucket = getRequestEvent().platform?.env.UPLOADS;
+	if (!bucket) throw new Error('R2 uploads are not configured');
+	const url = buildPublicAssetUrl(objectKey);
+	await bucket.put(objectKey, body, {
+		httpMetadata: { contentType, cacheControl: 'public, max-age=31536000, immutable' }
+	});
+	return url;
 }
 
-export async function getUploadObject(objectKey: string): Promise<{
-	body: Uint8Array;
-	contentType: string | null;
-	contentLength: number | null;
-	lastModified: Date | null;
-	etag: string | null;
-}> {
-	const client = getObjectStorageClient();
-	const bucket = getBucketName();
-
-	try {
-		const response = await client.send(
-			new GetObjectCommand({
-				Bucket: bucket,
-				Key: objectKey
-			})
-		);
-
-		return {
-			body: response.Body ? await response.Body.transformToByteArray() : new Uint8Array(),
-			contentType: response.ContentType ?? null,
-			contentLength: response.ContentLength ?? null,
-			lastModified: response.LastModified ?? null,
-			etag: response.ETag ?? null
-		};
-	} catch (error) {
-		if (error instanceof NoSuchKey) {
-			throw new Error('Object not found');
-		}
-		throw error;
-	}
+export async function deleteUploadObject(objectKey: string | string[]): Promise<void> {
+	const bucket = getRequestEvent().platform?.env.UPLOADS;
+	if (!bucket) throw new Error('R2 uploads are not configured');
+	await bucket.delete(objectKey);
 }
 
-export async function getObjectStorageHealth(): Promise<ObjectStorageHealth> {
-	if (!isObjectStorageConfigured()) {
-		return {
-			configured: false,
-			available: false,
-			bucket: null
-		};
-	}
+/** Every key under the prefix, following R2's pages. */
+export async function listUploadKeys(prefix: string): Promise<string[]> {
+	const bucket = getRequestEvent().platform?.env.UPLOADS;
+	if (!bucket) throw new Error('R2 uploads are not configured');
+	const keys: string[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await bucket.list({ prefix, cursor });
+		keys.push(...page.objects.map((object) => object.key));
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor);
+	return keys;
+}
 
+export async function getObjectStorageHealth() {
+	const bucket = getRequestEvent().platform?.env.UPLOADS;
+	if (!bucket) return { configured: false, available: false };
 	try {
-		await ensureBucket();
-		return {
-			configured: true,
-			available: true,
-			bucket: getBucketName()
-		};
-	} catch (error) {
-		return {
-			configured: true,
-			available: false,
-			bucket: env.MINIO_BUCKET?.trim() ?? null,
-			error: error instanceof Error ? error.message : 'Unable to reach object storage'
-		};
+		// A missing object is fine. A failed read means the binding is unavailable.
+		await bucket.head('system/logo.png');
+		return { configured: true, available: true };
+	} catch {
+		return { configured: true, available: false };
 	}
 }

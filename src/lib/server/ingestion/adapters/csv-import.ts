@@ -47,6 +47,7 @@ export const csvImportAdapter: IngestionAdapter = {
 		}
 
 		return fetchText(url, {
+			binary: true,
 			accept:
 				'text/csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel, */*;q=0.8'
 		});
@@ -59,15 +60,21 @@ export const csvImportAdapter: IngestionAdapter = {
 				? parseWorkbook(rawContent, cfg.sheet_name)
 				: (parseCsv(rawContent, {
 						columns: true,
+						// Excel's "CSV UTF-8" starts with a byte-order mark.
+						bom: true,
 						skip_empty_lines: true,
 						from_line: Number(cfg.skip_rows ?? 0) + 1
 					}) as Array<Record<string, unknown>>);
 
-			const items = rows.map((row, index) => ({
-				fields: row,
-				sourceItemId: readString(row.id) ?? readString(row.OBJECTID) ?? `${index + 1}`,
-				sourceItemUrl: normalizeUrl(readString(row.website) ?? readString(row.url))
-			}));
+			const items = rows.map((row, index) => {
+				const stableId = readString(row.id) ?? readString(row.OBJECTID);
+				return {
+					fields: row,
+					sourceItemId: stableId ?? `${index + 1}`,
+					positionalId: !stableId,
+					sourceItemUrl: normalizeUrl(readString(row.website) ?? readString(row.url))
+				};
+			});
 			return { success: true, items, totalFound: items.length, errors: [] };
 		} catch (error) {
 			return {
@@ -94,10 +101,15 @@ export const csvImportAdapter: IngestionAdapter = {
 		items.forEach((item, index) => {
 			try {
 				const fields = item.fields;
+				// Spreadsheets write "Name" or " city"; match columns whatever the case or spacing.
+				const loose = (key: string) => key.trim().toLowerCase();
+				const byLooseName = new Map(
+					Object.entries(fields).map(([key, value]) => [loose(key), value])
+				);
 				const get = (...keys: string[]) =>
 					keys
 						.map((key) => fieldMap[key] ?? key)
-						.map((key) => fields[key])
+						.map((key) => fields[key] ?? byLooseName.get(loose(key)))
 						.find((value) => value !== undefined && value !== null);
 
 				records.push({
@@ -164,6 +176,8 @@ function parseWorkbook(rawContent: string, sheetName?: string) {
 }
 
 function readString(value: unknown): string | null {
+	// Spreadsheets and JSON APIs give ids and zip codes as numbers.
+	if (typeof value === 'number' && Number.isFinite(value)) return String(value);
 	return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 

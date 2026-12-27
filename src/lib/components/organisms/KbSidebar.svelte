@@ -1,15 +1,20 @@
 <script lang="ts">
-	import { Search, Sparkles, X } from '@lucide/svelte';
+	import Search from '@lucide/svelte/icons/search';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import X from '@lucide/svelte/icons/x';
 	import Input from '$lib/components/ui/input/input.svelte';
-	import type { Snippet } from 'svelte';
+	import { getContext, onMount, type Snippet } from 'svelte';
+
+	let ready = $state(false);
+	onMount(() => {
+		ready = true;
+	});
 
 	interface Props {
 		/** Placeholder text for the search input */
 		searchPlaceholder?: string;
 		/** Bound search query value */
 		searchQuery?: string;
-		/** Called when search value changes */
-		onSearchChange?: (value: string) => void;
 		/** Whether any filters are active (shows clear button) */
 		hasActiveFilters?: boolean;
 		/** Called when "Clear all" is clicked */
@@ -18,8 +23,6 @@
 		toolbar?: Snippet;
 		/** Filter sections — the main content area for facets, sliders, etc. */
 		children?: Snippet;
-		/** Current result summary shown under search */
-		resultsLabel?: string;
 		/** Number of active refinements, including search when present */
 		activeFilterCount?: number;
 		/** Whether to render the header eyebrow */
@@ -28,10 +31,6 @@
 		showToolbar?: boolean;
 		/** Whether to render the summary row */
 		showSummary?: boolean;
-		/** Optional action rendered beside the search input */
-		searchAction?: Snippet;
-		/** Called when the search input receives focus */
-		onSearchFocus?: () => void;
 		/** Optional content rendered in relation to the search input */
 		searchSuggestions?: Snippet;
 	}
@@ -43,24 +42,36 @@
 		onClear,
 		toolbar,
 		children,
-		resultsLabel = '',
 		activeFilterCount = 0,
 		showEyebrow = true,
 		showToolbar = true,
 		showSummary = true,
-		searchAction,
-		onSearchFocus,
 		searchSuggestions
 	}: Props = $props();
+	const mobilePanel = getContext<{ readonly expanded: boolean; toggle: () => void } | undefined>(
+		'kb-mobile-filters'
+	);
+	const collapsed = $derived(mobilePanel && !mobilePanel.expanded);
 </script>
 
-<div class="kb-sidebar">
+<div class="kb-sidebar" inert={!ready}>
 	<div class="kb-sidebar__panel">
 		<div class="kb-sidebar__header">
 			{#if showEyebrow}
 				<div class="kb-sidebar__eyebrow">
-					<Sparkles class="h-3.5 w-3.5" />
-					Refine results
+					<SlidersHorizontal class="size-[18px]" aria-hidden="true" />
+					<span>Filters</span>
+					{#if activeFilterCount > 0}
+						<span class="kb-sidebar__badge">{activeFilterCount}</span>
+					{/if}
+					{#if hasActiveFilters && onClear}
+						<button
+							type="button"
+							class="kb-sidebar__clear-link ml-auto"
+							onclick={onClear}
+							aria-label="Clear all filters">Clear all</button
+						>
+					{/if}
 				</div>
 			{/if}
 			<div class="kb-sidebar__search-row">
@@ -71,10 +82,12 @@
 						</span>
 						<Input
 							type="search"
+							aria-label={searchPlaceholder.replace('…', '')}
 							placeholder={searchPlaceholder}
-							class="kb-sidebar__search-input pl-9 {searchQuery ? 'pr-8' : ''}"
+							class="kb-sidebar__search-input rounded-lg border-[var(--border)] bg-white pl-9 shadow-none {searchQuery
+								? 'pr-10'
+								: ''}"
 							bind:value={searchQuery}
-							onfocus={onSearchFocus}
 						/>
 						{#if searchQuery}
 							<button
@@ -93,43 +106,47 @@
 						</div>
 					{/if}
 				</div>
-				{#if searchAction}
-					<div class="kb-sidebar__search-action">
-						{@render searchAction()}
-					</div>
+				{#if mobilePanel}
+					<button
+						type="button"
+						class="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--navy)] px-3 text-sm font-semibold text-white"
+						aria-expanded={mobilePanel.expanded}
+						onclick={mobilePanel.toggle}
+					>
+						<SlidersHorizontal class="size-4" aria-hidden="true" />
+						{mobilePanel.expanded ? 'Done' : 'Filters'}
+						{#if collapsed && activeFilterCount > 0}
+							<span>({activeFilterCount})</span>
+						{/if}
+					</button>
 				{/if}
 			</div>
-			{#if showSummary && (resultsLabel || activeFilterCount > 0)}
+			{#if ((showSummary && !showEyebrow) || mobilePanel?.expanded) && hasActiveFilters}
 				<div class="kb-sidebar__summary">
-					<div class="kb-sidebar__summary-text">
-						{#if resultsLabel}
-							<span class="kb-sidebar__results">{resultsLabel}</span>
-						{/if}
-						{#if activeFilterCount > 0}
-							<span class="kb-sidebar__badge">{activeFilterCount} active</span>
-						{/if}
-					</div>
+					<span class="kb-sidebar__badge" role="status">{activeFilterCount} active</span>
+					{#if onClear}
+						<button
+							type="button"
+							class="kb-sidebar__clear-link"
+							onclick={onClear}
+							aria-label="Clear all filters"
+						>
+							Clear all
+						</button>
+					{/if}
 				</div>
 			{/if}
 		</div>
 
 		{#if toolbar && showToolbar}
-			<div class="kb-sidebar__toolbar">
+			<div class="kb-sidebar__toolbar" inert={collapsed}>
 				{@render toolbar()}
 			</div>
 		{/if}
 
 		{#if children}
-			<div class="kb-sidebar__filters">
+			<div class="kb-sidebar__filters" inert={collapsed}>
 				{@render children()}
-			</div>
-		{/if}
-
-		{#if hasActiveFilters && onClear}
-			<div class="kb-sidebar__clear-row">
-				<button type="button" class="kb-sidebar__clear-link" onclick={onClear}>
-					Clear all filters
-				</button>
 			</div>
 		{/if}
 	</div>
@@ -144,7 +161,7 @@
 	.kb-sidebar__panel {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: 1.25rem;
 		width: 100%;
 		min-width: 0;
 		padding: 0;
@@ -156,20 +173,18 @@
 	.kb-sidebar__header {
 		display: flex;
 		flex-direction: column;
-		gap: 0.875rem;
+		gap: 1rem;
 	}
 	.kb-sidebar__eyebrow {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
-		gap: 0.35rem;
-		font-family: var(--font-sans);
-		font-size: 0.7rem;
-		font-weight: 700;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		color: color-mix(in srgb, var(--muted-foreground) 88%, var(--foreground));
+		gap: 0.5rem;
+		min-height: 1.75rem;
+		color: var(--navy);
+		font-size: 1.125rem;
+		font-weight: 650;
+		line-height: 1.25;
 	}
-
 	.kb-sidebar__search {
 		position: relative;
 		flex: 1 1 auto;
@@ -181,17 +196,8 @@
 	.kb-sidebar__search-row {
 		display: flex;
 		align-items: stretch;
-		gap: 0.75rem;
+		gap: 0.5rem;
 		min-width: 0;
-	}
-	.kb-sidebar__search-action {
-		display: flex;
-		flex: 0 0 auto;
-		align-items: stretch;
-		overflow: visible;
-	}
-	.kb-sidebar__search-action:empty {
-		display: none;
 	}
 	:global(.kb-sidebar__search-input::-webkit-search-cancel-button),
 	:global(.kb-sidebar__search-input::-webkit-search-decoration) {
@@ -202,13 +208,13 @@
 	.kb-sidebar__search-clear {
 		position: absolute;
 		top: 50%;
-		right: 8px;
+		right: 5px;
 		transform: translateY(-50%);
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 1.35rem;
-		height: 1.35rem;
+		width: 1.75rem;
+		height: 1.75rem;
 		border: none;
 		border-radius: 9999px;
 		background: color-mix(in srgb, var(--muted-foreground) 18%, transparent);
@@ -246,23 +252,10 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 0.75rem;
+		gap: 0.5rem;
 		flex-wrap: wrap;
 		padding-bottom: 0.25rem;
 		border-bottom: 1px solid color-mix(in srgb, var(--rule, #e5e5e5) 60%, transparent);
-	}
-	.kb-sidebar__summary-text {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		flex-wrap: wrap;
-		min-width: 0;
-	}
-	.kb-sidebar__results {
-		font-family: var(--font-sans);
-		font-size: 0.83rem;
-		font-weight: 600;
-		color: var(--foreground);
 	}
 	.kb-sidebar__badge {
 		display: inline-flex;
@@ -278,8 +271,8 @@
 	}
 
 	.kb-sidebar__toolbar {
-		padding-bottom: 1rem;
-		border-bottom: 1px solid color-mix(in srgb, var(--rule, #e5e5e5) 60%, transparent);
+		padding-bottom: 1.25rem;
+		border-bottom: 1px solid var(--rule);
 	}
 
 	.kb-sidebar__filters {
@@ -289,33 +282,140 @@
 		min-width: 0;
 	}
 
-	.kb-sidebar__clear-row {
+	/* All five coils share controls and spacing, including the mobile drawer. */
+	.kb-sidebar__filters :global(.kb-section + .kb-section) {
+		margin-top: 1.125rem;
+	}
+	.kb-sidebar__filters :global(.kb-section__title) {
+		font-size: 0.9375rem;
+		font-weight: 600;
+		line-height: 1.4;
+		color: var(--navy);
+		margin-bottom: 0.5rem;
+	}
+	.kb-sidebar__filters :global(.kb-refine-select) {
 		display: flex;
-		justify-content: center;
-		margin-top: 1rem;
-		padding-top: 0.875rem;
-		border-top: 1px solid color-mix(in srgb, var(--rule, var(--border)) 60%, transparent);
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		width: 100%;
+		height: 2.25rem;
+		padding: 0 0.75rem;
+		font-size: 0.875rem;
+		color: var(--foreground);
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: 0.5rem;
+		cursor: pointer;
+		text-align: left;
+	}
+	.kb-sidebar__filters :global(.kb-refine-select > :first-child) {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.kb-sidebar__filters :global(.kb-refine-select:is(:hover, [aria-expanded='true'])) {
+		border-color: var(--ring);
+	}
+	.kb-sidebar__filters :global(.kb-refine-select[aria-expanded='true'] > svg:last-child) {
+		transform: rotate(180deg);
+	}
+	.kb-sidebar__filters :global(.kb-pill-group) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.375rem;
+	}
+	.kb-sidebar__filters :global(.kb-pill) {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		padding: 0.1875rem 0.625rem;
+		min-height: 1.875rem;
+		font-size: 0.875rem;
+		cursor: pointer;
+		border: 1px solid var(--border);
+		background: var(--card);
+		border-radius: 999px;
+		transition:
+			background 120ms ease,
+			border-color 120ms ease;
+	}
+	.kb-sidebar__filters :global(.kb-pill:hover) {
+		border-color: var(--ring);
+		background: var(--sand);
+	}
+	.kb-sidebar__filters :global(.kb-pill[aria-pressed='true']) {
+		background: var(--navy);
+		color: white;
+		border-color: var(--navy);
+	}
+	.kb-sidebar__filters :global(.kb-pill__count) {
+		font-size: 0.8125rem;
+		font-variant-numeric: tabular-nums;
+		opacity: 0.78;
+	}
+	.kb-sidebar :global(button:focus-visible) {
+		outline: 2px solid var(--navy);
+		outline-offset: 2px;
+	}
+
+	/* Popovers are portalled outside the drawer. */
+	:global(.kb-filter-popover-content) {
+		width: var(--bits-popover-anchor-width);
+		max-width: calc(100vw - 1.5rem);
+	}
+	:global(.kb-filter-popover-content [data-slot='command-list']) {
+		scrollbar-width: thin;
+		max-height: min(19rem, 42dvh);
+	}
+	:global(.kb-filter-popover-content .kb-filter-item) {
+		min-height: 2rem;
+		gap: 0.5rem;
+		cursor: pointer;
+		font-size: 0.875rem;
+	}
+	:global(.kb-filter-popover-content .kb-filter-item__label) {
+		min-width: 0;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	:global(.kb-filter-popover-content .kb-filter-item__badge) {
+		margin-left: auto;
+		font-size: 0.8125rem;
+		font-variant-numeric: tabular-nums;
+	}
+	:global(.kb-filter-popover-content .kb-filter-item--checked) {
+		font-weight: 700;
+	}
+	:global(.kb-filter-popover-content .kb-filter-item[aria-selected='true']) {
+		color: var(--navy);
+		background: var(--sand);
 	}
 	.kb-sidebar__clear-link {
 		appearance: none;
 		background: transparent;
 		border: none;
-		padding: 0.25rem 0.4rem;
+		padding: 0.125rem 0;
 		font-family: var(--font-sans);
-		font-size: 0.78rem;
+		font-size: 0.875rem;
 		font-weight: 600;
 		letter-spacing: 0.01em;
-		color: var(--muted-foreground);
+		color: var(--link);
 		cursor: pointer;
-		text-decoration: none;
 		transition: color 120ms ease;
 	}
 	.kb-sidebar__clear-link:hover,
 	.kb-sidebar__clear-link:focus-visible {
-		color: var(--foreground);
-		text-decoration: underline;
-		text-underline-offset: 3px;
-		text-decoration-thickness: 1px;
-		outline: none;
+		color: var(--navy);
+	}
+	@media (max-width: 767px) {
+		.kb-sidebar__header {
+			position: sticky;
+			top: 0;
+			z-index: 3;
+			background: var(--background);
+			gap: 0.5rem;
+		}
 	}
 </style>

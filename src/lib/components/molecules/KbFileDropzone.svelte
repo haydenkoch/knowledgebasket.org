@@ -15,7 +15,7 @@
 		accept = 'image/jpeg,image/png,image/webp',
 		maxSizeMb = 5,
 		label = 'Drop image here or click to upload',
-		hint = 'JPG, PNG, or WebP · max 5 MB'
+		hint = 'JPG, PNG, or WebP, 5 MB or smaller'
 	}: Props = $props();
 
 	const inputId = `dropzone-${Math.random().toString(36).slice(2)}`;
@@ -26,8 +26,9 @@
 	function handleFile(f: File | null) {
 		if (!f) return;
 		if (f.size > maxSizeMb * 1024 * 1024) {
+			// Empty the input too, or the form would still send the refused file.
+			clear();
 			sizeError = `File must be ${maxSizeMb} MB or smaller.`;
-			file = null;
 			return;
 		}
 		sizeError = '';
@@ -44,7 +45,6 @@
 		dragOver = false;
 		const dropped = e.dataTransfer?.files?.[0] ?? null;
 		if (dropped) {
-			handleFile(dropped);
 			// Sync to the hidden input via DataTransfer
 			const input = document.getElementById(inputId) as HTMLInputElement | null;
 			if (input) {
@@ -52,6 +52,7 @@
 				dt.items.add(dropped);
 				input.files = dt.files;
 			}
+			handleFile(dropped);
 		}
 	}
 
@@ -69,7 +70,9 @@
 	}
 </script>
 
-<div>
+<div
+	class="rounded-lg has-[input:focus-visible]:outline-3 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-[var(--navy)]"
+>
 	{#if file}
 		<div
 			class="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--card)] px-4 py-3"
@@ -78,7 +81,7 @@
 				<UploadIcon class="size-4 shrink-0 text-muted-foreground" />
 				<div class="min-w-0">
 					<p class="truncate text-sm font-medium text-foreground">{file.name}</p>
-					<p class="text-xs text-muted-foreground">{formatSize(file.size)}</p>
+					<p class="text-sm text-[var(--mid)]">{formatSize(file.size)}</p>
 				</div>
 			</div>
 			<button
@@ -93,7 +96,7 @@
 	{:else}
 		<label
 			for={inputId}
-			class="flex cursor-pointer flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed border-[var(--border)] px-6 py-8 transition-colors hover:border-[var(--kb-accent,var(--border))]"
+			class="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--mid)] bg-card px-6 py-7 transition-colors hover:border-[var(--kb-accent,var(--border))]"
 			class:border-[var(--kb-accent)]={dragOver}
 			class:bg-muted={dragOver}
 			ondragover={(e) => {
@@ -105,10 +108,10 @@
 			}}
 			{ondrop}
 		>
-			<UploadIcon class="size-6 text-muted-foreground" />
+			<UploadIcon class="size-5 text-muted-foreground" />
 			<div class="text-center">
 				<p class="text-sm font-medium text-foreground">{label}</p>
-				<p class="mt-0.5 text-xs text-muted-foreground">{hint}</p>
+				<p class="mt-0.5 text-sm text-[var(--mid)]">{hint}</p>
 			</div>
 		</label>
 	{/if}
@@ -116,6 +119,6 @@
 	<input id={inputId} {name} type="file" {accept} class="sr-only" {onchange} />
 
 	{#if sizeError}
-		<p class="mt-1.5 text-xs text-destructive">{sizeError}</p>
+		<p class="mt-1.5 text-sm text-destructive">{sizeError}</p>
 	{/if}
 </div>

@@ -1,9 +1,14 @@
-import * as Sentry from '@sentry/sveltekit';
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
-import { importBatches, importedCandidates, sourceFetchLog, sources } from '$lib/server/db/schema';
+import { AdvisoryLockLostError } from '$lib/server/db/advisory-lock';
+import {
+	importBatches,
+	importedCandidates,
+	sourceFetchLog,
+	sourceRecordLinks,
+	sources
+} from '$lib/server/db/schema';
 import { suggestOrganizationMatches } from '$lib/server/organizations';
-import { getSourceById } from '$lib/server/sources';
 import { suggestVenueMatches } from '$lib/server/venues';
 import { approveCandidate } from '$lib/server/import-candidates';
 import { markListingsConfirmed } from '$lib/server/content-expiry';
@@ -14,17 +19,21 @@ import {
 	addUrlEvidence,
 	addFieldProvenance
 } from './evidence';
-import { applyAiEnrichment, shouldRunAiEnrichment } from './ai-enrichment';
+import { applyAiEnrichment, enrichmentKey, shouldRunAiEnrichment } from './ai-enrichment';
 import { enrichNormalizedRecords } from './detail-enrichment';
+import { UNDATED_EVENT_MESSAGE } from './shared';
 import {
 	compositeKey,
 	contentFingerprint,
 	createDedupeLookup,
 	normalizeUrl,
-	runDedupeStrategies
+	readSourceLinks,
+	runDedupeStrategies,
+	sourceChangeHash,
+	sourceItemKey
 } from './dedupe';
 import { adapterRegistry } from './registry';
-import { createSourceRun, recordSourceRunStage, updateSourceRun } from './source-runs';
+import { createSourceRun, recordSourceRunStages, updateSourceRun } from './source-runs';
 import { computeCandidatePriority, computeHealthStatus, computeNextCheckAt } from './status';
 import { buildAdapterConfig } from './validation';
 import type {
@@ -33,12 +42,16 @@ import type {
 	DedupeResult,
 	EntityMatchSuggestion,
 	FieldProvenanceMap,
+	AdapterConfig,
+	Coil,
 	ImageCandidate,
+	IngestionAdapter,
 	IngestionExecutionOptions,
 	IngestionPreviewResult,
 	IngestionResult,
 	IngestionStage,
 	IngestionStageStatus,
+	NormalizeResult,
 	NormalizedRecord,
 	PreviewCandidate,
 	SourceRecord,
@@ -52,6 +65,7 @@ type ParsedItem = {
 	fields: Record<string, unknown>;
 	sourceItemId: string | null;
 	sourceItemUrl: string | null;
+	positionalId?: boolean;
 };
 
 type CandidateArtifacts = {
@@ -109,260 +123,326 @@ export async function findConfirmedListings(
 	return { jobs: [...confirmed.jobs], funding: [...confirmed.funding] };
 }
 
-const ACTIVE_IMPORTED_CANDIDATE_STATUSES = [
-	'pending_review',
-	'needs_info',
-	'approved',
-	'auto_approved'
-] as const;
+/** Candidates still waiting on a reviewer. Matches the open-item unique indexes. */
+const OPEN_CANDIDATE_STATUSES = ['pending_review', 'needs_info'] as const;
+
+/**
+ * Quality flags that send an item to review even from a trusted source: any
+ * error, warnings where the import or AI enrichment disagreed with itself, and
+ * links that only AI enrichment supplied.
+ */
+const AUTO_PUBLISH_BLOCKING_FLAGS: ReadonlySet<string> = new Set([
+	'detail_enrichment_failed',
+	'conflicting_dates',
+	'ai_detected_conflict',
+	'ai_suggested_link',
+	'low_confidence'
+]);
 
 export async function previewSource(sourceId: string): Promise<IngestionPreviewResult> {
-	return Sentry.startSpan(
-		{
-			name: 'ingestion.preview_source',
-			op: 'ingestion.preview',
-			attributes: {
-				'ingestion.source_id': sourceId
-			}
-		},
-		async () => {
-			const source = await loadSourceRecord(sourceId);
-			return runPreview(source);
-		}
-	);
+	const source = await loadSourceRecord(sourceId);
+	return runPreview(source);
 }
 
 export async function ingestSource(
 	sourceId: string,
 	options: IngestionExecutionOptions = {}
 ): Promise<IngestionResult> {
-	return Sentry.startSpan(
-		{
-			name: 'ingestion.ingest_source',
-			op: 'ingestion.run',
-			attributes: {
-				'ingestion.source_id': sourceId,
-				'ingestion.trigger': options.trigger ?? 'manual_import',
-				'ingestion.auto_approve_enabled': Boolean(options.enableAutoApprove)
-			}
-		},
-		async () => {
-			const source = await loadSourceRecord(sourceId);
-			const preview = await runPreview(source);
-			const now = new Date();
-			const errors = collectPreviewErrors(preview);
-			const contentChanged = preview.fetchResult.contentHash
-				? preview.fetchResult.contentHash !== source.lastContentHash
-				: null;
+	const source = await loadSourceRecord(sourceId);
+	const started: StartedRows = {};
+	try {
+		return await runIngestion(source, options, started);
+	} catch (error) {
+		// Without the lock another runner may own these rows; the stale sweep closes them.
+		if (!(error instanceof AdvisoryLockLostError)) {
+			await recordCrashedRun(source, started, error).catch((failure) =>
+				console.error('[ingestion] could not record a crashed run', failure)
+			);
+		}
+		throw error;
+	}
+}
 
-			const trigger = options.trigger ?? 'manual_import';
-			const triggerRunId = options.triggerRunId ?? null;
-			const triggeredBy = options.triggeredBy ?? null;
+type StartedRows = { runId?: string; batchId?: string };
 
-			const sourceRun = await createSourceRun({
+/**
+ * A run that throws would otherwise stay `running`, leave the source looking
+ * healthy and never advance `nextCheckAt`, so it is fetched again on every pass.
+ */
+async function recordCrashedRun(source: SourceRecord, started: StartedRows, error: unknown) {
+	const now = new Date();
+	const message = (error instanceof Error ? error.message : 'Source run failed').slice(0, 500);
+	if (started.batchId) {
+		await db
+			.update(importBatches)
+			.set({ status: 'failed', completedAt: now })
+			.where(eq(importBatches.id, started.batchId));
+	}
+	if (started.runId) {
+		await updateSourceRun(started.runId, { status: 'failed', completedAt: now, errors: [message] });
+	}
+	await updateSourceRuntimeState(source, {
+		now,
+		success: false,
+		contentChanged: null,
+		contentHash: null,
+		errorCategory: null
+	});
+}
+
+async function runIngestion(
+	source: SourceRecord,
+	options: IngestionExecutionOptions,
+	started: StartedRows
+): Promise<IngestionResult> {
+	const preview = await runPreview(source);
+	const now = new Date();
+	const errors = collectPreviewErrors(preview);
+	const contentChanged = preview.fetchResult.contentHash
+		? preview.fetchResult.contentHash !== source.lastContentHash
+		: null;
+
+	const trigger = options.trigger ?? 'manual_import';
+	const triggerRunId = options.triggerRunId ?? null;
+	const triggeredBy = options.triggeredBy ?? null;
+
+	await options.assertLockHeld?.();
+	const sourceRun = await createSourceRun({
+		sourceId: source.id,
+		trigger,
+		triggerRunId,
+		triggeredBy,
+		adapterType: preview.adapterType,
+		adapterVersion: source.adapterVersion ?? '2026-04-ingestion-hardening',
+		fetchUrl: source.fetchUrl ?? source.sourceUrl
+	});
+	started.runId = sourceRun.id;
+
+	await recordSourceRunStages(sourceRun.id, preview.stages);
+
+	let fetchLogId: string | null = null;
+	let batchId: string | null = null;
+	let autoApprovedCount = 0;
+
+	if (!preview.fetchResult.success) {
+		const [fetchLog] = await db
+			.insert(sourceFetchLog)
+			.values({
 				sourceId: source.id,
+				status: preview.fetchResult.status,
+				httpStatusCode: preview.fetchResult.httpStatusCode,
+				responseTimeMs: preview.fetchResult.responseTimeMs,
+				contentHash: preview.fetchResult.contentHash,
+				contentChanged,
+				itemsFound: 0,
+				itemsNew: 0,
+				errorMessage: preview.fetchResult.errorMessage,
+				errorCategory: preview.fetchResult.errorCategory,
+				responseBytes: preview.fetchResult.contentSizeBytes
+			})
+			.returning({ id: sourceFetchLog.id });
+		fetchLogId = fetchLog?.id ?? null;
+
+		await updateSourceRuntimeState(source, {
+			now,
+			success: false,
+			contentChanged,
+			contentHash: preview.fetchResult.contentHash,
+			errorCategory: preview.fetchResult.errorCategory
+		});
+
+		await updateSourceRun(sourceRun.id, {
+			status: 'failed',
+			completedAt: now,
+			durationMs: preview.durationMs,
+			contentHash: preview.fetchResult.contentHash,
+			contentChanged,
+			errors,
+			metrics: buildRunMetrics(preview)
+		});
+
+		return {
+			...preview,
+			success: false,
+			batchId,
+			fetchLogId,
+			candidatesCreated: 0,
+			duplicatesSkipped: 0,
+			updatesQueued: 0,
+			autoApprovedCount,
+			errors
+		};
+	}
+
+	// A 200 whose body is empty or cannot be parsed is still a failed check.
+	const parsed = preview.parseResult?.success === true;
+	if (!parsed && errors.length === 0) errors.push('The source returned no content.');
+	const dedupeCounts = countDedupeResults(preview.candidates);
+	const [fetchLog] = await db
+		.insert(sourceFetchLog)
+		.values({
+			sourceId: source.id,
+			status: !parsed
+				? 'failure'
+				: preview.parseResult?.errors.length || preview.normalizeResult?.errors.length
+					? 'partial'
+					: 'success',
+			httpStatusCode: preview.fetchResult.httpStatusCode,
+			responseTimeMs: preview.fetchResult.responseTimeMs,
+			contentHash: preview.fetchResult.contentHash,
+			contentChanged,
+			itemsFound: preview.parseResult?.totalFound ?? 0,
+			itemsNew: dedupeCounts.new,
+			errorMessage: errors[0] ?? null,
+			errorCategory: !parsed || preview.parseResult?.errors.length ? 'parse' : null,
+			responseBytes: preview.fetchResult.contentSizeBytes
+		})
+		.returning({ id: sourceFetchLog.id });
+	fetchLogId = fetchLog?.id ?? null;
+
+	const [batch] = await db
+		.insert(importBatches)
+		.values({
+			sourceId: source.id,
+			sourceRunId: sourceRun.id,
+			fetchLogId,
+			status: 'running',
+			itemsFetched: preview.parseResult?.totalFound ?? 0,
+			itemsParsed: preview.parseResult?.items.length ?? 0,
+			itemsNormalized: preview.normalizeResult?.records.length ?? 0,
+			itemsNew: dedupeCounts.new,
+			itemsDuplicate: dedupeCounts.duplicate,
+			itemsUpdated: dedupeCounts.update,
+			itemsFailed:
+				(preview.parseResult?.errors.length ?? 0) + (preview.normalizeResult?.errors.length ?? 0),
+			errors: buildBatchErrors(preview, {
 				trigger,
 				triggerRunId,
 				triggeredBy,
-				adapterType: preview.adapterType,
-				adapterVersion: source.adapterVersion ?? '2026-04-ingestion-hardening',
-				fetchUrl: source.fetchUrl ?? source.sourceUrl
-			});
+				sourceSlug: source.slug
+			})
+		})
+		.returning({ id: importBatches.id });
+	batchId = batch?.id ?? null;
+	started.batchId = batch?.id;
 
-			for (const stage of preview.stages) {
-				await recordSourceRunStage(sourceRun.id, stage.stage, {
-					status: stage.status,
-					startedAt: new Date(stage.startedAt),
-					completedAt: stage.completedAt ? new Date(stage.completedAt) : null,
-					durationMs: stage.durationMs,
-					itemCount: stage.itemCount ?? null,
-					warnings: stage.warnings,
-					errors: stage.errors,
-					metrics: stage.metrics,
-					details: stage.details
-				});
+	// Listings the source still shows are still live; restart their expiry clock.
+	try {
+		const confirmed = await findConfirmedListings(source.id, preview.candidates);
+		await markListingsConfirmed('jobs', confirmed.jobs);
+		await markListingsConfirmed('funding', confirmed.funding);
+	} catch (error) {
+		console.error('[ingestion] could not record confirmed listings', error);
+	}
+
+	let candidatesCreated = 0;
+	let updatesQueued = 0;
+	if (batchId) {
+		await options.assertLockHeld?.();
+		await touchSourceLinks(preview.candidates, now);
+		const waitingItems = await readWaitingItems(source.id);
+		for (const candidate of preview.candidates) {
+			// Checked per candidate, so a run that loses its lock stops within
+			// one candidate's writes rather than finishing the whole batch.
+			const itemKey = sourceItemKey(candidate) ?? '';
+			if (candidate.dedupe.result === 'duplicate') {
+				if (candidate.dedupe.sourceLink && waitingItems.has(itemKey)) {
+					await options.assertLockHeld?.();
+					await retireSupersededCandidates(source.id, candidate);
+				}
+				continue;
 			}
-
-			let fetchLogId: string | null = null;
-			let batchId: string | null = null;
-			let autoApprovedCount = 0;
-
-			if (!preview.fetchResult.success) {
-				const [fetchLog] = await db
-					.insert(sourceFetchLog)
-					.values({
-						sourceId: source.id,
-						status: preview.fetchResult.status,
-						httpStatusCode: preview.fetchResult.httpStatusCode,
-						responseTimeMs: preview.fetchResult.responseTimeMs,
-						contentHash: preview.fetchResult.contentHash,
-						contentChanged,
-						itemsFound: 0,
-						itemsNew: 0,
-						errorMessage: preview.fetchResult.errorMessage,
-						errorCategory: preview.fetchResult.errorCategory,
-						responseBytes: preview.fetchResult.contentSizeBytes
-					})
-					.returning({ id: sourceFetchLog.id });
-				fetchLogId = fetchLog?.id ?? null;
-
-				await updateSourceRuntimeState(source, {
-					now,
-					success: false,
-					contentChanged,
-					contentHash: preview.fetchResult.contentHash,
-					errorCategory: preview.fetchResult.errorCategory
-				});
-
-				await updateSourceRun(sourceRun.id, {
-					status: 'failed',
-					completedAt: now,
-					durationMs: preview.durationMs,
-					contentHash: preview.fetchResult.contentHash,
-					contentChanged,
-					errors,
-					metrics: buildRunMetrics(preview)
-				});
-
-				return {
-					...preview,
-					success: false,
-					batchId,
-					fetchLogId,
-					candidatesCreated: 0,
-					duplicatesSkipped: 0,
-					updatesQueued: 0,
-					autoApprovedCount,
-					errors
-				};
-			}
-
-			const dedupeCounts = countDedupeResults(preview.candidates);
-			const [fetchLog] = await db
-				.insert(sourceFetchLog)
-				.values({
-					sourceId: source.id,
-					status:
-						preview.parseResult?.errors.length || preview.normalizeResult?.errors.length
-							? 'partial'
-							: 'success',
-					httpStatusCode: preview.fetchResult.httpStatusCode,
-					responseTimeMs: preview.fetchResult.responseTimeMs,
-					contentHash: preview.fetchResult.contentHash,
-					contentChanged,
-					itemsFound: preview.parseResult?.totalFound ?? 0,
-					itemsNew: dedupeCounts.new,
-					errorMessage: errors[0] ?? null,
-					errorCategory: preview.parseResult?.errors.length ? 'parse' : null,
-					responseBytes: preview.fetchResult.contentSizeBytes
-				})
-				.returning({ id: sourceFetchLog.id });
-			fetchLogId = fetchLog?.id ?? null;
-
-			const [batch] = await db
-				.insert(importBatches)
-				.values({
-					sourceId: source.id,
-					sourceRunId: sourceRun.id,
-					fetchLogId,
-					status: 'running',
-					itemsFetched: preview.parseResult?.totalFound ?? 0,
-					itemsParsed: preview.parseResult?.items.length ?? 0,
-					itemsNormalized: preview.normalizeResult?.records.length ?? 0,
-					itemsNew: dedupeCounts.new,
-					itemsDuplicate: dedupeCounts.duplicate,
-					itemsUpdated: dedupeCounts.update,
-					itemsFailed:
-						(preview.parseResult?.errors.length ?? 0) +
-						(preview.normalizeResult?.errors.length ?? 0),
-					errors: buildBatchErrors(preview, {
-						trigger,
-						triggerRunId,
-						triggeredBy,
-						sourceSlug: source.slug
-					})
-				})
-				.returning({ id: importBatches.id });
-			batchId = batch?.id ?? null;
-
-			// Listings the source still shows are still live; restart their expiry clock.
+			// A feed can list an item twice; the later version may withdraw this one.
+			waitingItems.add(itemKey);
+			await options.assertLockHeld?.();
+			// One item that cannot be saved must not block the rest, on this run and
+			// every later one; it is reported on the run instead.
 			try {
-				const confirmed = await findConfirmedListings(source.id, preview.candidates);
-				await markListingsConfirmed('jobs', confirmed.jobs);
-				await markListingsConfirmed('funding', confirmed.funding);
-			} catch (error) {
-				console.error('[ingestion] could not record confirmed listings', error);
-			}
-
-			let candidatesCreated = 0;
-			let updatesQueued = 0;
-			if (batchId) {
-				for (const candidate of preview.candidates) {
-					if (candidate.dedupe.result === 'duplicate') continue;
-					const candidateId = await upsertImportedCandidate(source, batchId, candidate);
+				const written = await upsertImportedCandidate(source, batchId, candidate);
+				const queued = written.outcome === 'created' || written.outcome === 'refreshed';
+				// An unchanged item still waiting gets another chance at automatic
+				// approval: an earlier attempt may have failed, or automatic
+				// publishing may have been turned on since. needs_info stays with
+				// the reviewer.
+				const waiting = written.outcome === 'unchanged' && written.status === 'pending_review';
+				if (!queued && !waiting) continue;
+				if (queued) {
 					candidatesCreated += 1;
 					if (candidate.dedupe.result === 'update') updatesQueued += 1;
-					if (candidateId && shouldAutoApproveCandidate(source, candidate, options)) {
-						await approveCandidate(candidateId, null, {
-							reviewNotes: 'Auto-approved by source-ops scheduler',
-							allowAmbiguous: false
-						});
-						autoApprovedCount += 1;
-					}
 				}
+				// A retry is judged on the saved item, which is what gets published.
+				const judged = queued ? candidate : persistedForApproval(candidate, written.persisted);
+				if (written.id && judged && shouldAutoApproveCandidate(source, judged, options)) {
+					const approved = await approveCandidate(written.id, null, {
+						reviewNotes: 'Auto-approved by source-ops scheduler',
+						allowAmbiguous: false,
+						automatic: true
+					});
+					if (approved) autoApprovedCount += 1;
+				}
+			} catch (error) {
+				if (error instanceof AdvisoryLockLostError) throw error;
+				const label = candidate.sourceItemId ?? candidate.sourceItemUrl ?? 'an item';
+				// The database's own reason, not the failed query with the item's data in it.
+				const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+				const reason = cause instanceof Error ? cause.message : 'unknown error';
+				errors.push(
+					`${label} could not be saved: ${reason}`.replaceAll('\u0000', '').slice(0, 500)
+				);
 			}
-
-			await db
-				.update(importBatches)
-				.set({
-					status: 'completed',
-					completedAt: new Date()
-				})
-				.where(eq(importBatches.id, batchId!));
-
-			await updateSourceRuntimeState(source, {
-				now,
-				success: true,
-				contentChanged,
-				contentHash: preview.fetchResult.contentHash,
-				errorCategory: preview.parseResult?.errors.length ? 'parse' : null,
-				itemsImportedDelta: candidatesCreated
-			});
-
-			await updateSourceRun(sourceRun.id, {
-				status: errors.length > 0 ? 'failed' : 'completed',
-				completedAt: now,
-				durationMs: preview.durationMs,
-				contentHash: preview.fetchResult.contentHash,
-				contentChanged,
-				itemsFetched: preview.parseResult?.totalFound ?? 0,
-				itemsParsed: preview.parseResult?.items.length ?? 0,
-				itemsNormalized: preview.normalizeResult?.records.length ?? 0,
-				itemsNew: dedupeCounts.new,
-				itemsDuplicate: dedupeCounts.duplicate,
-				itemsUpdated: dedupeCounts.update,
-				itemsFailed:
-					(preview.parseResult?.errors.length ?? 0) + (preview.normalizeResult?.errors.length ?? 0),
-				candidatesCreated,
-				autoApprovedCount,
-				warnings: preview.stages.flatMap((stage) => stage.warnings),
-				errors,
-				metrics: buildRunMetrics(preview)
-			});
-
-			return {
-				...preview,
-				success: true,
-				batchId,
-				fetchLogId,
-				candidatesCreated,
-				duplicatesSkipped: dedupeCounts.duplicate,
-				updatesQueued,
-				autoApprovedCount,
-				errors
-			};
 		}
-	);
+	}
+
+	await options.assertLockHeld?.();
+	await db
+		.update(importBatches)
+		.set({
+			status: parsed ? 'completed' : 'failed',
+			completedAt: new Date()
+		})
+		.where(eq(importBatches.id, batchId!));
+
+	await updateSourceRuntimeState(source, {
+		now,
+		success: parsed,
+		contentChanged,
+		contentHash: preview.fetchResult.contentHash,
+		errorCategory: !parsed || preview.parseResult?.errors.length ? 'parse' : null,
+		itemsImportedDelta: candidatesCreated
+	});
+
+	await updateSourceRun(sourceRun.id, {
+		status: errors.length > 0 ? 'failed' : 'completed',
+		completedAt: now,
+		durationMs: preview.durationMs,
+		contentHash: preview.fetchResult.contentHash,
+		contentChanged,
+		itemsFetched: preview.parseResult?.totalFound ?? 0,
+		itemsParsed: preview.parseResult?.items.length ?? 0,
+		itemsNormalized: preview.normalizeResult?.records.length ?? 0,
+		itemsNew: dedupeCounts.new,
+		itemsDuplicate: dedupeCounts.duplicate,
+		itemsUpdated: dedupeCounts.update,
+		itemsFailed:
+			(preview.parseResult?.errors.length ?? 0) + (preview.normalizeResult?.errors.length ?? 0),
+		candidatesCreated,
+		autoApprovedCount,
+		warnings: preview.stages.flatMap((stage) => stage.warnings),
+		errors,
+		metrics: buildRunMetrics(preview)
+	});
+
+	return {
+		...preview,
+		success: parsed,
+		batchId,
+		fetchLogId,
+		candidatesCreated,
+		duplicatesSkipped: dedupeCounts.duplicate,
+		updatesQueued,
+		autoApprovedCount,
+		errors
+	};
 }
 
 async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult> {
@@ -409,11 +489,23 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		})
 	);
 
+	// Items the adapter cannot normalize are dropped, so every later stage pairs
+	// records with sourceItems, never with parseResult.items by index.
+	let sourceItems: ParsedItem[] = [];
 	let normalizeResult = parseResult.success
 		? await executeStage(
 				stages,
 				'normalize',
-				async () => adapter.normalize(parseResult.items, source.coils[0], config),
+				async () => {
+					const aligned = await normalizeAligned(
+						adapter,
+						parseResult.items,
+						source.coils[0],
+						config
+					);
+					sourceItems = aligned.items;
+					return aligned.result;
+				},
 				(result) => ({
 					itemCount: result.records.length,
 					errors: result.errors.map((error) => error.message)
@@ -435,10 +527,10 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		};
 	}
 
-	const enrichment = await executeStage(
+	let enrichment = await executeStage(
 		stages,
 		'detail_enrich',
-		async () => enrichNormalizedRecords(config, parseResult.items, normalizeResult!.records),
+		async () => enrichNormalizedRecords(config, sourceItems, normalizeResult!.records),
 		(result) => ({
 			itemCount: result.records.length,
 			warnings: result.warnings,
@@ -448,17 +540,26 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		})
 	);
 
+	// One warning for each failed page, in the same order.
+	const failedPages = enrichment.diagnostics.flatMap((item, index) =>
+		item.detailEnrichmentFailed ? [index] : []
+	);
+	const dated = dropUndatedEvents(sourceItems, enrichment);
+	sourceItems = dated.sourceItems;
+	enrichment = dated.enrichment;
+
 	normalizeResult = {
 		...normalizeResult,
 		records: enrichment.records,
 		errors: [
 			...normalizeResult.errors,
 			...enrichment.warnings.map((message, index) => ({
-				itemIndex: index,
+				itemIndex: failedPages[index] ?? null,
 				message,
 				field: 'detailEnrichment',
 				rawValue: null
-			}))
+			})),
+			...dated.errors
 		]
 	};
 
@@ -478,8 +579,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	const classified = await executeStage(
 		stages,
 		'link_classify',
-		async () =>
-			classifyLinkArtifacts(source, parseResult.items, normalizeResult!.records, enrichment),
+		async () => classifyLinkArtifacts(source, sourceItems, normalizeResult!.records, enrichment),
 		(result) => ({
 			itemCount: result.records.length,
 			metrics: {
@@ -499,7 +599,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	const imaged = await executeStage(
 		stages,
 		'image_discover',
-		async () => applyImageArtifacts(parseResult.items, classified),
+		async () => applyImageArtifacts(sourceItems, classified),
 		(result) => ({
 			itemCount: result.records.length,
 			metrics: {
@@ -507,6 +607,10 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 			}
 		})
 	);
+
+	// Fingerprint each item as the source listed it, before AI enrichment, whose
+	// output varies between runs. Change detection compares these.
+	const sourceContentHashes = imaged.records.map((record) => sourceChangeHash(record));
 
 	const aiEnriched = await executeStage(
 		stages,
@@ -525,13 +629,39 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 				};
 			}
 
+			// Only a pending, untouched version can use a later run's allowance.
+			const prior = await db
+				.select({
+					sourceItemId: importedCandidates.sourceItemId,
+					sourceItemUrl: importedCandidates.sourceItemUrl,
+					hash: importedCandidates.sourceContentHash,
+					facts: importedCandidates.extractedFacts,
+					enriched: sql<boolean>`${importedCandidates.diagnostics}->>'aiEnrichmentApplied' = 'true'`,
+					status: importedCandidates.status,
+					reviewedAt: importedCandidates.reviewedAt
+				})
+				.from(importedCandidates)
+				.where(
+					and(
+						eq(importedCandidates.sourceId, source.id),
+						inArray(importedCandidates.sourceContentHash, sourceContentHashes)
+					)
+				);
+			const previous = new Map<string, AiExtractedFacts | null>();
+			for (const row of prior) {
+				if (!row.hash) continue;
+				const key = enrichmentKey(row, row.hash);
+				if (row.enriched) previous.set(key, row.facts as AiExtractedFacts);
+				else if (row.status !== 'pending_review' || row.reviewedAt) previous.set(key, null);
+			}
 			const enriched = await applyAiEnrichment(
 				source,
-				parseResult.items,
+				sourceItems,
 				imaged.records,
 				imaged.fieldProvenance,
 				imaged.urlRoles,
-				imaged.diagnostics
+				imaged.diagnostics,
+				previous
 			);
 			return {
 				...imaged,
@@ -584,7 +714,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		stages,
 		'dedupe',
 		async () =>
-			buildPreviewCandidates(source, parseResult.items, flagged.records, {
+			buildPreviewCandidates(source, sourceItems, flagged.records, sourceContentHashes, {
 				fieldProvenance: flagged.fieldProvenance,
 				urlRoles: flagged.urlRoles,
 				imageCandidates: flagged.imageCandidates,
@@ -615,26 +745,103 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	};
 }
 
+/**
+ * Events the listing gave no date for wait for detail enrichment to supply
+ * one. Drop any that still have none rather than invent a date, keeping the
+ * items and enrichment artifacts aligned with the records that remain.
+ */
+export function dropUndatedEvents(
+	sourceItems: ParsedItem[],
+	enrichment: Awaited<ReturnType<typeof enrichNormalizedRecords>>
+) {
+	const undated = enrichment.records.flatMap((record, index) =>
+		record.coil === 'events' && !record.start_date ? [index] : []
+	);
+	const errors = undated.map((index) => ({
+		itemIndex: index,
+		message: UNDATED_EVENT_MESSAGE,
+		field: 'start_date',
+		rawValue: sourceItems[index]?.fields ?? null
+	}));
+	if (undated.length === 0) return { sourceItems, enrichment, errors };
+	const keep = (_: unknown, index: number) => !undated.includes(index);
+	return {
+		sourceItems: sourceItems.filter(keep),
+		enrichment: {
+			...enrichment,
+			records: enrichment.records.filter(keep),
+			fieldProvenance: enrichment.fieldProvenance.filter(keep),
+			urlRoles: enrichment.urlRoles.filter(keep),
+			imageCandidates: enrichment.imageCandidates.filter(keep),
+			diagnostics: enrichment.diagnostics.filter(keep)
+		},
+		errors
+	};
+}
+
+/**
+ * Normalize one item at a time so each record stays paired with the item it
+ * came from. Adapters drop items they cannot normalize, which would otherwise
+ * shift every later record onto the wrong source id and URL.
+ */
+export async function normalizeAligned(
+	adapter: IngestionAdapter,
+	items: ParsedItem[],
+	coil: Coil,
+	config: AdapterConfig
+): Promise<{ result: NormalizeResult; items: ParsedItem[] }> {
+	const records: NormalizedRecord[] = [];
+	const errors: NormalizeResult['errors'] = [];
+	const aligned: ParsedItem[] = [];
+	for (let index = 0; index < items.length; index += 1) {
+		const item = items[index]!;
+		const single = await adapter.normalize([item], coil, config);
+		errors.push(...single.errors.map((error) => ({ ...error, itemIndex: index })));
+		if (single.records.length === 1) {
+			records.push(single.records[0]!);
+			aligned.push(item);
+		} else if (single.records.length > 1) {
+			errors.push({
+				itemIndex: index,
+				message: 'The adapter returned more than one record for this item',
+				field: null,
+				rawValue: item.fields
+			});
+		}
+	}
+	return { result: { success: errors.length === 0, records, errors }, items: aligned };
+}
+
 async function buildPreviewCandidates(
 	source: SourceRecord,
 	parsedItems: ParsedItem[],
 	normalizedRecords: NormalizedRecord[],
+	sourceContentHashes: string[],
 	artifacts: Omit<CandidateArtifacts, 'records'>
 ): Promise<PreviewCandidate[]> {
-	const dedupeLookup = createDedupeLookup();
+	const sourceLinks = await readSourceLinks(source.id, parsedItems);
+	const dedupeLookup: DedupeLookup = {
+		...createDedupeLookup(),
+		bySourceLink: async (_, item) => sourceLinks.get(sourceItemKey(item) ?? '') ?? null
+	};
 	const candidates: PreviewCandidate[] = [];
 
 	for (let index = 0; index < normalizedRecords.length; index += 1) {
 		const normalizedData = normalizedRecords[index]!;
 		const parsedItem = parsedItems[index]!;
 		const fingerprint = contentFingerprint(normalizedData);
+		const sourceContentHash = sourceContentHashes[index] ?? fingerprint;
 		const key = compositeKey(normalizedData);
 		const dedupe = await runDedupeStrategies(
 			source.dedupeStrategies,
 			normalizedData,
 			source.id,
 			dedupeLookup,
-			{ externalId: parsedItem.sourceItemId }
+			{
+				externalId: parsedItem.sourceItemId,
+				sourceItemUrl: parsedItem.sourceItemUrl,
+				sourceContentHash
+			}
 		);
 
 		candidates.push({
@@ -643,7 +850,9 @@ async function buildPreviewCandidates(
 			normalizedData,
 			sourceItemId: parsedItem.sourceItemId,
 			sourceItemUrl: parsedItem.sourceItemUrl,
+			positionalId: parsedItem.positionalId,
 			contentFingerprint: fingerprint,
+			sourceContentHash,
 			compositeKeyRaw: key.raw,
 			compositeKeyHash: key.hash,
 			dedupe,
@@ -667,12 +876,89 @@ async function buildPreviewCandidates(
 	return candidates;
 }
 
+type CandidateWrite = {
+	id: string | null;
+	/**
+	 * created: a new open review item. refreshed: an open item replaced by a
+	 * changed version. unchanged: the open item already has this version.
+	 * skipped: a reviewer rejected this version, or another source's open item
+	 * has the same content.
+	 */
+	outcome: 'created' | 'refreshed' | 'unchanged' | 'skipped';
+	/** The open item's review state, when the outcome is unchanged. */
+	status?: (typeof importedCandidates.$inferSelect)['status'];
+	/** The open item as saved, when the outcome is unchanged. */
+	persisted?: PersistedCandidate;
+};
+
+type PersistedCandidate = Pick<
+	typeof importedCandidates.$inferSelect,
+	'dedupeResult' | 'matchedCanonicalId' | 'confidence' | 'qualityFlags'
+>;
+
+/**
+ * The saved item in the shape automatic approval checks. Enrichment is not part
+ * of the source hash, so this run's preview can differ from what was saved; a
+ * saved match decision that no longer agrees with this run is left to review.
+ */
+function persistedForApproval(
+	candidate: PreviewCandidate,
+	persisted: PersistedCandidate | undefined
+): PreviewCandidate | null {
+	if (!persisted) return null;
+	if (persisted.dedupeResult !== candidate.dedupe.result) return null;
+	if (persisted.matchedCanonicalId !== (candidate.dedupe.match?.canonicalRecordId ?? null)) {
+		return null;
+	}
+	return {
+		...candidate,
+		confidence: persisted.confidence as PreviewCandidate['confidence'],
+		qualityFlags: persisted.qualityFlags as PreviewCandidate['qualityFlags']
+	};
+}
+
 async function upsertImportedCandidate(
 	source: SourceRecord,
 	batchId: string,
 	candidate: PreviewCandidate
-): Promise<string> {
-	const existing = await findActiveCandidate(source.id, candidate);
+): Promise<CandidateWrite> {
+	const existing = await findOpenCandidate(source.id, candidate);
+	const sameVersion = existing?.sourceContentHash === candidate.sourceContentHash;
+	const fillMissingFacts =
+		sameVersion &&
+		existing?.status === 'pending_review' &&
+		!existing.reviewedAt &&
+		!existing.enriched &&
+		candidate.diagnostics.aiEnrichmentApplied === true;
+	if (existing && sameVersion && !fillMissingFacts) {
+		return { id: existing.id, outcome: 'unchanged', status: existing.status, persisted: existing };
+	}
+	if (
+		existing &&
+		existing.sourceContentHash === null &&
+		(existing.status === 'needs_info' ||
+			existing.contentFingerprint === candidate.contentFingerprint)
+	) {
+		// Queued before change detection: record the version and keep the
+		// reviewer's state. A needs_info row keeps it even when AI enrichment
+		// produced a different fingerprint, since that is no evidence of change.
+		await db
+			.update(importedCandidates)
+			.set({ sourceContentHash: candidate.sourceContentHash })
+			.where(
+				and(
+					eq(importedCandidates.id, existing.id),
+					isNull(importedCandidates.sourceContentHash),
+					inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
+				)
+			);
+		return { id: existing.id, outcome: 'unchanged', status: existing.status, persisted: existing };
+	}
+	// A version a reviewer rejected never replaces anything, even when the
+	// source reverts to it while a later version is waiting.
+	if (await wasRejectedUnchanged(source.id, candidate)) {
+		return { id: null, outcome: 'skipped' };
+	}
 
 	const values = {
 		sourceId: source.id,
@@ -688,6 +974,7 @@ async function upsertImportedCandidate(
 		dedupeStrategyUsed: candidate.dedupe.strategyUsed,
 		matchedCanonicalId: candidate.dedupe.match?.canonicalRecordId ?? null,
 		contentFingerprint: candidate.contentFingerprint,
+		sourceContentHash: candidate.sourceContentHash,
 		sourceAttribution: candidate.sourceAttribution,
 		reviewedAt: null,
 		reviewedBy: null,
@@ -704,53 +991,215 @@ async function upsertImportedCandidate(
 	};
 
 	if (existing) {
-		const [updated] = await db
-			.update(importedCandidates)
-			.set(values)
-			.where(eq(importedCandidates.id, existing.id))
-			.returning({ id: importedCandidates.id });
-		return updated?.id ?? existing.id;
+		try {
+			const [updated] = await db
+				.update(importedCandidates)
+				.set(values)
+				.where(
+					and(
+						eq(importedCandidates.id, existing.id),
+						fillMissingFacts
+							? and(
+									eq(importedCandidates.status, 'pending_review'),
+									isNull(importedCandidates.reviewedAt),
+									eq(importedCandidates.sourceContentHash, candidate.sourceContentHash),
+									sql`${importedCandidates.diagnostics}->>'aiEnrichmentApplied' is distinct from 'true'`
+								)
+							: inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
+					)
+				)
+				.returning();
+			if (updated && fillMissingFacts)
+				return { id: updated.id, outcome: 'unchanged', status: updated.status, persisted: updated };
+			// A reviewer closed it meanwhile; the next run sees the new state.
+			return updated ? { id: updated.id, outcome: 'refreshed' } : { id: null, outcome: 'skipped' };
+		} catch (error) {
+			if (isUniqueViolation(error)) return { id: null, outcome: 'skipped' };
+			throw error;
+		}
 	}
 
-	const [created] = await db.insert(importedCandidates).values(values).returning({
-		id: importedCandidates.id
-	});
-	return created?.id ?? '';
+	// A reviewer may have approved this item since the dedupe stage ran, which
+	// makes a "new" result stale. Leave it for the next run to classify.
+	if (candidate.dedupe.result === 'new' && (await hasSourceLink(source.id, candidate))) {
+		return { id: null, outcome: 'skipped' };
+	}
+
+	// The open-item unique indexes turn a same-content item already queued by
+	// another source, or a concurrent insert, into a no-op.
+	const [created] = await db
+		.insert(importedCandidates)
+		.values(values)
+		.onConflictDoNothing()
+		.returning({ id: importedCandidates.id });
+	return created ? { id: created.id, outcome: 'created' } : { id: null, outcome: 'skipped' };
 }
 
-async function findActiveCandidate(sourceId: string, candidate: PreviewCandidate) {
-	const conditions = [];
-	if (candidate.sourceItemId) {
-		conditions.push(
-			and(
-				eq(importedCandidates.sourceId, sourceId),
-				eq(importedCandidates.sourceItemId, candidate.sourceItemId)
-			)
-		);
+/**
+ * Which earlier candidates are the same source item: the source's own item id,
+ * else the item URL it listed, else (for items with neither) the content.
+ */
+function sameSourceItem(candidate: PreviewCandidate) {
+	if (candidate.sourceItemId) return eq(importedCandidates.sourceItemId, candidate.sourceItemId);
+	if (candidate.sourceItemUrl) {
+		return and(
+			isNull(importedCandidates.sourceItemId),
+			eq(importedCandidates.sourceItemUrl, candidate.sourceItemUrl)
+		)!;
 	}
-	if (candidate.contentFingerprint) {
-		conditions.push(
-			and(
-				eq(importedCandidates.coil, candidate.normalizedData.coil),
-				eq(importedCandidates.contentFingerprint, candidate.contentFingerprint)
-			)
-		);
-	}
+	return or(
+		eq(importedCandidates.sourceContentHash, candidate.sourceContentHash),
+		eq(importedCandidates.contentFingerprint, candidate.contentFingerprint)
+	)!;
+}
 
-	if (conditions.length === 0) return null;
+/** This source's item still waiting for review. */
+async function findOpenCandidate(sourceId: string, candidate: PreviewCandidate) {
+	const identity = sameSourceItem(candidate);
 
 	const [existing] = await db
-		.select({ id: importedCandidates.id })
+		.select({
+			id: importedCandidates.id,
+			status: importedCandidates.status,
+			reviewedAt: importedCandidates.reviewedAt,
+			enriched: sql<boolean>`${importedCandidates.diagnostics}->>'aiEnrichmentApplied' = 'true'`,
+			sourceContentHash: importedCandidates.sourceContentHash,
+			contentFingerprint: importedCandidates.contentFingerprint,
+			dedupeResult: importedCandidates.dedupeResult,
+			matchedCanonicalId: importedCandidates.matchedCanonicalId,
+			confidence: importedCandidates.confidence,
+			qualityFlags: importedCandidates.qualityFlags
+		})
 		.from(importedCandidates)
 		.where(
 			and(
-				or(...conditions)!,
-				inArray(importedCandidates.status, [...ACTIVE_IMPORTED_CANDIDATE_STATUSES])
+				eq(importedCandidates.sourceId, sourceId),
+				identity,
+				inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
 			)
 		)
 		.limit(1);
 
 	return existing ?? null;
+}
+
+async function hasSourceLink(sourceId: string, candidate: PreviewCandidate) {
+	if (!candidate.sourceItemId && !candidate.sourceItemUrl) return false;
+	const link = await createDedupeLookup().bySourceLink?.(sourceId, {
+		sourceItemId: candidate.sourceItemId,
+		sourceItemUrl: candidate.sourceItemUrl
+	});
+	return Boolean(link);
+}
+
+/**
+ * A reviewer already rejected or archived this exact version from this source.
+ * An update archived because the source withdrew it has no reviewer and may return.
+ */
+async function wasRejectedUnchanged(sourceId: string, candidate: PreviewCandidate) {
+	const identity = sameSourceItem(candidate);
+	// Rows rejected before change detection have no source hash; their
+	// fingerprint still matches when the source has no AI enrichment.
+	const sameVersion = or(
+		eq(importedCandidates.sourceContentHash, candidate.sourceContentHash),
+		and(
+			isNull(importedCandidates.sourceContentHash),
+			eq(importedCandidates.contentFingerprint, candidate.contentFingerprint)
+		)
+	)!;
+
+	const [rejected] = await db
+		.select({ id: importedCandidates.id })
+		.from(importedCandidates)
+		.where(
+			and(
+				eq(importedCandidates.sourceId, sourceId),
+				or(
+					eq(importedCandidates.status, 'rejected'),
+					and(eq(importedCandidates.status, 'archived'), isNotNull(importedCandidates.reviewedBy))
+				),
+				identity,
+				sameVersion
+			)
+		)
+		.limit(1);
+
+	return Boolean(rejected);
+}
+
+/** The items from this source that have a version waiting for review, by `sourceItemKey`. */
+async function readWaitingItems(sourceId: string) {
+	const rows = await db
+		.selectDistinct({
+			sourceItemId: importedCandidates.sourceItemId,
+			sourceItemUrl: importedCandidates.sourceItemUrl
+		})
+		.from(importedCandidates)
+		.where(
+			and(
+				eq(importedCandidates.sourceId, sourceId),
+				inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
+			)
+		);
+	return new Set(rows.map((row) => sourceItemKey(row) ?? ''));
+}
+
+const SUPERSEDED_NOTE = 'Superseded: the source went back to the published version.';
+
+/**
+ * The source lists the version already published again, so any waiting
+ * update to that item describes a version the source withdrew. Archive it so
+ * a reviewer cannot publish the stale version.
+ */
+async function retireSupersededCandidates(sourceId: string, candidate: PreviewCandidate) {
+	await db
+		.update(importedCandidates)
+		.set({
+			status: 'archived',
+			reviewedAt: new Date(),
+			reviewNotes: sql`concat_ws(E'\n', ${importedCandidates.reviewNotes}, ${SUPERSEDED_NOTE}::text)`
+		})
+		.where(
+			and(
+				eq(importedCandidates.sourceId, sourceId),
+				sameSourceItem(candidate),
+				// Legacy candidates have no hash; <> would never match them.
+				sql`${importedCandidates.sourceContentHash} is distinct from ${candidate.sourceContentHash}`,
+				inArray(importedCandidates.status, [...OPEN_CANDIDATE_STATUSES])
+			)
+		);
+}
+
+function isUniqueViolation(error: unknown): boolean {
+	const code = (error as { code?: string; cause?: { code?: string } } | null)?.code;
+	const causeCode = (error as { cause?: { code?: string } } | null)?.cause?.code;
+	return code === '23505' || causeCode === '23505';
+}
+
+/**
+ * Record that this run saw the items the source already published. Links made
+ * before change detection take the current version as their baseline, so a
+ * later change shows up as an update.
+ */
+async function touchSourceLinks(candidates: PreviewCandidate[], now: Date) {
+	const seen: string[] = [];
+	for (const candidate of candidates) {
+		const link = candidate.dedupe.sourceLink;
+		if (!link) continue;
+		seen.push(link.id);
+		if (!link.contentHash && candidate.dedupe.result === 'duplicate') {
+			await db
+				.update(sourceRecordLinks)
+				.set({ contentHash: candidate.sourceContentHash })
+				.where(and(eq(sourceRecordLinks.id, link.id), isNull(sourceRecordLinks.contentHash)));
+		}
+	}
+	if (seen.length > 0) {
+		await db
+			.update(sourceRecordLinks)
+			.set({ lastSeenAt: now })
+			.where(inArray(sourceRecordLinks.id, seen));
+	}
 }
 
 async function classifyLinkArtifacts(
@@ -905,9 +1354,23 @@ async function applyImageArtifacts(
 	};
 }
 
+/** Ask only once for the same input. Keep it short-lived: a remembered answer goes stale. */
+function rememberAnswers<Input, Answer>(ask: (input: Input) => Promise<Answer>) {
+	const answers = new Map<string, Promise<Answer>>();
+	return (input: Input) => {
+		const key = JSON.stringify(input);
+		const answer = answers.get(key) ?? ask(input);
+		answers.set(key, answer);
+		return answer;
+	};
+}
+
 async function attachEntityMatches(artifacts: CandidateArtifacts): Promise<CandidateArtifacts> {
 	const nextRecords: NormalizedRecord[] = [];
 	const nextConfidence: CandidateConfidence[] = [];
+	// Items of one feed often share an organizer and a venue, so ask once for each.
+	const matchOrganizations = rememberAnswers(suggestOrganizationMatches);
+	const matchVenues = rememberAnswers(suggestVenueMatches);
 
 	for (let index = 0; index < artifacts.records.length; index += 1) {
 		const record = { ...artifacts.records[index]! };
@@ -916,7 +1379,7 @@ async function attachEntityMatches(artifacts: CandidateArtifacts): Promise<Candi
 
 		const organizationName = organizationNameForRecord(record);
 		if (organizationName) {
-			const orgSuggestions = await suggestOrganizationMatches({
+			const orgSuggestions = await matchOrganizations({
 				name: organizationName,
 				website:
 					firstUrl(map.organizer) ??
@@ -948,7 +1411,7 @@ async function attachEntityMatches(artifacts: CandidateArtifacts): Promise<Candi
 					entityId: suggestion.organization.id,
 					label: suggestion.organization.name,
 					score: suggestion.score,
-					reasons: suggestion.reasons
+					reasons: [...suggestion.reasons]
 				}))
 			);
 
@@ -960,7 +1423,7 @@ async function attachEntityMatches(artifacts: CandidateArtifacts): Promise<Candi
 		if (record.coil === 'events') {
 			const venueName = record.location_name ?? record.location_address;
 			if (venueName) {
-				const venueSuggestions = await suggestVenueMatches({
+				const venueSuggestions = await matchVenues({
 					name: venueName,
 					address: record.location_address,
 					city: record.location_city,
@@ -974,7 +1437,7 @@ async function attachEntityMatches(artifacts: CandidateArtifacts): Promise<Candi
 						entityId: suggestion.venue.id,
 						label: suggestion.venue.name,
 						score: suggestion.score,
-						reasons: suggestion.reasons
+						reasons: [...suggestion.reasons]
 					}))
 				);
 				if (!record.venue_id && venueSuggestions[0]?.score >= 8) {
@@ -1176,9 +1639,9 @@ function firstUrl(entries: UrlEvidence[] | undefined) {
 }
 
 async function loadSourceRecord(sourceId: string): Promise<SourceRecord> {
-	const detail = await getSourceById(sourceId);
-	if (!detail) throw new Error('Source not found');
-	return detail.source;
+	const [source] = await db.select().from(sources).where(eq(sources.id, sourceId)).limit(1);
+	if (!source) throw new Error('Source not found');
+	return source;
 }
 
 function getAdapterForSource(source: SourceRecord) {
@@ -1257,7 +1720,9 @@ async function updateSourceRuntimeState(
 		.set({
 			lastCheckedAt,
 			lastSuccessfulFetchAt,
-			lastContentHash: options.contentHash,
+			// A failed fetch has no hash; keep the last one so the next good fetch
+			// of the same content is not recorded as a change.
+			lastContentHash: options.contentHash ?? source.lastContentHash,
 			lastContentChangeAt,
 			consecutiveFailureCount: nextFailureCount,
 			totalItemsImported: sql`${sources.totalItemsImported} + ${options.itemsImportedDelta ?? 0}`,
@@ -1315,18 +1780,34 @@ function buildBatchErrors(
 	];
 }
 
-function shouldAutoApproveCandidate(
-	source: SourceRecord,
-	candidate: PreviewCandidate,
-	options: IngestionExecutionOptions
-) {
-	return Boolean(
-		options.enableAutoApprove &&
-		source.autoApprove &&
-		!source.reviewRequired &&
-		(source.confidenceScore ?? 0) >= 4 &&
-		candidate.dedupe.result === 'new' &&
-		(candidate.confidence.overall ?? 0) >= 0.82
+export function shouldAutoApproveCandidate(
+	source: Pick<
+		SourceRecord,
+		'autoApprove' | 'reviewRequired' | 'autoApplyUpdates' | 'confidenceScore'
+	>,
+	candidate: Pick<PreviewCandidate, 'dedupe' | 'confidence' | 'qualityFlags' | 'positionalId'>,
+	options: Pick<IngestionExecutionOptions, 'enableAutoApprove'>
+): boolean {
+	if (!options.enableAutoApprove || !source.autoApprove || source.reviewRequired) return false;
+	if ((source.confidenceScore ?? 0) < 4) return false;
+	if ((candidate.confidence.overall ?? 0) < 0.82) return false;
+	if (
+		candidate.qualityFlags.some(
+			(flag) => flag.severity === 'error' || AUTO_PUBLISH_BLOCKING_FLAGS.has(flag.code)
+		)
+	) {
+		return false;
+	}
+	if (candidate.dedupe.result === 'new') return true;
+	// Only changes to an item this source itself published; a fuzzy or
+	// cross-source match always goes to a reviewer. A row-number id can point
+	// at a different listing after rows are added or reordered, so those
+	// updates go to a reviewer too.
+	return (
+		candidate.dedupe.result === 'update' &&
+		!candidate.positionalId &&
+		source.autoApplyUpdates &&
+		Boolean(candidate.dedupe.sourceLink)
 	);
 }
 
@@ -1343,48 +1824,37 @@ async function executeStage<T>(
 		details?: Record<string, unknown>;
 	}
 ): Promise<T> {
-	return Sentry.startSpan(
-		{
-			name: `ingestion.stage.${stage}`,
-			op: 'ingestion.stage',
-			attributes: {
-				'ingestion.stage': stage
-			}
-		},
-		async () => {
-			const startedAt = new Date();
-			try {
-				const result = await run();
-				const details = collect?.(result) ?? {};
-				stages.push({
-					stage,
-					status: details.status ?? (details.errors?.length ? 'partial' : 'success'),
-					startedAt: startedAt.toISOString(),
-					completedAt: new Date().toISOString(),
-					durationMs: Date.now() - startedAt.getTime(),
-					itemCount: details.itemCount,
-					warnings: details.warnings ?? [],
-					errors: details.errors ?? [],
-					metrics: details.metrics ?? {},
-					details: details.details ?? {}
-				});
-				return result;
-			} catch (error) {
-				stages.push({
-					stage,
-					status: 'failure',
-					startedAt: startedAt.toISOString(),
-					completedAt: new Date().toISOString(),
-					durationMs: Date.now() - startedAt.getTime(),
-					warnings: [],
-					errors: [error instanceof Error ? error.message : 'Unknown stage failure'],
-					metrics: {},
-					details: {}
-				});
-				throw error;
-			}
-		}
-	);
+	const startedAt = new Date();
+	try {
+		const result = await run();
+		const details = collect?.(result) ?? {};
+		stages.push({
+			stage,
+			status: details.status ?? (details.errors?.length ? 'partial' : 'success'),
+			startedAt: startedAt.toISOString(),
+			completedAt: new Date().toISOString(),
+			durationMs: Date.now() - startedAt.getTime(),
+			itemCount: details.itemCount,
+			warnings: details.warnings ?? [],
+			errors: details.errors ?? [],
+			metrics: details.metrics ?? {},
+			details: details.details ?? {}
+		});
+		return result;
+	} catch (error) {
+		stages.push({
+			stage,
+			status: 'failure',
+			startedAt: startedAt.toISOString(),
+			completedAt: new Date().toISOString(),
+			durationMs: Date.now() - startedAt.getTime(),
+			warnings: [],
+			errors: [error instanceof Error ? error.message : 'Unknown stage failure'],
+			metrics: {},
+			details: {}
+		});
+		throw error;
+	}
 }
 
 function buildSyntheticStage(

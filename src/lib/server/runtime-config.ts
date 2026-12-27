@@ -38,25 +38,6 @@ function addWarning(target: RuntimeConfigIssue[], key: string, message: string) 
 	target.push({ key, message });
 }
 
-function readBoolean(value: string | undefined, fallback = false): boolean {
-	if (!value) return fallback;
-
-	switch (value.trim().toLowerCase()) {
-		case '1':
-		case 'true':
-		case 'yes':
-		case 'on':
-			return true;
-		case '0':
-		case 'false':
-		case 'no':
-		case 'off':
-			return false;
-		default:
-			return fallback;
-	}
-}
-
 function isLikelyLocalhost(hostname: string): boolean {
 	return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0';
 }
@@ -68,20 +49,13 @@ function resolveRuntimeOriginFromValues(
 		return stripTrailingSlash(values.ORIGIN!.trim());
 	}
 
-	if (isBlank(values.RAILWAY_PUBLIC_DOMAIN)) {
-		return undefined;
-	}
-
-	const railwayPublicDomain = stripTrailingSlash(values.RAILWAY_PUBLIC_DOMAIN!.trim());
-	return /^https?:\/\//i.test(railwayPublicDomain)
-		? railwayPublicDomain
-		: `https://${railwayPublicDomain}`;
+	return undefined;
 }
 
 function validateOrigin(values: Record<string, string | undefined>): string | null {
 	const origin = resolveRuntimeOriginFromValues(values);
 	if (isBlank(origin)) {
-		return 'ORIGIN is required unless Railway provides RAILWAY_PUBLIC_DOMAIN.';
+		return 'ORIGIN is required.';
 	}
 
 	try {
@@ -101,15 +75,6 @@ function validateOrigin(values: Record<string, string | undefined>): string | nu
 function validateSecret(secret: string | undefined, key: string): string | null {
 	if (isBlank(secret)) return `${key} is required.`;
 	if (secret!.trim().length < 32) return `${key} must be at least 32 characters.`;
-	return null;
-}
-
-function validatePort(port: string | undefined, key: string): string | null {
-	if (isBlank(port)) return `${key} is required.`;
-	const parsed = Number.parseInt(port!, 10);
-	if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 65535) {
-		return `${key} must be a valid TCP port.`;
-	}
 	return null;
 }
 
@@ -156,34 +121,10 @@ function validateProductionRuntimeConfig(
 
 		const originIssue = validateOrigin(values);
 		if (originIssue) addInvalid(invalid, 'ORIGIN', originIssue);
-		if (isBlank(values.ORIGIN) && !isBlank(values.RAILWAY_PUBLIC_DOMAIN)) {
-			addWarning(
-				warnings,
-				'ORIGIN',
-				'Using Railway public domain as the runtime origin fallback. Set ORIGIN explicitly before switching to a custom domain or configuring OAuth callbacks.'
-			);
-		}
-
 		const authSecretIssue = validateSecret(values.BETTER_AUTH_SECRET, 'BETTER_AUTH_SECRET');
 		if (authSecretIssue) addInvalid(invalid, 'BETTER_AUTH_SECRET', authSecretIssue);
 
-		for (const key of [
-			'SMTP_HOST',
-			'SMTP_FROM',
-			'MEILISEARCH_HOST',
-			'MEILISEARCH_API_KEY',
-			'MINIO_ENDPOINT',
-			'MINIO_ACCESS_KEY',
-			'MINIO_SECRET_KEY',
-			'MINIO_BUCKET',
-			'REINDEX_SECRET',
-			'SOURCE_OPS_SECRET'
-		]) {
-			if (isBlank(values[key])) {
-				addMissing(missing, key, `${key} is required.`);
-			}
-		}
-
+		if (isBlank(values.EMAIL_FROM)) addMissing(missing, 'EMAIL_FROM', 'EMAIL_FROM is required.');
 		if (isBlank(values.PUBLIC_ASSET_BASE_URL)) {
 			addMissing(missing, 'PUBLIC_ASSET_BASE_URL', 'PUBLIC_ASSET_BASE_URL is required.');
 		} else {
@@ -195,29 +136,10 @@ function validateProductionRuntimeConfig(
 				addInvalid(invalid, 'PUBLIC_ASSET_BASE_URL', publicAssetBaseUrlIssue);
 			}
 		}
-
-		const smtpPortIssue = validatePort(values.SMTP_PORT, 'SMTP_PORT');
-		if (smtpPortIssue) addInvalid(invalid, 'SMTP_PORT', smtpPortIssue);
-
-		if (!readBoolean(values.SMTP_SECURE) && !readBoolean(values.SMTP_REQUIRE_TLS)) {
-			addWarning(
-				warnings,
-				'SMTP_SECURE',
-				'Production email should enable SMTPS (`SMTP_SECURE=true`) or STARTTLS (`SMTP_REQUIRE_TLS=true`).'
-			);
-		}
 	}
 
 	const logLevelIssue = validateLogLevel(values.LOG_LEVEL);
 	if (logLevelIssue) addInvalid(invalid, 'LOG_LEVEL', logLevelIssue);
-
-	if (isBlank(values.SENTRY_DSN) && isBlank(values.PUBLIC_SENTRY_DSN)) {
-		addWarning(
-			warnings,
-			'SENTRY_DSN',
-			'Sentry is not configured; production error tracking will rely on stdout and webhooks only.'
-		);
-	}
 
 	const googleClientIdConfigured = !isBlank(values.GOOGLE_CLIENT_ID);
 	const googleClientSecretConfigured = !isBlank(values.GOOGLE_CLIENT_SECRET);
@@ -240,7 +162,7 @@ function validateProductionRuntimeConfig(
 		addWarning(
 			warnings,
 			'PUBLIC_POSTHOG_KEY',
-			'PostHog is not configured; product analytics and session replay are disabled.'
+			'PostHog is not configured; product analytics is disabled.'
 		);
 	}
 

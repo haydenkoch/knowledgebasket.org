@@ -27,7 +27,6 @@
 />
 
 <LegalPage
-	eyebrow="Support"
 	title="Get support"
 	description="Use this page for general help with accounts, submissions, broken pages, and product questions. Privacy and legal requests have their own route below."
 >
@@ -52,14 +51,16 @@
 		<li>Your email address or account details, if the problem is tied to a sign-in.</li>
 		<li>The page URL or listing URL involved, if there is one.</li>
 		<li>A short description of what happened, what you expected, and what you need help with.</li>
-		<li>Screenshots or copied error text when available.</li>
+		<li>
+			Copied error text when available. Please leave out invite links and other people’s details.
+		</li>
 	</ul>
 
 	<h2>Privacy and data requests</h2>
 	<p>
 		For privacy rights, account deletion, data export, or correction and removal requests, use
 		<a href="/account/privacy">Privacy &amp; data</a> when signed in or visit
-		<a href="/privacy/requests">Privacy Requests</a>. You can also email
+		<a href="/privacy/requests">Privacy requests</a>. You can also email
 		<a href={`mailto:${legalConfig.privacyEmail}`}>{legalConfig.privacyEmail}</a> for privacy-specific
 		help.
 	</p>

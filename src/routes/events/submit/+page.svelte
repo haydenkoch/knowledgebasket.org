@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
@@ -17,19 +18,12 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Calendar } from '$lib/components/ui/calendar/index.js';
 	import { CalendarDate, getLocalTimeZone } from '@internationalized/date';
-	import {
-		eventTypeTags,
-		eventGeographyOptions,
-		eventAudienceOptions,
-		eventCostOptions,
-		placeholders,
-		suggestedOrganizations
-	} from '$lib/data/formSchema';
+	import { placeholders, suggestedOrganizations } from '$lib/data/formSchema';
 	import * as Command from '$lib/components/ui/command/index.js';
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import XIcon from '@lucide/svelte/icons/x';
 	import CalendarIcon from '@lucide/svelte/icons/calendar';
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 
 	/** Photon API feature (GeoJSON) */
 	type GeoFeature = {
@@ -40,7 +34,7 @@
 
 	function geoDisplayName(f: GeoFeature): string {
 		const p = f.properties;
-		const street = [p.street, p.housenumber].filter(Boolean).join(' ');
+		const street = [p.housenumber, p.street].filter(Boolean).join(' ');
 		const parts = [street, p.name, p.city, p.state].filter(Boolean);
 		return parts.length > 0 ? parts.join(', ') : String(p.name ?? '');
 	}
@@ -55,7 +49,7 @@
 
 	function geoStreetAddress(f: GeoFeature): string {
 		const p = f.properties;
-		const street = [p.street, p.housenumber].filter(Boolean).join(' ');
+		const street = [p.housenumber, p.street].filter(Boolean).join(' ');
 		return street || geoDisplayName(f);
 	}
 
@@ -75,13 +69,15 @@
 		error?: string;
 		values?: Record<string, string>;
 	} | null;
-	let { data } = $props();
+	let { data }: { data: import('./$types').PageData } = $props();
 	let form = $derived(
 		($page as unknown as { form?: FormResult }).form ??
 			(data as { form?: FormResult })?.form ??
 			null
 	);
 	let submitting = $state(false);
+	// Set when the request itself fails; the form stays on screen with everything typed.
+	let sendError = $state('');
 	let descriptionHtml = $state('');
 	let eventTypes = $state<string[]>([]);
 	let eventTypeOpen = $state(false);
@@ -144,13 +140,21 @@
 	let cityState = $state('');
 	let lat = $state<number | undefined>(undefined);
 	let lng = $state<number | undefined>(undefined);
+	// Typing over the text a map point came from makes the point wrong.
+	let pointFrom: 'address' | 'city' = 'address';
+	function clearPoint() {
+		lat = undefined;
+		lng = undefined;
+	}
 	let orgDropdownOpen = $state(false);
 	let addressDropdownOpen = $state(false);
 	let locationDropdownOpen = $state(false);
 	let addressSuggestions = $state<GeoFeature[]>([]);
-	let addressLoading = $state(false);
+	let addressSearch = $state('');
+	const addressLoading = $derived(addressSearch !== '' && addressSearch === address.trim());
 	let locationSuggestions = $state<GeoFeature[]>([]);
-	let locationLoading = $state(false);
+	let locationSearch = $state('');
+	const locationLoading = $derived(locationSearch !== '' && locationSearch === cityState.trim());
 	let orgWrapEl = $state<HTMLDivElement | undefined>(undefined);
 	let addressWrapEl = $state<HTMLDivElement | undefined>(undefined);
 	let locationWrapEl = $state<HTMLDivElement | undefined>(undefined);
@@ -182,42 +186,30 @@
 	let geoTimeout: ReturnType<typeof setTimeout> | undefined;
 	let addressGeoTimeout: ReturnType<typeof setTimeout> | undefined;
 
-	async function fetchGeoSuggestions(
-		query: string,
-		setResults: (f: GeoFeature[]) => void,
-		setLoading: (v: boolean) => void
-	) {
-		const q = query.trim();
-		if (q.length < 2) {
-			setResults([]);
-			return;
-		}
-		setLoading(true);
+	async function fetchGeoSuggestions(q: string): Promise<GeoFeature[]> {
 		try {
 			const res = await fetch(`/events/submit/geo?q=${encodeURIComponent(q)}&limit=12`);
 			const data = await res.json();
-			const features = (data.features ?? []) as GeoFeature[];
-			setResults(sortCaliforniaFirst(features));
+			return sortCaliforniaFirst((data.features ?? []) as GeoFeature[]);
 		} catch {
-			setResults([]);
-		} finally {
-			setLoading(false);
+			return [];
 		}
 	}
 
-	function fetchLocationSuggestions(query: string) {
-		fetchGeoSuggestions(
-			query,
-			(f) => (locationSuggestions = f),
-			(v) => (locationLoading = v)
-		);
+	// A slow answer to earlier text must not replace the matches for what the field says now.
+	async function fetchLocationSuggestions(q: string) {
+		locationSearch = q;
+		const matches = await fetchGeoSuggestions(q);
+		if (cityState.trim() !== q) return;
+		locationSuggestions = matches;
+		locationSearch = '';
 	}
-	function fetchAddressSuggestions(query: string) {
-		fetchGeoSuggestions(
-			query,
-			(f) => (addressSuggestions = f),
-			(v) => (addressLoading = v)
-		);
+	async function fetchAddressSuggestions(q: string) {
+		addressSearch = q;
+		const matches = await fetchGeoSuggestions(q);
+		if (address.trim() !== q) return;
+		addressSuggestions = matches;
+		addressSearch = '';
 	}
 
 	function scheduleGeoFetch() {
@@ -280,57 +272,66 @@
 	coil="events"
 	breadcrumbHref="/events"
 	breadcrumbLabel="Events"
-	pageTitle="Submit an Event"
-	pageDescription="List an Indigenous-led or Indigenous-serving event in the Knowledge Basket. All submissions are reviewed by IFS staff before publishing. Listings are free."
-	noticeLabel="Moderation Note"
-	noticeText="All submissions are reviewed within 3–5 business days. You'll receive an email when your event is approved or if IFS staff need more information."
+	pageTitle="Submit an event"
+	pageDescription="List an Indigenous-led or Indigenous-serving event in the Knowledge Basket."
 	success={successData}
 >
 	{#snippet footerContent()}
-		Submissions are reviewed within 3–5 business days. Listings are free. By submitting you agree to
-		the <a href="/terms" class="underline underline-offset-2">Terms of Service</a> and
-		<a href="/privacy" class="underline underline-offset-2">Privacy Policy</a>.
+		Listings are free. By submitting you agree to the <a
+			href={resolve('/terms')}
+			class="kb-text-link">Terms of Service</a
+		>
+		and
+		<a href={resolve('/privacy')} class="kb-text-link">Privacy Policy</a>.
 	{/snippet}
 	<form
 		method="POST"
-		action="?/default"
 		enctype="multipart/form-data"
-		aria-describedby={form?.error ? 'submit-error' : undefined}
-		use:enhance={() => {
+		aria-describedby={sendError || form?.error ? 'submit-error' : undefined}
+		use:enhance={({ cancel }) => {
+			if (submitting) return cancel();
 			trackSubmissionSubmitted('event');
 			submitting = true;
+			sendError = '';
 			return async ({ result, update }) => {
 				try {
+					if (result.type === 'error') {
+						sendError =
+							'We could not send this. Check your connection and try again. Nothing you typed has been lost.';
+						return;
+					}
 					if (result.type === 'success') {
 						trackSubmissionCompleted('event');
 						await update();
 						return;
 					}
-					if (result.type === 'failure') await update();
+					await update();
 				} finally {
 					submitting = false;
 				}
 			};
 		}}
 	>
-		{#if form?.error}
+		<!-- Lets the server refuse a submission whose session ended, instead of saving it without an owner. -->
+		{#if data.user}<input type="hidden" name="signed_in" value="1" />{/if}
+		{#if sendError || form?.error}
 			<div
 				id="submit-error"
 				role="alert"
 				aria-live="assertive"
 				class="mb-6 rounded-md border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive"
 			>
-				{form.error}
+				{sendError || form?.error}
 			</div>
 		{/if}
 
 		<!-- Event Information -->
 		<div class="space-y-5 border-b border-[var(--border)] py-8">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Event Information</h3>
+			<h2 class="kb-detail-heading">Event information</h2>
 
 			<Field.Field>
 				<Field.Label for="event_name"
-					>Event Name <span class="text-destructive">*</span></Field.Label
+					>Event name <span class="text-destructive">*</span></Field.Label
 				>
 				<Field.Content>
 					<Input
@@ -347,7 +348,7 @@
 
 			<Field.Field>
 				<Field.Label for="host_org"
-					>Hosting Organization / Entity <span class="text-destructive">*</span></Field.Label
+					>Hosting organization / entity <span class="text-destructive">*</span></Field.Label
 				>
 				<Field.Content>
 					<div class="relative" bind:this={orgWrapEl}>
@@ -392,51 +393,30 @@
 				</Field.Content>
 			</Field.Field>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="event_type"
-						>Event Type <span class="text-destructive">*</span></Field.Label
+						>Event type <span class="text-destructive">*</span></Field.Label
 					>
 					<Field.Content>
 						<input type="hidden" name="event_type" value={eventTypes.join(', ')} />
 						<Popover.Root bind:open={eventTypeOpen}>
 							<Popover.Trigger
 								id="event_type"
-								class="flex min-h-9 w-full items-start justify-between rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-								aria-label="Add event type tags"
+								data-slot="select-trigger"
+								data-placeholder={eventTypes.length ? undefined : ''}
+								class="flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-3 text-left text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
 							>
-								<div class="flex flex-wrap gap-1.5">
-									{#if eventTypes.length > 0}
-										{#each eventTypes as tag (tag)}
-											<span
-												class="inline-flex items-center gap-1 rounded bg-primary px-2 py-0.5 text-[11px] font-semibold tracking-wide text-primary-foreground uppercase"
-											>
-												{tag}
-												<button
-													type="button"
-													aria-label="Remove {tag}"
-													onclick={(e) => {
-														e.preventDefault();
-														e.stopPropagation();
-														removeEventType(tag);
-													}}
-													class="hover:opacity-70"><XIcon class="size-3" /></button
-												>
-											</span>
-										{/each}
-									{/if}
-									<span class="text-muted-foreground"
-										>{eventTypes.length ? 'Add another…' : 'Search to add types…'}</span
-									>
-								</div>
+								{eventTypes.length ? 'Add another type' : 'Choose types'}
+								<ChevronDownIcon class="size-4 opacity-50" />
 							</Popover.Trigger>
-							<Popover.Content class="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+							<Popover.Content class="w-[var(--bits-popover-anchor-width)] p-0" align="start">
 								<Command.Root>
 									<Command.Input placeholder="Search types…" />
 									<Command.List>
 										<Command.Empty>No type found.</Command.Empty>
 										<Command.Group>
-											{#each eventTypeTags as tag (tag)}
+											{#each data.eventTypes as tag (tag)}
 												<Command.Item value={tag} onSelect={() => toggleEventType(tag)}>
 													<span class:invisible={!eventTypes.includes(tag)}>
 														<CheckIcon class="size-4 shrink-0" />
@@ -449,6 +429,24 @@
 								</Command.Root>
 							</Popover.Content>
 						</Popover.Root>
+						{#if eventTypes.length > 0}
+							<div class="mt-1 flex flex-wrap gap-1.5">
+								{#each eventTypes as tag (tag)}
+									<span
+										class="inline-flex items-center gap-1 rounded border border-[var(--rule)] bg-card py-0.5 pr-1 pl-2 text-sm font-medium text-[var(--navy)]"
+									>
+										{tag}
+										<button
+											type="button"
+											aria-label="Remove {tag}"
+											onclick={() => removeEventType(tag)}
+											class="inline-flex size-6 items-center justify-center rounded-sm hover:bg-muted"
+											><XIcon class="size-3.5" /></button
+										>
+									</span>
+								{/each}
+							</div>
+						{/if}
 					</Field.Content>
 					<Field.Description>Select one or more; e.g. Powwow, Big Time.</Field.Description>
 				</Field.Field>
@@ -461,11 +459,10 @@
 						<input type="hidden" name="geography" value={geography} />
 						<Select.Root type="single" bind:value={geography}>
 							<Select.Trigger class="w-full">
-								{eventGeographyOptions.find((o) => o.value === geography)?.label ??
-									'Choose geography'}
+								{data.regionOptions.find((o) => o.value === geography)?.label ?? 'Choose geography'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each eventGeographyOptions as opt}
+								{#each data.regionOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -474,19 +471,19 @@
 				</Field.Field>
 			</div>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="audience"
-						>Primary Audience <span class="text-destructive">*</span></Field.Label
+						>Primary audience <span class="text-destructive">*</span></Field.Label
 					>
 					<Field.Content>
 						<input type="hidden" name="audience" value={audience} />
 						<Select.Root type="single" bind:value={audience}>
 							<Select.Trigger class="w-full">
-								{eventAudienceOptions.find((o) => o.value === audience)?.label ?? 'Choose audience'}
+								{data.audienceOptions.find((o) => o.value === audience)?.label ?? 'Choose audience'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each eventAudienceOptions as opt}
+								{#each data.audienceOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -500,10 +497,10 @@
 						<input type="hidden" name="cost" value={cost} />
 						<Select.Root type="single" bind:value={cost}>
 							<Select.Trigger class="w-full">
-								{eventCostOptions.find((o) => o.value === cost)?.label ?? 'Choose cost'}
+								{data.costOptions.find((o) => o.value === cost)?.label ?? 'Choose cost'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each eventCostOptions as opt}
+								{#each data.costOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -511,7 +508,7 @@
 					</Field.Content>
 				</Field.Field>
 			</div>
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="price_min">Lowest advertised price</Field.Label>
 					<Field.Content>
@@ -547,7 +544,7 @@
 
 			<Field.Field>
 				<Field.Label for="description"
-					>Event Description <span class="text-destructive">*</span></Field.Label
+					>Event description <span class="text-destructive">*</span></Field.Label
 				>
 				<Field.Content>
 					<RichTextEditor
@@ -564,36 +561,42 @@
 
 		<!-- Date, Time & Location -->
 		<div class="space-y-5 border-b border-[var(--border)] py-8">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Date, Time &amp; Location</h3>
+			<h2 class="kb-detail-heading">Date, time &amp; location</h2>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="start_date"
-						>Start Date <span class="text-destructive">*</span></Field.Label
+						>Start date <span class="text-destructive">*</span></Field.Label
 					>
 					<Field.Content>
 						<input type="hidden" name="start_date" value={startDateStr} />
 						<Popover.Root>
 							<Popover.Trigger id="start_date" class="w-full">
-								<Button variant="outline" class="w-full justify-start font-normal">
-									<CalendarIcon class="mr-2 size-4 text-muted-foreground" />
-									{startDate
-										? startDate.toDate(getLocalTimeZone()).toLocaleDateString('en-US', {
-												month: '2-digit',
-												day: '2-digit',
-												year: 'numeric'
-											})
-										: 'MM/DD/YYYY'}
-								</Button>
+								{#snippet child({ props })}<Button
+										{...props}
+										variant="outline"
+										class="w-full justify-start border-input bg-card font-normal {startDate
+											? ''
+											: 'text-[var(--color-obsidian-500)]'}"
+									>
+										<CalendarIcon class="size-4 text-muted-foreground" />
+										{startDate
+											? startDate.toDate(getLocalTimeZone()).toLocaleDateString('en-US', {
+													month: '2-digit',
+													day: '2-digit',
+													year: 'numeric'
+												})
+											: 'Choose a date'}
+									</Button>{/snippet}
 							</Popover.Trigger>
-							<Popover.Content class="w-auto overflow-hidden p-0" align="start">
+							<Popover.Content class="w-auto p-0" align="start">
 								<Calendar type="single" bind:value={startDate} captionLayout="dropdown" />
 							</Popover.Content>
 						</Popover.Root>
 						{#if startDate}
 							<button
 								type="button"
-								class="mt-1 text-xs text-muted-foreground hover:text-foreground"
+								class="mt-1 self-start text-sm font-semibold text-link hover:text-primary"
 								onclick={() => (startDate = undefined)}>Clear</button
 							>
 						{/if}
@@ -601,30 +604,36 @@
 				</Field.Field>
 
 				<Field.Field>
-					<Field.Label for="end_date">End Date</Field.Label>
+					<Field.Label for="end_date">End date</Field.Label>
 					<Field.Content>
 						<input type="hidden" name="end_date" value={endDateStr} />
 						<Popover.Root>
 							<Popover.Trigger id="end_date" class="w-full">
-								<Button variant="outline" class="w-full justify-start font-normal">
-									<CalendarIcon class="mr-2 size-4 text-muted-foreground" />
-									{endDate
-										? endDate.toDate(getLocalTimeZone()).toLocaleDateString('en-US', {
-												month: '2-digit',
-												day: '2-digit',
-												year: 'numeric'
-											})
-										: 'MM/DD/YYYY'}
-								</Button>
+								{#snippet child({ props })}<Button
+										{...props}
+										variant="outline"
+										class="w-full justify-start border-input bg-card font-normal {endDate
+											? ''
+											: 'text-[var(--color-obsidian-500)]'}"
+									>
+										<CalendarIcon class="size-4 text-muted-foreground" />
+										{endDate
+											? endDate.toDate(getLocalTimeZone()).toLocaleDateString('en-US', {
+													month: '2-digit',
+													day: '2-digit',
+													year: 'numeric'
+												})
+											: 'Choose a date'}
+									</Button>{/snippet}
 							</Popover.Trigger>
-							<Popover.Content class="w-auto overflow-hidden p-0" align="start">
+							<Popover.Content class="w-auto p-0" align="start">
 								<Calendar type="single" bind:value={endDate} captionLayout="dropdown" />
 							</Popover.Content>
 						</Popover.Root>
 						{#if endDate}
 							<button
 								type="button"
-								class="mt-1 text-xs text-muted-foreground hover:text-foreground"
+								class="mt-1 self-start text-sm font-semibold text-link hover:text-primary"
 								onclick={() => (endDate = undefined)}>Clear</button
 							>
 						{/if}
@@ -634,7 +643,7 @@
 			</div>
 
 			<Field.Field>
-				<Field.Label for="venue">Venue Name</Field.Label>
+				<Field.Label for="venue">Venue name</Field.Label>
 				<Field.Content>
 					<Input
 						id="venue"
@@ -658,7 +667,10 @@
 							bind:value={address}
 							placeholder="e.g. 123 Main St"
 							onfocus={() => (addressDropdownOpen = true)}
-							oninput={() => scheduleAddressGeoFetch()}
+							oninput={() => {
+								if (pointFrom === 'address') clearPoint();
+								scheduleAddressGeoFetch();
+							}}
 							autocomplete="off"
 							class="w-full"
 						/>
@@ -688,6 +700,7 @@
 												lng = coords[0];
 												lat = coords[1];
 											}
+											pointFrom = 'address';
 											addressDropdownOpen = false;
 										}}>{geoDisplayName(f)}</button
 									>
@@ -703,7 +716,7 @@
 					</div>
 				</Field.Content>
 				<Field.Description
-					>Optional. Start typing to search; selecting fills address and City, State for map view.</Field.Description
+					>Optional. Start typing and choose a match to fill in the address and city.</Field.Description
 				>
 			</Field.Field>
 
@@ -723,7 +736,10 @@
 							bind:value={cityState}
 							placeholder={placeholders.locationCityState}
 							onfocus={() => (locationDropdownOpen = true)}
-							oninput={() => scheduleGeoFetch()}
+							oninput={() => {
+								clearPoint();
+								scheduleGeoFetch();
+							}}
 							autocomplete="off"
 							aria-describedby="city_state_help"
 							class="w-full"
@@ -753,6 +769,7 @@
 												lng = coords[0];
 												lat = coords[1];
 											}
+											pointFrom = 'city';
 											locationDropdownOpen = false;
 										}}>{geoDisplayName(f)}</button
 									>
@@ -767,14 +784,12 @@
 						{/if}
 					</div>
 				</Field.Content>
-				<Field.Description
-					>Start typing to search for a place; select one for map view.</Field.Description
-				>
+				<Field.Description>Choose a match so the event appears on the map.</Field.Description>
 			</Field.Field>
 
 			<Field.Field>
 				<Field.Label for="event_url"
-					>Event Link / Registration URL <span class="text-destructive">*</span></Field.Label
+					>Event link / registration URL <span class="text-destructive">*</span></Field.Label
 				>
 				<Field.Content>
 					<Input
@@ -793,22 +808,20 @@
 
 		<!-- Event Image -->
 		<div class="space-y-5 border-b border-[var(--border)] py-8">
-			<h3 class="font-serif text-lg font-semibold text-foreground">
-				Event Image <span class="text-sm font-normal text-muted-foreground">(Optional)</span>
-			</h3>
+			<h2 class="kb-detail-heading">Event image (optional)</h2>
 			<KbFileDropzone name="image" label="Drop a flyer or image here or click to upload" />
-			<p class="text-xs text-muted-foreground">
+			<p class="text-sm text-[var(--mid)]">
 				Uploaded files may be stored and reviewed by staff as part of moderation and publishing.
 			</p>
 		</div>
 
 		<!-- Contact Information -->
-		<div class="-mx-4 mt-2 space-y-5 rounded-lg bg-muted/40 px-4 py-8 sm:-mx-6 sm:px-6">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Your Contact Information</h3>
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+		<div class="space-y-5 py-8">
+			<h2 class="kb-detail-heading">Your contact information</h2>
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="contact_name"
-						>Your Name <span class="text-destructive">*</span></Field.Label
+						>Your name <span class="text-destructive">*</span></Field.Label
 					>
 					<Field.Content>
 						<Input
@@ -823,7 +836,7 @@
 					</Field.Content>
 				</Field.Field>
 				<Field.Field>
-					<Field.Label for="email">Your Email <span class="text-destructive">*</span></Field.Label>
+					<Field.Label for="email">Your email <span class="text-destructive">*</span></Field.Label>
 					<Field.Content>
 						<Input
 							id="email"
@@ -837,7 +850,7 @@
 					</Field.Content>
 				</Field.Field>
 			</div>
-			<p class="text-xs text-muted-foreground">
+			<p class="text-sm text-[var(--mid)]">
 				Used for moderation and follow-up about this submission. Contact details are not published
 				unless they become part of the approved listing.
 			</p>

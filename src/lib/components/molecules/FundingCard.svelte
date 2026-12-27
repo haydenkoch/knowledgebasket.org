@@ -1,16 +1,16 @@
 <script lang="ts">
-	import type { FundingItem } from '$lib/data/kb';
+	import type { ListingCard } from '$lib/server/listing-cards';
 	import { formatDisplayValue } from '$lib/utils/display.js';
-	import { stripHtml } from '$lib/utils/format';
-	import { getPlaceholderImage } from '$lib/data/placeholders';
+	import { deadlineDaysLeft, isDeadlinePast } from '$lib/utils/deadline';
+	import { excerptText, money } from '$lib/utils/format';
+	import { resolve } from '$app/paths';
 
-	let { item, index = 0 }: { item: FundingItem; index?: number } = $props();
+	let { item }: { item: ListingCard<'funding'> } = $props();
 
-	const href = $derived(`/funding/${item.slug ?? item.id}`);
-	const plainDesc = $derived(item.description ? stripHtml(String(item.description)) : '');
-	const mediaClass = $derived(
-		'relative flex h-[148px] items-center justify-center overflow-hidden bg-[var(--color-lakebed-950,#10181e)]'
+	const amountLabel = $derived(
+		item.amountDescription?.trim() || money(item.amountMin, item.amountMax)
 	);
+	const plainDesc = $derived(item.description ? excerptText(String(item.description)) : '');
 	const applicationStatusLabel = $derived(
 		item.applicationStatus
 			? formatDisplayValue(item.applicationStatus, { key: 'applicationStatus' })
@@ -22,75 +22,61 @@
 	const deadlineLabel = $derived(
 		item.deadline ? formatDisplayValue(item.deadline, { key: 'deadline' }) : null
 	);
+	const isRolling = $derived(/rolling|ongoing/i.test(item.applicationStatus ?? ''));
+	const deadlinePast = $derived(isDeadlinePast(item.deadline));
+	const closingSoonLabel = $derived.by(() => {
+		if (isRolling || item.applicationStatus === 'closed' || !item.deadline) return null;
+		const parsed = new Date(item.deadline);
+		const days = deadlineDaysLeft(parsed);
+		if (days == null || days > 14) return null;
+		if (days === 0) return 'Closes today';
+		if (days === 1) return 'Closes tomorrow';
+		return `${days} days left`;
+	});
 </script>
 
 <a
-	{href}
-	class="flex cursor-pointer flex-col overflow-hidden rounded-lg border border-[var(--rule)] bg-white no-underline shadow-[var(--sh)] transition-[transform,box-shadow] duration-150 hover:-translate-y-[3px] hover:no-underline hover:shadow-[var(--shh)]"
-	style="animation-delay: {index * 40}ms"
+	href={resolve('/funding/[slug]', { slug: item.slug ?? item.id })}
+	class="kb-listing flex h-full flex-col overflow-hidden"
 >
-	<div class={mediaClass}>
-		{#if item.imageUrl}
-			<img
-				src={item.imageUrl}
-				alt=""
-				aria-hidden="true"
-				class="absolute inset-0 h-full w-full scale-110 object-cover blur-lg brightness-50 saturate-125"
-				loading="lazy"
-			/>
-			<img
-				src={item.imageUrl}
-				alt={item.funderName ? `${item.funderName} logo` : item.title}
-				class="relative h-full w-full object-contain p-5 drop-shadow-[0_4px_14px_rgba(0,0,0,0.35)]"
-				loading="lazy"
-			/>
-		{:else}
-			<img
-				src={getPlaceholderImage(index)}
-				alt=""
-				class="h-full w-full object-cover"
-				loading="lazy"
-			/>
-		{/if}
-		{#if applicationStatusLabel}
-			<span
-				class="absolute bottom-2 left-3 rounded bg-black/30 px-2 py-0.5 text-[11px] font-bold tracking-[0.05em] text-white/90 uppercase backdrop-blur-sm"
-				>{applicationStatusLabel}</span
-			>
-		{/if}
-	</div>
-	<div class="flex min-h-0 flex-1 flex-col p-4">
-		<div class="mb-1.5 flex flex-wrap gap-1">
-			{#if fundingTypeLabel}
-				<span
-					class="rounded bg-[var(--muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--muted-foreground)]"
-					>{fundingTypeLabel}</span
-				>
+	{#if item.imageUrl}
+		<img
+			src={item.imageUrl}
+			alt=""
+			class="h-28 w-full border-b border-[var(--rule)] bg-white object-contain p-4"
+			loading="lazy"
+		/>
+	{/if}
+	<div class="flex min-h-0 flex-1 flex-col p-5">
+		<div class="kb-listing__facts mb-2">
+			{#if applicationStatusLabel}
+				<span class="font-semibold text-[var(--gold)]">{applicationStatusLabel}</span>
+			{/if}
+			{#if fundingTypeLabel}<span>{fundingTypeLabel}</span>{/if}
+			{#if closingSoonLabel}
+				<span class="kb-listing__tag kb-listing__tag--soon">{closingSoonLabel}</span>
 			{/if}
 		</div>
-		<h3 class="mb-1 font-serif text-base leading-[1.35] font-semibold text-[var(--dark)]">
-			{item.title}
-		</h3>
-		{#if item.amountDescription}
-			<p class="mb-1 font-sans text-xs text-[var(--muted-foreground)]">{item.amountDescription}</p>
-		{/if}
+		<h3 class="kb-listing__title">{item.title}</h3>
 		{#if item.funderName}
-			<p class="mb-1 font-sans text-xs text-[var(--muted-foreground)]">{item.funderName}</p>
-		{/if}
-		{#if deadlineLabel}
-			<p class="mb-1 font-sans text-xs text-[var(--muted-foreground)]">Deadline: {deadlineLabel}</p>
+			<p class="kb-listing__meta mt-2">{item.funderName}</p>
 		{/if}
 		{#if plainDesc}
-			<p
-				class="mb-3 line-clamp-3 overflow-hidden text-[13px] leading-[1.5] text-[var(--mid)]"
-				style="max-height: calc(1.5em * 3);"
-			>
-				{plainDesc}
-			</p>
+			<p class="kb-listing__excerpt mt-3">{plainDesc}</p>
 		{/if}
-		<span
-			class="mt-auto block flex-none rounded-[var(--radius)] bg-[var(--gold)] py-2 text-center font-sans text-[13px] font-bold tracking-[0.03em] text-white no-underline transition-[filter] duration-150 hover:brightness-110"
-			>View Opportunity</span
-		>
+		{#if amountLabel || deadlineLabel}
+			<div class="mt-auto pt-4">
+				{#if amountLabel}
+					<p class="line-clamp-2 text-base leading-snug font-semibold text-[var(--gold)]">
+						{amountLabel}
+					</p>
+				{/if}
+				{#if deadlineLabel}
+					<p class="mt-1 text-sm text-[var(--foreground)]">
+						{isRolling && deadlinePast ? 'Last round' : 'Deadline'}: {deadlineLabel}
+					</p>
+				{/if}
+			</div>
+		{/if}
 	</div>
 </a>

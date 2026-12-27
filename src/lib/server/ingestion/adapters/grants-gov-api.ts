@@ -1,5 +1,12 @@
 import { normalizeUrl } from '../dedupe';
-import { fetchJson, parseDateLike, parseNumberLike, selectSourceUrl, splitTags } from '../shared';
+import {
+	fetchJson,
+	parseDateLike,
+	parseNumberLike,
+	selectSourceUrl,
+	sha256,
+	splitTags
+} from '../shared';
 import type {
 	AdapterConfig,
 	ConfigValidationResult,
@@ -62,7 +69,7 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 			httpStatusCode: lastFetch?.httpStatusCode ?? 200,
 			responseTimeMs: lastFetch?.responseTimeMs ?? 0,
 			rawContent,
-			contentHash: lastFetch?.contentHash ?? null,
+			contentHash: sha256(rawContent),
 			contentSizeBytes: Buffer.byteLength(rawContent, 'utf8'),
 			errorMessage: null,
 			errorCategory: null,
@@ -79,8 +86,8 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 				)
 				.map((entry) => ({
 					fields: entry,
-					sourceItemId: readString(entry.opportunityNumber) ?? readString(entry.id) ?? null,
-					sourceItemUrl: normalizeUrl(readString(entry.opportunityLink) ?? readString(entry.url))
+					sourceItemId: readString(entry.opportunityNumber) ?? readId(entry.id),
+					sourceItemUrl: normalizeUrl(opportunityUrl(entry))
 				}));
 			return { success: true, items, totalFound: items.length, errors: [] };
 		} catch (error) {
@@ -105,19 +112,21 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 		items.forEach((item, index) => {
 			try {
 				const fields = item.fields;
+				// search2 hits name their fields title, number, agency and agencyCode;
+				// older payloads use opportunityTitle, opportunityNumber and agencyName.
+				const agency = readString(fields.agencyName) ?? readString(fields.agency);
+				const link = normalizeUrl(opportunityUrl(fields));
+				const closeDate = parseDateLike(fields.closeDate);
 				records.push({
 					coil: 'funding',
 					title:
 						readString(fields.opportunityTitle) ??
 						readString(fields.synopsisTitle) ??
+						readString(fields.title) ??
 						'Untitled funding',
 					description: readString(fields.synopsis) ?? readString(fields.description),
-					url: normalizeUrl(
-						readString(fields.opportunityLink) ??
-							readString(fields.opportunityUrl) ??
-							readString(fields.url)
-					),
-					organization_name: readString(fields.agencyName),
+					url: link,
+					organization_name: agency,
 					organization_id: null,
 					tags: splitTags(fields.categoryExplanation),
 					region: 'US',
@@ -126,19 +135,15 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 					amount_min: parseNumberLike(fields.awardFloor),
 					amount_max: parseNumberLike(fields.awardCeiling),
 					amount_description: readString(fields.estimatedFunding),
-					deadline: parseDateLike(fields.closeDate),
-					is_rolling: !parseDateLike(fields.closeDate),
+					deadline: closeDate,
+					is_rolling: !closeDate,
 					eligibility: readString(fields.eligibleApplicants),
-					funder_name: readString(fields.agencyName),
+					funder_name: agency,
 					funder_url: normalizeUrl(readString(fields.agencyUrl)),
-					application_url: normalizeUrl(
-						readString(fields.opportunityLink) ?? readString(fields.url)
-					),
-					opportunity_number: readString(fields.opportunityNumber),
-					cfda_number: readString(fields.cfdaNumber),
-					status: readString(fields.oppStatus)?.toLowerCase().includes('forecast')
-						? 'upcoming'
-						: 'open'
+					application_url: link,
+					opportunity_number: readString(fields.opportunityNumber) ?? readString(fields.number),
+					cfda_number: readString(fields.cfdaNumber) ?? readStringList(fields.cfdaList),
+					status: opportunityStatus(fields.oppStatus)
 				});
 			} catch (error) {
 				errors.push({
@@ -168,6 +173,36 @@ function getPath(data: unknown, path: string) {
 		if (!current || typeof current !== 'object') return undefined;
 		return (current as Record<string, unknown>)[segment];
 	}, data);
+}
+
+/** The listing's own link, or its Grants.gov detail page when a search2 hit has only an id. */
+function opportunityStatus(value: unknown): NormalizedFunding['status'] {
+	const status = readString(value)?.toLowerCase() ?? '';
+	if (status.includes('forecast')) return 'upcoming';
+	// A closed or archived opportunity no longer takes applications.
+	if (status.includes('closed') || status.includes('archived')) return 'closed';
+	return 'open';
+}
+
+function opportunityUrl(fields: Record<string, unknown>): string | null {
+	const link =
+		readString(fields.opportunityLink) ??
+		readString(fields.opportunityUrl) ??
+		readString(fields.url);
+	if (link) return link;
+	const id = readId(fields.id);
+	return id ? `https://www.grants.gov/search-results-detail/${encodeURIComponent(id)}` : null;
+}
+
+function readId(value: unknown): string | null {
+	if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+	return readString(value);
+}
+
+function readStringList(value: unknown): string | null {
+	if (!Array.isArray(value)) return readString(value);
+	const parts = value.map(readString).filter((part): part is string => Boolean(part));
+	return parts.length > 0 ? parts.join(', ') : null;
 }
 
 function readString(value: unknown): string | null {

@@ -1,9 +1,13 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
 import { fail } from '@sveltejs/kit';
+import { isAbsoluteHttpUrl } from '$lib/config/public-assets';
 import type { Actions } from './$types';
 import { createJob } from '$lib/server/jobs';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
-import { uploadImage } from '$lib/server/upload';
+import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_SIZE, uploadImage } from '$lib/server/upload';
 import { buildSubmissionAdminNotes, parseDateInput } from '$lib/server/submission-notes';
+
+export const load = async () => ({ choices: listingChoices('jobs', await getAllOptions()) });
 
 type JobSubmitDeps = {
 	createJob: (data: Parameters<typeof createJob>[0]) => Promise<unknown>;
@@ -14,12 +18,6 @@ export function _createJobSubmitActions(deps: JobSubmitDeps = { createJob, uploa
 	return {
 		default: async (event) => {
 			const rateLimit = consumeRateLimit(event, RATE_LIMIT_POLICIES.publicSubmit, '/jobs/submit');
-			if (!rateLimit.allowed) {
-				return fail(429, {
-					error: `Too many submissions. Please wait ${rateLimit.retryAfterSeconds} seconds and try again.`
-				});
-			}
-
 			const { request, locals } = event;
 			const formData = await request.formData();
 			const job_title = formData.get('job_title')?.toString().trim() ?? '';
@@ -62,6 +60,23 @@ export function _createJobSubmitActions(deps: JobSubmitDeps = { createJob, uploa
 				contact_phone
 			};
 
+			if (!rateLimit.allowed) {
+				return fail(429, {
+					error: `Too many submissions. Please wait ${rateLimit.retryAfterSeconds} seconds and try again.`,
+					values
+				});
+			}
+
+			// The form was opened signed in but the session has since ended. Saving
+			// now would detach the submission from the account that wrote it.
+			if (formData.get('signed_in') && !locals.user) {
+				return fail(401, {
+					error:
+						'You were signed out before this was sent, so it has not been submitted. Sign in again in another tab, then press Submit. Nothing you typed has been lost.',
+					values
+				});
+			}
+
 			if (
 				!job_title ||
 				!employer ||
@@ -79,9 +94,33 @@ export function _createJobSubmitActions(deps: JobSubmitDeps = { createJob, uploa
 				});
 			}
 
+			if (!isAbsoluteHttpUrl(apply_url)) {
+				return fail(400, {
+					error: 'Apply URL must be a full link starting with http:// or https://.',
+					values
+				});
+			}
+
 			let imageUrl: string | null = null;
 			if (image instanceof File && image.size > 0) {
-				imageUrl = await deps.uploadImage(image, 'jobs');
+				try {
+					imageUrl = await deps.uploadImage(image, 'jobs');
+				} catch (error) {
+					// Only blame the file when the file is the problem.
+					if (image.size > MAX_IMAGE_SIZE || !ALLOWED_IMAGE_TYPES.includes(image.type)) {
+						return fail(400, {
+							error:
+								'Image upload failed. Choose a JPG, PNG or WebP up to 5 MB, or submit without it.',
+							values
+						});
+					}
+					console.error('[jobs/submit] image upload failed', error);
+					return fail(500, {
+						error:
+							'The image could not be uploaded. Try again, or submit without it. If it keeps failing, save the image again as a JPG, PNG or WebP.',
+						values
+					});
+				}
 			}
 
 			await deps.createJob({

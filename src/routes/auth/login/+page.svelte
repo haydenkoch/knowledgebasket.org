@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { trackAuthPageViewed, trackAuthSubmitted } from '$lib/insights/events';
 	import * as Card from '$lib/components/ui/card/index.js';
@@ -15,21 +16,25 @@
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	let submitting = $state(false);
 
+	// Back to a page that needs signing in shows this one under that page's address, where the
+	// form has nothing to post to. Loading the address again comes here properly, and returns there.
+	afterNavigate(() => {
+		if (location.pathname !== '/auth/login') location.reload();
+	});
+
 	onMount(() => {
 		trackAuthPageViewed('login', Boolean(data.redirect));
 	});
 </script>
 
 <svelte:head>
-	<title>Sign In — Knowledge Basket</title>
+	<title>Sign in | Knowledge Basket</title>
+	<meta name="description" content="Sign in to your Knowledge Basket account." />
 </svelte:head>
 
 <Card.Root class="auth-card">
 	<Card.Header class="auth-card__header">
 		<h1 class="auth-card__title">Sign in</h1>
-		<Card.Description class="auth-card__description">
-			Welcome back to the community
-		</Card.Description>
 	</Card.Header>
 
 	<Card.Content class="auth-card__content">
@@ -45,6 +50,15 @@
 				<Alert.Title>Email verified</Alert.Title>
 				<Alert.Description>Your account is active. You can now sign in.</Alert.Description>
 			</Alert.Root>
+		{:else if data.message === 'link-failed' && !form?.message}
+			<Alert.Root variant="destructive" class="mb-5">
+				<TriangleAlert />
+				<Alert.Title>This link no longer works</Alert.Title>
+				<Alert.Description>
+					It may have expired. Sign in, and if your email still needs confirming, you can send a new
+					link.
+				</Alert.Description>
+			</Alert.Root>
 		{/if}
 
 		{#if data.googleError}
@@ -59,7 +73,16 @@
 			<Alert.Root variant="destructive" class="mb-5">
 				<TriangleAlert />
 				<Alert.Title>Sign in failed</Alert.Title>
-				<Alert.Description>{form.message}</Alert.Description>
+				<Alert.Description>
+					{form.message}
+					{#if 'unverified' in form && form.email}
+						<a
+							class="font-semibold text-link hover:text-primary"
+							href="/auth/verify-email?email={encodeURIComponent(form.email)}"
+							>Send the link again</a
+						>
+					{/if}
+				</Alert.Description>
 			</Alert.Root>
 		{/if}
 
@@ -110,8 +133,11 @@
 			use:enhance={() => {
 				trackAuthSubmitted('login', 'password');
 				submitting = true;
-				return async ({ update }) => {
+				return async ({ result, update }) => {
 					submitting = false;
+					// Back must not return here: this page would show the next one under its own address.
+					if (result.type === 'redirect')
+						return goto(result.location, { replaceState: true, invalidateAll: true });
 					await update();
 				};
 			}}
@@ -138,7 +164,7 @@
 			<div class="auth-field">
 				<div class="auth-field__row">
 					<Label for="password">Password</Label>
-					<a href="/auth/forgot-password" class="auth-link auth-link--small">Forgot password?</a>
+					<a href="/auth/forgot-password" class="auth-link">Forgot password?</a>
 				</div>
 				<Input
 					id="password"
@@ -153,7 +179,7 @@
 
 			<Button type="submit" disabled={submitting} class="auth-submit">
 				{#if submitting}
-					<Loader2 size={14} class="mr-1.5 animate-spin" />
+					<Loader2 class="animate-spin" />
 					Signing in…
 				{:else}
 					Sign in
@@ -169,165 +195,3 @@
 		</p>
 	</Card.Footer>
 </Card.Root>
-
-<style>
-	:global(.auth-card) {
-		border-color: var(--color-granite-200);
-		box-shadow:
-			0 1px 3px rgba(0, 0, 0, 0.06),
-			0 4px 16px rgba(0, 0, 0, 0.06);
-	}
-
-	:global(.auth-card__header) {
-		padding-bottom: 8px;
-	}
-
-	:global(.auth-card__title) {
-		font-family: var(--font-sans) !important;
-		font-size: 22px !important;
-		font-weight: 700 !important;
-		letter-spacing: 0.02em !important;
-		color: var(--color-lakebed-950) !important;
-		text-transform: uppercase !important;
-	}
-
-	:global(.auth-card__description) {
-		font-family: var(--font-serif) !important;
-		font-size: 14px !important;
-		color: var(--color-obsidian-600) !important;
-		font-style: italic !important;
-	}
-
-	:global(.auth-card__content) {
-		padding-top: 8px !important;
-	}
-
-	.auth-form {
-		display: flex;
-		flex-direction: column;
-		gap: 16px;
-	}
-
-	.auth-google-form {
-		margin-bottom: 18px;
-	}
-
-	:global(.auth-google-button) {
-		width: 100% !important;
-		display: inline-flex !important;
-		align-items: center !important;
-		justify-content: center !important;
-		gap: 10px !important;
-		font-family: var(--font-sans) !important;
-		font-size: 12px !important;
-		font-weight: 600 !important;
-		letter-spacing: 0.03em !important;
-		text-transform: uppercase !important;
-	}
-
-	.auth-google-mark {
-		display: inline-flex;
-		width: 16px;
-		height: 16px;
-	}
-
-	.auth-google-mark svg {
-		display: block;
-		width: 100%;
-		height: 100%;
-	}
-
-	.auth-divider {
-		position: relative;
-		margin: 0 0 18px;
-		text-align: center;
-	}
-
-	.auth-divider::before {
-		content: '';
-		position: absolute;
-		inset-inline: 0;
-		top: 50%;
-		border-top: 1px solid var(--color-granite-200);
-	}
-
-	.auth-divider span {
-		position: relative;
-		display: inline-block;
-		padding: 0 10px;
-		background: var(--background);
-		font-family: var(--font-sans);
-		font-size: 10px;
-		font-weight: 700;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		color: var(--color-obsidian-500);
-	}
-
-	.auth-field {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-
-	.auth-field__row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-	}
-
-	:global(.auth-input) {
-		height: 40px !important;
-	}
-
-	:global(.auth-submit) {
-		width: 100% !important;
-		margin-top: 4px !important;
-		background: var(--color-lakebed-950) !important;
-		color: var(--color-alpine-snow-50) !important;
-		font-family: var(--font-sans) !important;
-		font-weight: 600 !important;
-		letter-spacing: 0.04em !important;
-		text-transform: uppercase !important;
-		font-size: 12px !important;
-	}
-
-	:global(.auth-submit:hover:not(:disabled)) {
-		background: var(--color-lakebed-800) !important;
-	}
-
-	:global(.auth-card__footer) {
-		border-top: 1px solid var(--color-granite-100) !important;
-		padding-top: 16px !important;
-	}
-
-	.auth-footer-text {
-		font-family: var(--font-serif);
-		font-size: 13px;
-		color: var(--color-obsidian-600);
-		margin: 0;
-	}
-
-	.auth-link {
-		color: var(--color-lakebed-700);
-		text-decoration: none;
-		font-weight: 500;
-	}
-
-	.auth-link:hover {
-		text-decoration: underline;
-	}
-
-	.auth-link--small {
-		font-family: var(--font-sans);
-		font-size: 11px;
-		font-weight: 600;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: var(--color-obsidian-500);
-	}
-
-	.auth-link--small:hover {
-		color: var(--color-lakebed-700);
-	}
-</style>

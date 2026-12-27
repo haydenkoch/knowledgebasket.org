@@ -10,7 +10,7 @@
 	import type { GeoValue } from '$lib/components/molecules/LocationRadiusControl.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { buildOgImagePath } from '$lib/seo/metadata';
-	import MapPinIcon from '@lucide/svelte/icons/map-pin';
+	import { formatDisplayValue } from '$lib/utils/display.js';
 
 	type PaginationToken =
 		| { key: string; type: 'page'; value: number }
@@ -34,7 +34,6 @@
 	const pagination = $derived(data.pagination);
 	const mapPoints = $derived(data.mapPoints ?? []);
 	const mapboxToken = $derived((data.mapboxToken ?? null) as string | null);
-	const ipGeo = $derived(data.ipGeo ?? null);
 
 	// Current visible map bounds, emitted by ListLocationMap on moveend.
 	// When set (and the map is active), this drives a client-side filter
@@ -115,76 +114,6 @@
 				}
 			: null
 	);
-	const initialCenter = $derived(
-		ipGeo ? { lat: ipGeo.lat, lng: ipGeo.lng, place: ipGeo.place } : null
-	);
-
-	const BROWSER_GEO_KEY = 'kb:venues:browserGeo:v1';
-	let attemptedBrowserGeo = false;
-
-	$effect(() => {
-		if (typeof window === 'undefined') return;
-		// Only auto-prompt once per session per browser, and only when the
-		// user hasn't already chosen a location filter from the URL.
-		if (attemptedBrowserGeo) return;
-		if (data.geo) return;
-		if (!('geolocation' in navigator)) return;
-
-		attemptedBrowserGeo = true;
-		const previousState = (() => {
-			try {
-				return window.localStorage.getItem(BROWSER_GEO_KEY);
-			} catch {
-				return null;
-			}
-		})();
-		if (previousState === 'denied') return;
-
-		navigator.geolocation.getCurrentPosition(
-			async (pos) => {
-				try {
-					window.localStorage.setItem(BROWSER_GEO_KEY, 'granted');
-				} catch {
-					/* storage may be disabled */
-				}
-				const { latitude, longitude } = pos.coords;
-				let placeLabel = 'My location';
-				if (mapboxToken) {
-					try {
-						const url = new URL(
-							`https://api.mapbox.com/geocoding/v5/mapbox.places/${longitude},${latitude}.json`
-						);
-						url.searchParams.set('access_token', mapboxToken);
-						url.searchParams.set('limit', '1');
-						url.searchParams.set('types', 'place,locality,neighborhood');
-						const res = await fetch(url);
-						if (res.ok) {
-							const json = (await res.json()) as {
-								features?: Array<{ place_name: string }>;
-							};
-							if (json.features?.[0]?.place_name) placeLabel = json.features[0].place_name;
-						}
-					} catch {
-						/* keep default label */
-					}
-				}
-				applyGeo({
-					lat: latitude,
-					lng: longitude,
-					radiusMiles: 50,
-					place: placeLabel
-				});
-			},
-			() => {
-				try {
-					window.localStorage.setItem(BROWSER_GEO_KEY, 'denied');
-				} catch {
-					/* noop */
-				}
-			},
-			{ enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
-		);
-	});
 
 	function applyGeo(next: GeoValue) {
 		const url = new URL($page.url);
@@ -221,6 +150,7 @@
 		}
 	}
 
+	const visibleTotal = $derived(viewportVenues ? viewportVenues.length : pagination.total);
 	const currentPageNum = $derived(mapDriven ? clientPage : pagination.page);
 	const currentTotalPages = $derived(mapDriven ? clientTotalPages : pagination.totalPages);
 
@@ -255,7 +185,7 @@
 	ogImage={buildOgImagePath({
 		title: 'Venues',
 		eyebrow: 'Knowledge Basket',
-		theme: 'events',
+		theme: 'venue',
 		meta: 'Places where Knowledge Basket events happen'
 	})}
 	ogImageAlt="Knowledge Basket venues social preview"
@@ -265,120 +195,108 @@
 	]}
 />
 
-{#snippet stats()}
-	<div class="font-sans text-white">
-		<strong class="block text-[28px] leading-none font-bold">{pagination.total}</strong>
-		<span class="text-xs opacity-70">Venues listed</span>
-	</div>
-{/snippet}
-
 <div>
 	<KbHero
 		coil="home"
-		eyebrow="Knowledge Basket · Venues"
 		title="Venues"
 		description="Places hosting Knowledge Basket events, gatherings, and programs."
-		{stats}
 	/>
 
-	{#if mapboxToken}
-		<div class="mx-auto max-w-6xl px-4 pt-6 sm:px-6">
-			<ListLocationMap
-				token={mapboxToken}
-				kind="venue"
-				points={mapPoints}
-				geo={geoValue}
-				{initialCenter}
-				totalGeolocated={pagination.total}
-				onGeoChange={applyGeo}
-				onBoundsChange={handleBoundsChange}
-			/>
-		</div>
-	{/if}
-
-	<div class="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-		{#if visibleVenues.length === 0}
-			<div class="flex flex-col items-center justify-center py-16 text-center">
-				<p class="mb-1 font-serif text-lg font-semibold text-[var(--foreground)]">
-					No venues found
-				</p>
-				<p class="text-sm text-[var(--muted-foreground)]">
-					{mapDriven
-						? 'Pan or zoom the map to reveal more venues.'
-						: 'Try adjusting your search or check back soon.'}
-				</p>
+	<div class="px-4 py-6 sm:px-6 lg:px-10">
+		{#if mapboxToken}
+			<div class="mx-auto mb-6 max-w-6xl">
+				<ListLocationMap
+					token={mapboxToken}
+					kind="venue"
+					points={mapPoints}
+					geo={geoValue}
+					totalGeolocated={pagination.total}
+					onGeoChange={applyGeo}
+					onBoundsChange={handleBoundsChange}
+				/>
 			</div>
-		{:else}
-			<ul class="grid list-none gap-4 p-0 md:grid-cols-2 xl:grid-cols-3">
-				{#each visibleVenues as venue (venue.id)}
-					<li>
-						<a
-							href={`/v/${venue.slug}`}
-							class="flex h-full flex-col rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-5 text-inherit no-underline shadow-[var(--sh)] transition-transform hover:-translate-y-0.5 hover:[&_*]:no-underline"
-						>
-							{#if venue.venueType}
-								<span
-									class="mb-2 inline-block self-start rounded-full bg-[var(--muted)] px-2.5 py-1 text-[11px] font-bold tracking-[0.08em] text-[var(--muted-foreground)] uppercase"
-								>
-									{venue.venueType}
-								</span>
-							{/if}
-							<h2 class="font-serif text-xl font-semibold text-[var(--foreground)]">
-								{venue.name}
-							</h2>
-							{#if venue.description}
-								<p class="mt-2 line-clamp-3 text-sm leading-6 text-[var(--muted-foreground)]">
-									{venue.description}
-								</p>
-							{/if}
-							{#if venue.locationLabel}
-								<div class="mt-3 flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
-									<MapPinIcon class="size-3.5 shrink-0" />
-									<span class="truncate">{venue.locationLabel}</span>
-								</div>
-							{/if}
-						</a>
-					</li>
-				{/each}
-			</ul>
 		{/if}
 
-		{#if currentTotalPages > 1}
-			<nav class="flex flex-wrap items-center justify-center gap-1 pt-6" aria-label="Pagination">
-				<Button
-					variant="ghost"
-					href={!mapDriven && currentPageNum > 1 ? buildPageHref(currentPageNum - 1) : undefined}
-					disabled={currentPageNum <= 1}
-					onclick={mapDriven ? () => goToClientPage(currentPageNum - 1) : undefined}
-				>
-					Previous
-				</Button>
-				{#each paginationTokens as token (token.key)}
-					{#if token.type === 'ellipsis'}
-						<span class="px-2 text-sm text-[var(--muted-foreground)]">…</span>
-					{:else}
-						<Button
-							variant={token.value === currentPageNum ? 'outline' : 'ghost'}
-							size="icon-sm"
-							href={!mapDriven ? buildPageHref(token.value) : undefined}
-							onclick={mapDriven ? () => goToClientPage(token.value) : undefined}
-							aria-current={token.value === currentPageNum ? 'page' : undefined}
-						>
-							{token.value}
-						</Button>
-					{/if}
-				{/each}
-				<Button
-					variant="ghost"
-					href={!mapDriven && currentPageNum < currentTotalPages
-						? buildPageHref(currentPageNum + 1)
-						: undefined}
-					disabled={currentPageNum >= currentTotalPages}
-					onclick={mapDriven ? () => goToClientPage(currentPageNum + 1) : undefined}
-				>
-					Next
-				</Button>
-			</nav>
-		{/if}
+		<div class="mx-auto max-w-6xl">
+			<p class="kb-result-summary mb-5" aria-live="polite">
+				{visibleTotal}
+				{visibleTotal === 1 ? 'venue' : 'venues'}{mapDriven ? ' in this map area' : ''}
+			</p>
+			{#if visibleVenues.length === 0}
+				<div class="flex flex-col items-center justify-center py-16 text-center">
+					<p class="mb-1 font-serif text-lg font-semibold text-[var(--foreground)]">
+						No venues found
+					</p>
+					<p class="text-sm text-[var(--muted-foreground)]">
+						{mapDriven
+							? 'Move or zoom out on the map to see more venues.'
+							: 'There are no venues to show yet.'}
+					</p>
+				</div>
+			{:else}
+				<ul class="grid list-none gap-3 p-0 lg:grid-cols-2">
+					{#each visibleVenues as venue (venue.id)}
+						<li>
+							<a href={`/v/${venue.slug}`} class="kb-listing block h-full p-4 sm:p-5">
+								<h2 class="kb-listing__title">{venue.name}</h2>
+								{#if venue.venueType || venue.locationLabel}
+									<div class="kb-listing__facts mt-1.5">
+										{#if venue.venueType}
+											<span class="text-[var(--foreground)]">
+												{formatDisplayValue(venue.venueType, { key: 'venueType' })}
+											</span>
+										{/if}
+										{#if venue.locationLabel}<span>{venue.locationLabel}</span>{/if}
+									</div>
+								{/if}
+								{#if venue.description}
+									<p class="kb-listing__excerpt kb-listing__excerpt--short mt-2">
+										{venue.description}
+									</p>
+								{/if}
+							</a>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+
+			{#if currentTotalPages > 1}
+				<nav class="flex flex-wrap items-center justify-center gap-1 pt-6" aria-label="Pagination">
+					<Button
+						variant="ghost"
+						href={!mapDriven && currentPageNum > 1 ? buildPageHref(currentPageNum - 1) : undefined}
+						disabled={currentPageNum <= 1}
+						onclick={mapDriven ? () => goToClientPage(currentPageNum - 1) : undefined}
+					>
+						Previous
+					</Button>
+					{#each paginationTokens as token (token.key)}
+						{#if token.type === 'ellipsis'}
+							<span class="px-2 text-sm text-[var(--muted-foreground)]">…</span>
+						{:else}
+							<Button
+								variant={token.value === currentPageNum ? 'outline' : 'ghost'}
+								size="icon-sm"
+								href={!mapDriven ? buildPageHref(token.value) : undefined}
+								onclick={mapDriven ? () => goToClientPage(token.value) : undefined}
+								aria-current={token.value === currentPageNum ? 'page' : undefined}
+							>
+								{token.value}
+							</Button>
+						{/if}
+					{/each}
+					<Button
+						variant="ghost"
+						href={!mapDriven && currentPageNum < currentTotalPages
+							? buildPageHref(currentPageNum + 1)
+							: undefined}
+						disabled={currentPageNum >= currentTotalPages}
+						onclick={mapDriven ? () => goToClientPage(currentPageNum + 1) : undefined}
+					>
+						Next
+					</Button>
+				</nav>
+			{/if}
+		</div>
 	</div>
 </div>

@@ -1,64 +1,47 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
+import { storeCoverPicture, validateCoverPicture } from '$lib/server/editor-image';
 import type { Actions, PageServerLoad } from './$types';
 import { fail, redirect } from '@sveltejs/kit';
+import { newListingState } from '$lib/server/publication';
 import { createBusiness } from '$lib/server/red-pages';
-import { getAllOrganizations } from '$lib/server/organizations';
+import { getOrganizationChoices } from '$lib/server/organizations';
 import {
 	parseString,
 	nullableString,
+	linesOrNull,
 	parseList,
+	parseSocialLinks,
 	validateRequired,
+	detailsCanWait,
 	validateHttpUrl
 } from '$lib/server/admin-content';
+import { adminActions, adminLoad } from '$lib/server/access-control';
 
-function parseSocialLinks(formData: FormData, key: string) {
-	const value = parseString(formData, key);
-	if (!value) return {};
-	return Object.fromEntries(
-		value
-			.split(/\r?\n/)
-			.map((line) => line.trim())
-			.filter(Boolean)
-			.map((line) => {
-				const [platform, ...rest] = line.split(':');
-				return [platform.trim().toLowerCase(), rest.join(':').trim()];
-			})
-			.filter(([platform, url]) => platform && url)
-	);
-}
-
-export const load: PageServerLoad = async () => {
-	const organizations = await getAllOrganizations();
+export const load: PageServerLoad = adminLoad(async () => {
+	const [organizations, options] = await Promise.all([getOrganizationChoices(), getAllOptions()]);
 	return {
-		organizations: organizations.map((organization) => ({
-			id: organization.id,
-			name: organization.name
-		}))
+		choices: listingChoices('red-pages', options),
+		organizations
 	};
-};
+});
 
-export const actions: Actions = {
+export const actions: Actions = adminActions({
 	default: async ({ request, locals }) => {
 		const formData = await request.formData();
 		const name = parseString(formData, 'name');
 		const tribalAffiliation = parseString(formData, 'tribalAffiliation');
 		const issues: string[] = [];
-		validateRequired(issues, name, 'Business name is required');
-		validateRequired(issues, tribalAffiliation, 'Tribal affiliation is required');
+		validateRequired(issues, name, 'Add the business name.');
+		if (!detailsCanWait(formData))
+			validateRequired(issues, tribalAffiliation, 'Add the Tribal affiliation.');
 		validateHttpUrl(
 			issues,
 			nullableString(formData, 'website'),
-			'Website must be a valid http or https URL.'
+			'Check the website link. It should start with https://'
 		);
-		validateHttpUrl(
-			issues,
-			nullableString(formData, 'logoUrl'),
-			'Logo URL must be a valid http or https URL.'
-		);
-		validateHttpUrl(
-			issues,
-			nullableString(formData, 'imageUrl'),
-			'Image URL must be a valid http or https URL.'
-		);
+		const socialLinks = parseSocialLinks(issues, formData, 'socialLinks');
+		validateCoverPicture(issues, formData, 'logoUrl');
+		validateCoverPicture(issues, formData);
 		const imageUrlsRaw = (formData.get('imageUrls') as string) ?? '';
 		const imageUrls = imageUrlsRaw
 			? imageUrlsRaw
@@ -67,6 +50,12 @@ export const actions: Actions = {
 					.filter(Boolean)
 			: [];
 		if (issues.length > 0) return fail(400, { error: issues[0], issues });
+		const state = newListingState('red-pages', formData, locals.user?.id);
+		if (state.issue) return fail(400, { error: state.issue });
+		const pictureProblem =
+			(await storeCoverPicture(formData, 'red-pages', 'logoUrl')) ??
+			(await storeCoverPicture(formData, 'red-pages'));
+		if (pictureProblem) return fail(400, { error: pictureProblem });
 
 		const serviceArea = nullableString(formData, 'serviceArea');
 		const verified = formData.has('verified');
@@ -79,9 +68,9 @@ export const actions: Actions = {
 			serviceTypes: parseList(formData, 'serviceTypes'),
 			serviceArea,
 			tags: parseList(formData, 'tags'),
-			tribalAffiliation,
-			tribalAffiliations: parseList(formData, 'tribalAffiliations') ?? [tribalAffiliation],
-			ownershipIdentity: parseList(formData, 'ownershipIdentity'),
+			tribalAffiliation: tribalAffiliation || null,
+			tribalAffiliations: linesOrNull(formData, 'tribalAffiliations'),
+			ownershipIdentity: linesOrNull(formData, 'ownershipIdentity'),
 			website: nullableString(formData, 'website'),
 			email: nullableString(formData, 'email'),
 			phone: nullableString(formData, 'phone'),
@@ -89,24 +78,23 @@ export const actions: Actions = {
 			city: nullableString(formData, 'city'),
 			state: nullableString(formData, 'state'),
 			zip: nullableString(formData, 'zip'),
-			region: nullableString(formData, 'region') ?? serviceArea,
+			// The public site shows and filters by region, so it always follows the service area.
+			region: serviceArea,
 			logoUrl: nullableString(formData, 'logoUrl'),
 			imageUrl: nullableString(formData, 'imageUrl'),
 			imageUrls: imageUrls.length > 0 ? imageUrls : null,
-			certifications: parseList(formData, 'certifications'),
-			socialLinks: parseSocialLinks(formData, 'socialLinks'),
-			status: 'draft',
+			certifications: linesOrNull(formData, 'certifications'),
+			socialLinks,
+			...state.fields,
 			source: 'admin',
 			featured: formData.has('featured'),
 			unlisted: formData.has('unlisted'),
-			publishedAt: null,
 			adminNotes: nullableString(formData, 'adminNotes'),
 			submittedById: locals.user?.id ?? null,
-			reviewedById: null,
 			verified,
 			verifiedAt: verified ? new Date() : null
 		});
 
 		throw redirect(303, `/admin/red-pages/${business.id}`);
 	}
-};
+});

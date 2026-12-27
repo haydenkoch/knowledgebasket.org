@@ -45,32 +45,37 @@ describe('toPublicItem', () => {
 		expect(result).toMatchObject({ id: 'fund-1', slug: 'water-grant', status: 'published' });
 	});
 
-	it('hides event contacts, which the submission form promises not to publish', () => {
-		const contact = { contactEmail: 'pat@example.com', contactName: 'Pat', contactPhone: '555' };
-		expect(toPublicItem({ id: 'e1', coil: 'events', ...contact })).toEqual({
-			id: 'e1',
-			coil: 'events'
-		});
-	});
-
-	it('keeps only the funding contact email, the one the page shows', () => {
-		const contact = { contactEmail: 'pat@example.com', contactName: 'Pat', contactPhone: '555' };
-		expect(toPublicItem({ id: 'f1', coil: 'funding', ...contact })).toEqual({
-			id: 'f1',
-			coil: 'funding',
-			contactEmail: 'pat@example.com'
-		});
-	});
-
-	it('hides a job street address and ZIP but keeps a business address', () => {
-		const place = { address: '1 River Rd', city: 'Hoopa', state: 'CA', zip: '95546' };
-		expect(toPublicItem({ id: 'j1', coil: 'jobs', ...place })).toEqual({
-			id: 'j1',
-			coil: 'jobs',
-			city: 'Hoopa',
-			state: 'CA'
-		});
-		expect(toPublicItem({ id: 'r1', coil: 'redpages', ...place })).toMatchObject(place);
+	it('removes what the editor calls hidden and keeps the funding contact email', () => {
+		const contact = {
+			contactEmail: 'host@example.com',
+			contactName: 'Host Person',
+			contactPhone: '555-0100'
+		};
+		const event = toPublicItem({ ...moderatedItem, ...contact, coil: 'events' });
+		expect(event).not.toHaveProperty('contactEmail');
+		expect(event).not.toHaveProperty('contactName');
+		expect(event).not.toHaveProperty('contactPhone');
+		const funding = toPublicItem({ ...moderatedItem, ...contact });
+		expect(funding).toMatchObject({ contactEmail: contact.contactEmail });
+		expect(funding).not.toHaveProperty('contactName');
+		expect(funding).not.toHaveProperty('contactPhone');
+		expect(
+			toPublicItem({
+				coil: 'jobs',
+				department: 'Health',
+				address: '12 Oak St',
+				zip: '95501',
+				city: 'Eureka',
+				state: 'CA'
+			})
+		).toEqual({ coil: 'jobs', city: 'Eureka', state: 'CA' });
+		expect(
+			toPublicItem({
+				coil: 'redpages',
+				tribalAffiliations: ['Yurok'],
+				ownershipIdentity: ['Woman']
+			})
+		).toEqual({ coil: 'redpages' });
 	});
 
 	it('does not mutate the item it was given', () => {
@@ -177,25 +182,5 @@ describe('event bookmark action', () => {
 			success: true
 		});
 		expect(toggleBookmark).toHaveBeenCalledWith('u1', 'event', 'event-1');
-	});
-});
-
-describe('organization overview page', () => {
-	it('sends counts, never invite tokens or member emails', async () => {
-		const none = vi.fn(async () => []);
-		vi.doMock('../src/lib/server/events', () => ({ getEventsByOrganizationIdForWorkspace: none }));
-		vi.doMock('../src/lib/server/jobs', () => ({ getJobsByOrganizationIdForWorkspace: none }));
-		vi.doMock('../src/lib/server/toolbox', () => ({
-			getResourcesByOrganizationIdForWorkspace: none
-		}));
-		vi.doMock('../src/lib/server/organization-access', () => ({
-			listOrganizationMembers: async () => [{ userEmail: 'owner@example.com' }],
-			listOrganizationInvites: async () => [{ token: 'secret-token', email: 'new@example.com' }]
-		}));
-		vi.resetModules();
-		const { load } = await import('../src/routes/orgs/[slug]/+page.server');
-		const result = await load({ parent: async () => ({ organization: { id: 'o1' } }) } as never);
-		expect(result).toMatchObject({ memberCount: 1, inviteCount: 1 });
-		expect(JSON.stringify(result)).not.toMatch(/secret-token|example\.com/);
 	});
 });

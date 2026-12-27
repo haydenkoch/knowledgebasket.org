@@ -33,7 +33,11 @@ function parseCSV(content) {
 	for (let i = 0; i < content.length; i++) {
 		const c = content[i];
 		if (inQuotes) {
-			if (c === '"') inQuotes = false;
+			if (c === '"' && content[i + 1] === '"') {
+				// Two quotes inside a quoted cell stand for one.
+				field += c;
+				i++;
+			} else if (c === '"') inQuotes = false;
 			else field += c;
 		} else {
 			if (c === '"') inQuotes = true;

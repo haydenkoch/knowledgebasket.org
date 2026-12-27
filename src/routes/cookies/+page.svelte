@@ -1,19 +1,33 @@
 <script lang="ts">
+	import SeoHead from '$lib/components/SeoHead.svelte';
 	import LegalPage from '$lib/components/organisms/LegalPage.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { openPrivacyChoices } from '$lib/privacy/consent';
+	import { buildOgImagePath } from '$lib/seo/metadata';
+
+	let { data } = $props();
+	const origin = $derived((data.seoOrigin ?? '') as string);
 </script>
 
-<svelte:head>
-	<title>Cookie Policy | Knowledge Basket</title>
-	<meta
-		name="description"
-		content="See which essential, preference, analytics, and marketing technologies Knowledge Basket uses and how to reopen privacy choices."
-	/>
-</svelte:head>
+<SeoHead
+	{origin}
+	pathname="/cookies"
+	title="Cookie Policy | Knowledge Basket"
+	description="See which essential, preference, analytics, and marketing technologies Knowledge Basket uses and how to reopen privacy choices."
+	ogImage={buildOgImagePath({
+		title: 'Cookie Policy',
+		eyebrow: 'Knowledge Basket',
+		theme: 'neutral',
+		meta: 'Cookies and privacy choices'
+	})}
+	ogImageAlt="Knowledge Basket cookie policy social preview"
+	breadcrumbItems={[
+		{ name: 'Knowledge Basket', pathname: '/' },
+		{ name: 'Cookie Policy', pathname: '/cookies' }
+	]}
+/>
 
 <LegalPage
-	eyebrow="Cookies"
 	title="Cookie Policy"
 	description="Knowledge Basket uses a small number of cookies and browser storage entries to keep sign-in secure, preserve consent choices, and remember optional interface preferences when you allow them."
 >
@@ -50,8 +64,8 @@
 	<h2>Analytics technologies in use</h2>
 	<ul>
 		<li>
-			Knowledge Basket uses PostHog for explicit product analytics and masked session replay after
-			analytics consent is granted.
+			Knowledge Basket uses PostHog for explicit product analytics after analytics consent is
+			granted. Sessions are not recorded or replayed.
 		</li>
 		<li>The app does not use broad click autocapture or automatic pageview capture for PostHog.</li>
 		<li>

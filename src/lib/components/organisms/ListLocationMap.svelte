@@ -3,13 +3,13 @@
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import MapPinIcon from '@lucide/svelte/icons/map-pin';
 	import XIcon from '@lucide/svelte/icons/x';
-	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import BadgeCheckIcon from '@lucide/svelte/icons/badge-check';
 	import CalendarIcon from '@lucide/svelte/icons/calendar';
 	import LocationRadiusControl, {
 		type GeoValue
 	} from '$lib/components/molecules/LocationRadiusControl.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
+	import { parseEventStart } from '$lib/utils/format';
 
 	export type MapBounds = {
 		west: number;
@@ -41,8 +41,7 @@
 		geo = null,
 		totalGeolocated,
 		onGeoChange,
-		onBoundsChange,
-		initialCenter = null
+		onBoundsChange
 	}: {
 		token: string | null;
 		kind: PreviewKind;
@@ -57,11 +56,6 @@
 		 * the map. Not fired for programmatic moves during initial load.
 		 */
 		onBoundsChange?: (bounds: MapBounds) => void;
-		/**
-		 * Coarse starting center (e.g. IP geolocation) used only when no
-		 * radius filter is active. Not drawn — just affects the initial view.
-		 */
-		initialCenter?: { lat: number; lng: number; place?: string | null } | null;
 	} = $props();
 
 	const sourceId = 'kb-list-points';
@@ -98,9 +92,8 @@
 	let upcomingError = $state(false);
 	let upcomingRequestId = 0;
 
-	// HTML markers for the draggable radius center + always-on home pin.
+	// HTML marker for the draggable radius center.
 	let centerMarker: import('mapbox-gl').Marker | null = null;
-	let homeMarker: import('mapbox-gl').Marker | null = null;
 	const DEFAULT_RADIUS_MI = 50;
 
 	// The side panel has two modes:
@@ -172,7 +165,7 @@
 	function formatEventDate(start: string | null, end: string | null): string {
 		if (!start) return '';
 		try {
-			const startDate = new Date(start);
+			const startDate = new Date(parseEventStart(start) ?? NaN);
 			const opts: Intl.DateTimeFormatOptions = {
 				month: 'short',
 				day: 'numeric',
@@ -180,7 +173,7 @@
 			};
 			const startText = startDate.toLocaleDateString(undefined, opts);
 			if (!end || end === start) return startText;
-			const endDate = new Date(end);
+			const endDate = new Date(parseEventStart(end) ?? NaN);
 			// Same day — show just the one date.
 			if (startDate.toDateString() === endDate.toDateString()) return startText;
 			const endText = endDate.toLocaleDateString(undefined, opts);
@@ -193,7 +186,7 @@
 	let boundsDebounce: ReturnType<typeof setTimeout> | undefined;
 
 	const detailPrefix = $derived(kind === 'organization' ? '/o/' : '/v/');
-	const eyebrow = $derived(kind === 'organization' ? 'Map of organizations' : 'Map of venues');
+	const mapLabel = $derived(kind === 'organization' ? 'Map of organizations' : 'Map of venues');
 	const itemNoun = $derived(kind === 'organization' ? 'organizations' : 'venues');
 	const emptyLabel = $derived(
 		kind === 'organization'
@@ -247,16 +240,7 @@
 			features: list.map((p) => ({
 				type: 'Feature',
 				geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
-				properties: {
-					id: p.id,
-					slug: p.slug,
-					name: p.name,
-					logoUrl: p.logoUrl ?? '',
-					badge: p.badge ?? '',
-					verified: p.verified ? 1 : 0,
-					location: p.location ?? '',
-					description: p.description ?? ''
-				}
+				properties: { id: p.id }
 			}))
 		};
 	}
@@ -291,16 +275,6 @@
 		}
 
 		if (points.length === 0) {
-			// Still center on the initial (IP) anchor if we have one, so the
-			// user sees a map of their region even before any results load.
-			if (initialCenter) {
-				mapInstance.jumpTo({
-					center: [initialCenter.lng, initialCenter.lat],
-					zoom: 8,
-					pitch: MAP_PITCH,
-					bearing: MAP_BEARING
-				});
-			}
 			return;
 		}
 		if (points.length === 1) {
@@ -560,19 +534,19 @@
 		// and no anchor, a world/region view is better than a placeholder.
 		try {
 			if (!mapboxgl) {
-				const mapboxModule = await import('mapbox-gl');
-				await import('mapbox-gl/dist/mapbox-gl.css');
+				const [mapboxModule] = await Promise.all([
+					import('mapbox-gl'),
+					import('mapbox-gl/dist/mapbox-gl.css')
+				]);
 				mapboxgl = mapboxModule.default;
 				mapboxgl.accessToken = token;
 			}
 
 			if (!mapInstance) {
-				// Pick the best starting view: filter center → initial center → US.
+				// Pick the best starting view: filter center → US.
 				const start: { center: [number, number]; zoom: number } = geo
 					? { center: [geo.lng, geo.lat], zoom: 9 }
-					: initialCenter
-						? { center: [initialCenter.lng, initialCenter.lat], zoom: 8 }
-						: { center: [-98.5, 39.8], zoom: 3.2 };
+					: { center: [-98.5, 39.8], zoom: 3.2 };
 
 				mapInstance = new mapboxgl.Map({
 					container,
@@ -682,22 +656,6 @@
 		return el;
 	}
 
-	function homeIcon(): SVGElement {
-		return svg(
-			{
-				xmlns: SVG_NS,
-				viewBox: '0 0 24 24',
-				fill: 'none',
-				stroke: 'currentColor',
-				'stroke-width': '2.4',
-				'stroke-linecap': 'round',
-				'stroke-linejoin': 'round'
-			},
-			svgEl('path', { d: 'm3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }),
-			svgEl('polyline', { points: '9 22 9 12 15 12 15 22' })
-		);
-	}
-
 	function crosshairIcon(): SVGElement {
 		return svg(
 			{
@@ -715,19 +673,6 @@
 			svgEl('line', { x1: '12', y1: '6', x2: '12', y2: '2' }),
 			svgEl('line', { x1: '12', y1: '22', x2: '12', y2: '18' })
 		);
-	}
-
-	function makeHomeElement(): HTMLElement {
-		const el = document.createElement('div');
-		el.className = 'kb-map-home-marker';
-		el.setAttribute('aria-label', 'Your location');
-		const ring = document.createElement('span');
-		ring.className = 'kb-map-home-marker__ring';
-		const pin = document.createElement('span');
-		pin.className = 'kb-map-home-marker__pin';
-		pin.appendChild(homeIcon());
-		el.append(ring, pin);
-		return el;
 	}
 
 	function makeCenterElement(): HTMLElement {
@@ -749,27 +694,8 @@
 	function syncMarkers() {
 		if (!mapInstance || !mapboxgl) return;
 
-		// --- Home marker: always renders at initialCenter when we have one.
-		if (initialCenter) {
-			if (!homeMarker) {
-				homeMarker = new mapboxgl.Marker({ element: makeHomeElement(), anchor: 'bottom' })
-					.setLngLat([initialCenter.lng, initialCenter.lat])
-					.addTo(mapInstance);
-			} else {
-				homeMarker.setLngLat([initialCenter.lng, initialCenter.lat]);
-			}
-		} else if (homeMarker) {
-			homeMarker.remove();
-			homeMarker = null;
-		}
-
-		// --- Draggable radius center: sits on `geo` if active, otherwise
-		// defaults to the home location so the user can immediately grab it.
-		const centerLngLat: [number, number] | null = geo
-			? [geo.lng, geo.lat]
-			: initialCenter
-				? [initialCenter.lng, initialCenter.lat]
-				: null;
+		// --- Draggable radius center: sits on `geo` while a radius filter is active.
+		const centerLngLat: [number, number] | null = geo ? [geo.lng, geo.lat] : null;
 
 		if (!centerLngLat) {
 			if (centerMarker) {
@@ -865,8 +791,6 @@
 		clearTimeout(boundsDebounce);
 		centerMarker?.remove();
 		centerMarker = null;
-		homeMarker?.remove();
-		homeMarker = null;
 		mapInstance?.remove();
 		mapInstance = null;
 		mounted = false;
@@ -885,14 +809,10 @@
 	}
 </script>
 
-<section class="kb-list-map" style="--kb-list-map-height: {height}px" aria-label={eyebrow}>
+<section class="kb-list-map" style="--kb-list-map-height: {height}px" aria-label={mapLabel}>
 	<header class="kb-list-map__header">
 		<div class="kb-list-map__header-top">
 			<div>
-				<p class="kb-list-map__eyebrow">
-					<span class="kb-list-map__dot" aria-hidden="true"></span>
-					{eyebrow}
-				</p>
 				<p class="kb-list-map__count">
 					{countLabel}
 					{#if geo}
@@ -903,7 +823,7 @@
 					{/if}
 				</p>
 			</div>
-			<p class="kb-list-map__hint">Click a pin to preview · scroll to zoom</p>
+			<p class="kb-list-map__hint">Click a pin to preview it. Scroll to zoom.</p>
 		</div>
 		{#if onGeoChange}
 			<div class="kb-list-map__control">
@@ -936,7 +856,7 @@
 				aria-label={selected
 					? `${selected.name} details`
 					: panelMode.type === 'cluster'
-						? `${clusterList.length} venues in this cluster`
+						? `${clusterList.length} ${itemNoun} in this cluster`
 						: undefined}
 			>
 				{#if selected}
@@ -946,7 +866,7 @@
 						type="button"
 						class="kb-map-panel__close"
 						onclick={closePanel}
-						aria-label="Close venue details"
+						aria-label="Close details"
 					>
 						<XIcon class="size-4" />
 					</button>
@@ -1026,10 +946,7 @@
 						{/if}
 
 						<div class="kb-map-panel__actions">
-							<Button href={detailHref} class="kb-map-panel__cta">
-								View details
-								<ArrowRightIcon class="size-[14px]" />
-							</Button>
+							<Button href={detailHref} class="kb-map-panel__cta">View details</Button>
 						</div>
 					</div>
 				{:else if panelMode.type === 'cluster'}
@@ -1044,7 +961,6 @@
 
 					<div class="kb-map-panel__inner">
 						<header class="kb-map-panel__cluster-head">
-							<p class="kb-map-panel__cluster-eyebrow">Cluster</p>
 							<h3 class="kb-map-panel__cluster-title">
 								{clusterList.length}
 								{clusterList.length === 1 ? itemNoun.slice(0, -1) : itemNoun}
@@ -1075,7 +991,6 @@
 												<span class="kb-map-panel__cluster-loc">{venue.location}</span>
 											{/if}
 										</span>
-										<ArrowRightIcon class="kb-map-panel__cluster-arrow size-[14px]" />
 									</button>
 								</li>
 							{/each}
@@ -1138,7 +1053,7 @@
 		display: inline-block;
 		margin-top: 0.15rem;
 		font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
-		font-size: 0.72rem;
+		font-size: 0.875rem;
 		font-weight: 600;
 		color: var(--teal);
 		letter-spacing: 0.01em;
@@ -1161,32 +1076,11 @@
 		border-radius: 999px;
 		background: var(--card);
 		border: 1px solid var(--border);
-		font-size: 0.74rem;
+		font-size: 0.875rem;
 		font-weight: 600;
 		color: var(--muted-foreground);
 		box-shadow: 0 10px 24px rgba(10, 18, 28, 0.14);
 		z-index: 3;
-	}
-
-	.kb-list-map__eyebrow {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.45rem;
-		margin: 0;
-		font-size: 0.68rem;
-		font-weight: 700;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		color: var(--muted-foreground);
-	}
-
-	.kb-list-map__dot {
-		display: inline-block;
-		width: 7px;
-		height: 7px;
-		border-radius: 999px;
-		background: var(--teal);
-		box-shadow: 0 0 0 3px color-mix(in srgb, var(--teal) 18%, transparent);
 	}
 
 	.kb-list-map__count {
@@ -1201,7 +1095,7 @@
 
 	.kb-list-map__hint {
 		margin: 0;
-		font-size: 0.72rem;
+		font-size: 0.875rem;
 		color: var(--muted-foreground);
 		letter-spacing: 0.01em;
 	}
@@ -1229,7 +1123,7 @@
 		border-radius: 999px;
 		background: var(--card);
 		border: 1px solid var(--border);
-		font-size: 0.72rem;
+		font-size: 0.875rem;
 		font-weight: 600;
 		color: var(--muted-foreground);
 		box-shadow: 0 6px 18px rgba(10, 18, 28, 0.12);
@@ -1272,7 +1166,7 @@
 		border-radius: 999px;
 		background: var(--card);
 		border: 1px solid var(--border);
-		font-size: 0.78rem;
+		font-size: 0.875rem;
 		font-weight: 600;
 		color: var(--muted-foreground);
 		box-shadow: 0 8px 20px rgba(10, 18, 28, 0.08);
@@ -1432,10 +1326,8 @@
 		border-radius: 999px;
 		background: var(--muted);
 		color: var(--muted-foreground);
-		font-size: 0.6rem;
+		font-size: 0.875rem;
 		font-weight: 700;
-		letter-spacing: 0.1em;
-		text-transform: uppercase;
 	}
 
 	.kb-map-panel__chip--verified {
@@ -1459,7 +1351,7 @@
 		align-items: center;
 		gap: 0.35rem;
 		margin: 0;
-		font-size: 0.78rem;
+		font-size: 0.875rem;
 		color: var(--muted-foreground);
 	}
 
@@ -1493,10 +1385,8 @@
 		align-items: center;
 		gap: 0.35rem;
 		margin: 0;
-		font-size: 0.62rem;
+		font-size: 0.875rem;
 		font-weight: 700;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
 		color: var(--muted-foreground);
 	}
 
@@ -1506,7 +1396,7 @@
 
 	.kb-map-panel__events-msg {
 		margin: 0;
-		font-size: 0.74rem;
+		font-size: 0.875rem;
 		color: var(--muted-foreground);
 	}
 
@@ -1540,10 +1430,8 @@
 	}
 
 	.kb-map-panel__event-date {
-		font-size: 0.66rem;
+		font-size: 0.875rem;
 		font-weight: 700;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
 		color: var(--teal);
 	}
 
@@ -1587,15 +1475,6 @@
 		margin-top: 0.25rem;
 	}
 
-	.kb-map-panel__cluster-eyebrow {
-		margin: 0;
-		font-size: 0.6rem;
-		font-weight: 700;
-		letter-spacing: 0.14em;
-		text-transform: uppercase;
-		color: var(--teal);
-	}
-
 	.kb-map-panel__cluster-title {
 		margin: 0;
 		font-family: var(--font-serif, ui-serif, Georgia, serif);
@@ -1608,7 +1487,7 @@
 
 	.kb-map-panel__cluster-hint {
 		margin: 0.1rem 0 0;
-		font-size: 0.72rem;
+		font-size: 0.875rem;
 		color: var(--muted-foreground);
 	}
 
@@ -1696,67 +1575,11 @@
 	}
 
 	.kb-map-panel__cluster-loc {
-		font-size: 0.72rem;
+		font-size: 0.875rem;
 		color: var(--muted-foreground);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-
-	:global(.kb-map-panel__cluster-arrow) {
-		color: var(--muted-foreground);
-		flex: 0 0 auto;
-		transition:
-			transform 0.15s ease,
-			color 0.15s ease;
-	}
-
-	.kb-map-panel__cluster-item:hover :global(.kb-map-panel__cluster-arrow) {
-		color: var(--teal);
-		transform: translateX(2px);
-	}
-
-	/* ----- Home marker (non-draggable, always visible) ----- */
-	:global(.kb-map-home-marker) {
-		position: relative;
-		width: 30px;
-		height: 38px;
-		transform: translate(-50%, -100%);
-		pointer-events: none;
-	}
-
-	:global(.kb-map-home-marker__ring) {
-		position: absolute;
-		left: 50%;
-		bottom: -4px;
-		width: 18px;
-		height: 5px;
-		transform: translateX(-50%);
-		border-radius: 999px;
-		background: rgba(10, 18, 28, 0.22);
-		filter: blur(2px);
-	}
-
-	:global(.kb-map-home-marker__pin) {
-		position: absolute;
-		inset: 0;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 30px;
-		height: 34px;
-		color: #ffffff;
-		background: var(--teal);
-		border-radius: 12px 12px 12px 3px;
-		transform: rotate(-2deg);
-		box-shadow:
-			0 0 0 3px #ffffff,
-			0 6px 14px rgba(10, 18, 28, 0.24);
-	}
-
-	:global(.kb-map-home-marker__pin svg) {
-		width: 16px;
-		height: 16px;
 	}
 
 	/* ----- Draggable radius-center marker ----- */

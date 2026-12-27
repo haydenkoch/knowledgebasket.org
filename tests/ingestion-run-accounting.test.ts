@@ -1,0 +1,215 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+// Source fetches check DNS before connecting; the test feed host never resolves for real.
+vi.mock('node:dns/promises', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('node:dns/promises')>();
+	const lookup = (async (host: string, options: unknown) =>
+		host === 'feed.example.invalid'
+			? [{ address: '93.184.215.14', family: 4 }]
+			: actual.lookup(host, options as never)) as typeof actual.lookup;
+	return { ...actual, lookup, default: { ...actual, lookup } };
+});
+
+describe.runIf(Boolean(process.env.DATABASE_URL))('ingestion run accounting (database)', () => {
+	type Schema = typeof import('../src/lib/server/db/schema');
+	let pipeline: typeof import('../src/lib/server/ingestion/pipeline');
+	let schema: Schema;
+	let database: (typeof import('../src/lib/server/db'))['db'];
+	let eq: (typeof import('drizzle-orm'))['eq'];
+	let desc: (typeof import('drizzle-orm'))['desc'];
+	let inArray: (typeof import('drizzle-orm'))['inArray'];
+
+	const tag = `acct-${Date.now()}`;
+	const sourceIds: string[] = [];
+	// url -> response body; a missing entry is a 404.
+	const bodies = new Map<string, string>();
+
+	beforeAll(async () => {
+		pipeline = await import('../src/lib/server/ingestion/pipeline');
+		schema = await import('../src/lib/server/db/schema');
+		({ db: database } = await import('../src/lib/server/db'));
+		({ eq, desc, inArray } = await import('drizzle-orm'));
+
+		// AI enrichment is non-deterministic and would call out; keep it off.
+		vi.stubEnv('OPENAI_API_KEY', '');
+		vi.stubEnv('ANTHROPIC_API_KEY', '');
+		vi.stubEnv('LLM_PROVIDER', 'none');
+		const realFetch = globalThis.fetch;
+		vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : input.toString());
+			if (url.hostname !== 'feed.example.invalid') return realFetch(input, init);
+			const body = bodies.get(`${url.origin}${url.pathname}`);
+			if (body === undefined) return new Response('not found', { status: 404 });
+			return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+		});
+	});
+
+	afterEach(() => bodies.clear());
+
+	afterAll(async () => {
+		vi.unstubAllGlobals();
+		vi.unstubAllEnvs();
+		if (sourceIds.length) {
+			await database.delete(schema.sources).where(inArray(schema.sources.id, sourceIds));
+		}
+	});
+
+	async function insertSource(suffix: string) {
+		const fetchUrl = `https://feed.example.invalid/${tag}/${suffix}`;
+		const [row] = await database
+			.insert(schema.sources)
+			.values({
+				name: `${tag} ${suffix}`,
+				slug: `${tag}-${suffix}`,
+				sourceUrl: fetchUrl,
+				fetchUrl,
+				adapterType: 'api_json',
+				adapterConfig: { items_path: 'items' },
+				coils: ['funding'],
+				status: 'active',
+				enabled: true,
+				fetchCadence: 'daily',
+				nextCheckAt: new Date('2000-01-01T00:00:00Z')
+			})
+			.returning({ id: schema.sources.id });
+		sourceIds.push(row!.id);
+		return { id: row!.id, fetchUrl };
+	}
+
+	const grant = (suffix: string, description = 'Support for artists') => ({
+		id: `grant-${suffix}`,
+		title: `${tag} grant ${suffix}`,
+		description,
+		url: `https://funder.example.invalid/${tag}/${suffix}`,
+		organization: 'Example Foundation',
+		deadline: '2099-06-30'
+	});
+
+	const sourceRow = async (id: string) =>
+		(await database.select().from(schema.sources).where(eq(schema.sources.id, id)))[0]!;
+
+	it('keeps the content hash across a failed fetch', async () => {
+		const source = await insertSource('hash');
+		const body = JSON.stringify({ items: [grant('a')] });
+		bodies.set(source.fetchUrl, body);
+		expect((await pipeline.ingestSource(source.id)).success).toBe(true);
+		const first = await sourceRow(source.id);
+		expect(first.lastContentHash).toBeTruthy();
+
+		bodies.delete(source.fetchUrl);
+		expect((await pipeline.ingestSource(source.id)).success).toBe(false);
+
+		bodies.set(source.fetchUrl, body);
+		expect((await pipeline.ingestSource(source.id)).success).toBe(true);
+		const [log] = await database
+			.select({ contentChanged: schema.sourceFetchLog.contentChanged })
+			.from(schema.sourceFetchLog)
+			.where(eq(schema.sourceFetchLog.sourceId, source.id))
+			.orderBy(desc(schema.sourceFetchLog.attemptedAt))
+			.limit(1);
+		const after = await sourceRow(source.id);
+		// The feed never changed, so the source's "last changed" must not move.
+		expect(log!.contentChanged).toBe(false);
+		expect(after.lastContentHash).toBe(first.lastContentHash);
+		expect(after.lastContentChangeAt).toEqual(first.lastContentChangeAt);
+	});
+
+	it('keeps every stage with the check it belongs to', async () => {
+		const { getRecentSourceRuns, getStagesByRun } =
+			await import('../src/lib/server/ingestion/source-runs');
+		const source = await insertSource('stages');
+		await pipeline.ingestSource(source.id);
+		bodies.set(source.fetchUrl, JSON.stringify({ items: [grant('staged')] }));
+		await pipeline.ingestSource(source.id);
+
+		const [worked, failed] = await getRecentSourceRuns(source.id);
+		const stages = await getStagesByRun([worked!.id, failed!.id]);
+		const seen = (id: string) => stages.get(id)?.map(({ stage, status }) => `${stage} ${status}`);
+		expect(new Set(seen(worked!.id)).size).toBeGreaterThan(5);
+		expect(seen(worked!.id)![0]).toBe('fetch success');
+		expect(seen(failed!.id)).toContain('fetch partial');
+		expect(seen(failed!.id)).not.toContain('fetch success');
+	});
+
+	it('counts a response that cannot be parsed as a failed check', async () => {
+		const source = await insertSource('parse');
+		bodies.set(source.fetchUrl, 'null');
+		await pipeline.ingestSource(source.id);
+		const after = await sourceRow(source.id);
+		expect(after.consecutiveFailureCount).toBe(1);
+		expect(after.lastSuccessfulFetchAt).toBeNull();
+		expect(after.healthStatus).not.toBe('healthy');
+	});
+
+	it('one item that cannot be saved does not block the items after it', async () => {
+		const source = await insertSource('one-bad');
+		// Postgres rejects \u0000 in jsonb, so the first item can never be saved.
+		bodies.set(
+			source.fetchUrl,
+			JSON.stringify({ items: [grant('nul', 'bad \u0000 byte'), grant('ok')] })
+		);
+		const result = await pipeline.ingestSource(source.id);
+		expect(result.errors.join(' ')).toContain('could not be saved');
+		const saved = await database
+			.select({ sourceItemId: schema.importedCandidates.sourceItemId })
+			.from(schema.importedCandidates)
+			.where(eq(schema.importedCandidates.sourceId, source.id));
+		expect(saved.map((row) => row.sourceItemId)).toEqual(['grant-ok']);
+	});
+
+	it('records a run that throws as a failed check and closes its rows', async () => {
+		const source = await insertSource('crash');
+		bodies.set(source.fetchUrl, JSON.stringify({ items: [grant('ok')] }));
+		// The lock check runs before each write; fail it once the run and batch exist.
+		let checks = 0;
+		const assertLockHeld = async () => {
+			checks += 1;
+			if (checks === 3) throw new Error('database went away');
+		};
+		await expect(pipeline.ingestSource(source.id, { assertLockHeld })).rejects.toThrow(
+			'database went away'
+		);
+		const runs = await database
+			.select({ status: schema.sourceRuns.status })
+			.from(schema.sourceRuns)
+			.where(eq(schema.sourceRuns.sourceId, source.id));
+		const batches = await database
+			.select({ status: schema.importBatches.status })
+			.from(schema.importBatches)
+			.where(eq(schema.importBatches.sourceId, source.id));
+		expect(runs.map((run) => run.status)).toEqual(['failed']);
+		expect(batches.map((batch) => batch.status)).not.toContain('running');
+		const after = await sourceRow(source.id);
+		expect(after.consecutiveFailureCount).toBe(1);
+		expect(after.lastCheckedAt).not.toBeNull();
+		// Otherwise the source is due again on every pass and starves the others.
+		expect(after.nextCheckAt!.getTime()).toBeGreaterThan(Date.now());
+	});
+
+	it('keeps an import a reviewer archived out of the queue', async () => {
+		const { archiveCandidate } = await import('../src/lib/server/import-candidates');
+		const source = await insertSource('archived');
+		bodies.set(source.fetchUrl, JSON.stringify({ items: [grant('p', 'Not for us.')] }));
+		await pipeline.ingestSource(source.id);
+		const candidates = () =>
+			database
+				.select({ id: schema.importedCandidates.id, status: schema.importedCandidates.status })
+				.from(schema.importedCandidates)
+				.where(eq(schema.importedCandidates.sourceId, source.id));
+		const [queued] = await candidates();
+		const reviewer = crypto.randomUUID();
+		await database
+			.insert(schema.user)
+			.values({ id: reviewer, name: 'Reviewer', email: reviewer + '@example.test' });
+		try {
+			await archiveCandidate(queued!.id, reviewer);
+			// The same unchanged item must not come back as new on the next run.
+			bodies.set(source.fetchUrl, JSON.stringify({ items: [grant('p', 'Not for us.')] }));
+			const again = await pipeline.ingestSource(source.id);
+			expect(again.candidatesCreated).toBe(0);
+			expect((await candidates()).map((row) => row.status)).toEqual(['archived']);
+		} finally {
+			await database.delete(schema.user).where(eq(schema.user.id, reviewer));
+		}
+	});
+});

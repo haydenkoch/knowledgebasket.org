@@ -1,11 +1,8 @@
 import { fail } from '@sveltejs/kit';
-import type { Actions, PageServerLoad } from './$types';
+import type { Actions } from './$types';
 import { auth } from '$lib/server/auth';
+import { emailDeliveryConfigured } from '$lib/server/email';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
-
-export const load: PageServerLoad = async () => {
-	return {};
-};
 
 export const actions: Actions = {
 	requestReset: async (event) => {
@@ -26,6 +23,13 @@ export const actions: Actions = {
 
 		if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
 			return fail(400, { error: 'Please enter a valid email address.', email });
+		}
+
+		if (!emailDeliveryConfigured()) {
+			return fail(503, {
+				error: "We can't send email right now. Please try again in a few minutes.",
+				email
+			});
 		}
 
 		try {

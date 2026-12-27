@@ -6,7 +6,10 @@ import {
 	extractPath,
 	fetchText,
 	inferFeedUrlFromHtml,
+	parseDateDetail,
+	parseDateField,
 	parseDateLike,
+	requireEventDate,
 	selectSourceUrl,
 	splitTags
 } from '../shared';
@@ -118,14 +121,14 @@ export const rssGenericAdapter: IngestionAdapter = {
 		}
 	},
 
-	async normalize(items, coil): Promise<NormalizeResult> {
+	async normalize(items, coil, config): Promise<NormalizeResult> {
 		const records: Array<NormalizedEvent | NormalizedFunding | NormalizedToolboxItem> = [];
 		const errors: NormalizeResult['errors'] = [];
 
 		items.forEach((item, index) => {
 			try {
 				if (coil === 'events') {
-					records.push(normalizeEvent(item));
+					records.push(normalizeEvent(item, config));
 					return;
 				}
 				if (coil === 'funding') {
@@ -204,7 +207,8 @@ function toParsedItem(
 			title: cleanText(readString(readMapped('title')) ?? readString(item.title)),
 			description:
 				cleanText(readString(readMapped('description'))) ??
-				cleanText(readString(item['content:encoded'])) ??
+				// <content:encoded>: the parser drops namespace prefixes.
+				cleanText(readString(item.encoded)) ??
 				cleanText(readString(item.content)) ??
 				cleanText(readString(item.summary)) ??
 				cleanText(readString(item.description)),
@@ -216,8 +220,8 @@ function toParsedItem(
 				parseDateLike(item.updated) ??
 				null,
 			deadline: parseDateLike(readMapped('deadline')),
-			start_date: parseDateLike(readMapped('start_date')),
-			event_date: parseDateLike(readMapped('event_date')),
+			start_date: parseDateField(readMapped('start_date')),
+			event_date: parseDateField(readMapped('event_date')),
 			location: cleanText(readString(readMapped('location'))),
 			categories: extractCategories(readMapped('categories') ?? item.category),
 			author:
@@ -240,7 +244,10 @@ function toParsedItem(
 function readMappedValue(record: Record<string, unknown>, mapping: string | string[] | undefined) {
 	if (!mapping) return null;
 	for (const path of Array.isArray(mapping) ? mapping : [mapping]) {
-		const value = extractPath(record, path);
+		// Field maps name elements as the feed writes them ("content:encoded",
+		// "dc:creator"); the parsed item holds them without the prefix.
+		const value =
+			extractPath(record, path) ?? extractPath(record, path.replace(/(^|\.)[\w-]+:/g, '$1'));
 		if (value !== null && value !== undefined && value !== '') return value;
 	}
 	return null;
@@ -255,13 +262,13 @@ function readMappedSourceItemId(
 	return null;
 }
 
-function normalizeEvent(item: ParsedItem): NormalizedEvent {
+function normalizeEvent(item: ParsedItem, config?: AdapterConfig): NormalizedEvent {
 	const title = readString(item.fields.title) ?? 'Untitled event';
-	const startDate =
-		parseDateLike(item.fields.start_date) ??
-		parseDateLike(item.fields.event_date) ??
-		parseDateLike(item.fields.published_at) ??
-		new Date().toISOString();
+	const date =
+		parseDateDetail(item.fields.start_date) ??
+		parseDateDetail(item.fields.event_date) ??
+		parseDateDetail(item.fields.published_at);
+	const startDate = requireEventDate(date?.iso ?? null, config);
 	const url = normalizeUrl(readString(item.fields.url));
 	const description = cleanText(readString(item.fields.description));
 	const categories = splitTags(item.fields.categories);
@@ -278,16 +285,18 @@ function normalizeEvent(item: ParsedItem): NormalizedEvent {
 		image_url: null,
 		start_date: startDate,
 		end_date: null,
-		start_time: startDate,
+		start_time: startDate || null,
 		end_time: null,
+		is_all_day: Boolean(date?.dateOnly),
 		timezone: null,
 		location_name: readString(item.fields.location),
 		location_address: null,
 		location_city: null,
 		location_state: null,
 		location_zip: null,
-		is_virtual: true,
-		virtual_url: url,
+		// A feed does not say an event is online; the article link is not a join link.
+		is_virtual: false,
+		virtual_url: null,
 		is_recurring: false,
 		recurrence_rule: null,
 		event_type: categories[0] ?? null,
@@ -353,8 +362,9 @@ function normalizeToolbox(item: ParsedItem): NormalizedToolboxItem {
 
 function inferToolboxFormat(url: string | null) {
 	if (!url) return 'html' as const;
-	if (url.endsWith('.pdf')) return 'pdf' as const;
-	if (url.match(/\.(mp4|mov|youtube|youtu\.be)/i)) return 'video' as const;
+	if (/\.pdf$/i.test(url)) return 'pdf' as const;
+	if (/\.(mp4|mov)$|^https?:\/\/([\w-]+\.)*(youtube\.com|youtu\.be)\//i.test(url))
+		return 'video' as const;
 	return 'html' as const;
 }
 
@@ -389,7 +399,13 @@ function readNestedString(value: unknown, key: string): string | null {
 function extractLink(value: unknown): string | null {
 	if (typeof value === 'string') return value.trim() || null;
 	if (Array.isArray(value)) {
-		for (const entry of value) {
+		// Atom: the page link is rel="alternate" (or has no rel). Links such as
+		// rel="self" and rel="replies" point at feeds, so they come last.
+		const pageLinks = value.filter((entry) => {
+			const rel = entry && typeof entry === 'object' ? (entry as { rel?: unknown }).rel : null;
+			return rel == null || rel === 'alternate';
+		});
+		for (const entry of [...pageLinks, ...value]) {
 			const found = extractLink(entry);
 			if (found) return found;
 		}

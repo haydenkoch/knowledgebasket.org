@@ -45,17 +45,13 @@ export function resolveSeoSocialImage(input: ResolveSeoSocialImageInput): string
 		baseUrl: input.baseUrl ?? undefined
 	});
 
-	if (resolvedImage) {
-		return resolvedImage;
-	}
-
 	return (
-		getSeoFallbackLandscapeImage(input.seed, {
-			baseUrl: input.baseUrl ?? undefined
-		}) ??
+		// Link previews do not show SVG images, so an SVG gives way to the fallback card.
+		(resolvedImage && !/\.svg(\?|#|$)/i.test(resolvedImage) ? resolvedImage : null) ??
 		resolveAbsoluteUrl(input.fallbackOgImage, {
 			origin: input.origin,
 			baseUrl: input.baseUrl ?? undefined
-		})
+		}) ??
+		getSeoFallbackLandscapeImage(input.seed, { baseUrl: input.baseUrl ?? undefined })
 	);
 }

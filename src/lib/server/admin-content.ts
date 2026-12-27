@@ -1,3 +1,6 @@
+import { readPricingTiers } from '$lib/utils/event-pricing';
+import { getEventTypeTags } from '$lib/utils/format';
+
 export function parseString(formData: FormData, key: string): string {
 	return formData.get(key)?.toString().trim() ?? '';
 }
@@ -26,6 +29,75 @@ export function parseList(formData: FormData, key: string): string[] | null {
 		.map((entry) => entry.trim())
 		.filter(Boolean);
 	return items.length > 0 ? items : null;
+}
+
+/** An event's ticket prices: none when left empty, null when they cannot be read. */
+export function parsePricingTiers(formData: FormData) {
+	const raw = parseString(formData, 'pricingTiers');
+	if (!raw) return [];
+	try {
+		return readPricingTiers(JSON.parse(raw));
+	} catch {
+		return null;
+	}
+}
+
+/** One entry per line. Names such as "First Nations, Inc." keep their commas. */
+export function parseLines(formData: FormData, key: string): string[] {
+	const entries = parseString(formData, key).split(/\r?\n/);
+	return [...new Set(entries.map((entry) => entry.trim()).filter(Boolean))];
+}
+
+/** `parseLines` for a column that is empty when nothing is chosen. */
+export function linesOrNull(formData: FormData, key: string): string[] | null {
+	const lines = parseLines(formData, key);
+	return lines.length ? lines : null;
+}
+
+/** An event's types, stored the way the public form stores them. Unchanged ones stay as they were. */
+export function eventTypeFields(
+	formData: FormData,
+	current: { type?: string; types?: string[] } = {}
+): { type: string | null; types: string[] | null } {
+	const chosen = parseLines(formData, 'types');
+	if (!formData.has('types') || chosen.join('\n') === getEventTypeTags(current).join('\n'))
+		return { type: current.type ?? null, types: current.types ?? null };
+	return { type: chosen.join(', ') || null, types: chosen.length ? chosen : null };
+}
+
+const socialNames: Record<string, string> = { 'youtu.be': 'youtube', 'fb.com': 'facebook' };
+
+/**
+ * Social links, one per line: "instagram: https://…", or only the address, which names itself.
+ * A line that cannot be read becomes an issue, so nothing typed is dropped without a word.
+ */
+export function parseSocialLinks(
+	issues: string[],
+	formData: FormData,
+	key: string
+): Record<string, string> {
+	const links: Record<string, string> = {};
+	for (const line of parseString(formData, key).split(/\r?\n/)) {
+		const typed = line.trim();
+		if (!typed) continue;
+		const [, name, rest] = /^(?!https?:)([^:/.]+):(.*)$/i.exec(typed) ?? [undefined, '', typed];
+		const address = rest.trim();
+		const url = /^https?:/i.test(address) ? address : `https://${address}`;
+		const host = isValidHttpUrl(url) ? new URL(url).hostname.replace(/^www\./, '') : '';
+		if (!host.includes('.') || /[\s@]/.test(address.split(/[/?#]/)[0])) {
+			issues.push(`Check the social link “${typed}”. Paste its full web address.`);
+			continue;
+		}
+		const platform = name.trim().toLowerCase() || socialNames[host] || host.split('.').at(-2)!;
+		if (platform in links) {
+			issues.push(
+				`Two social links are called “${platform}”. Put a different name first, such as “${platform} shop: https://…”.`
+			);
+			continue;
+		}
+		links[platform] = url;
+	}
+	return links;
 }
 
 export function normalizeStatus<T extends string>(
@@ -92,6 +164,18 @@ function coerceDate(value: string | Date | null | undefined): Date | null {
 	if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
 	const parsed = new Date(value);
 	return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * A draft is kept with only a title. A live listing can always be taken down, even when an older
+ * one lacks details now required.
+ */
+export function detailsCanWait(formData: FormData): boolean {
+	const status = parseString(formData, 'status');
+	return (
+		status === 'draft' ||
+		(parseString(formData, 'loadedStatus') === 'published' && status !== 'published')
+	);
 }
 
 type ModerationState = {
@@ -193,4 +277,9 @@ export function buildModerationFields(
 		cancelledAt: null,
 		reviewedById: current.reviewedById ?? null
 	};
+}
+
+/** `%value%` for ILIKE, with the user's own `%`, `_` and `\` matched literally. */
+export function containsPattern(value: string): string {
+	return `%${value.replace(/[\\%_]/g, '\\$&')}%`;
 }

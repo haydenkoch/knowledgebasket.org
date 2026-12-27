@@ -1,28 +1,43 @@
 <script lang="ts">
-	import type { PageData } from './$types';
-	import { enhance } from '$app/forms';
-	import * as Table from '$lib/components/ui/table/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import * as Card from '$lib/components/ui/card/index.js';
+	import AdminRow from '$lib/components/organisms/admin/AdminRow.svelte';
+	import Disclosure from '$lib/components/organisms/admin/Disclosure.svelte';
+	import ListToolbar from '$lib/components/organisms/admin/ListToolbar.svelte';
 	import * as Empty from '$lib/components/ui/empty/index.js';
+	import { toast } from 'svelte-sonner';
+	import type { PageProps } from './$types';
+	import { enhance } from '$app/forms';
+	import { Button } from '$lib/components/ui/button/index.js';
+	import * as Dialog from '$lib/components/ui/dialog/index.js';
+	import Plus from '@lucide/svelte/icons/plus';
 	import { Input } from '$lib/components/ui/input/index.js';
+	import TextField from '$lib/components/organisms/admin/TextField.svelte';
 	import { Label } from '$lib/components/ui/label/index.js';
-	import { formatDisplayDateTime } from '$lib/utils/display';
-	import AdminReviewQueue from '$lib/components/organisms/admin/AdminReviewQueue.svelte';
-	import StatusBadge from '$lib/components/organisms/admin/StatusBadge.svelte';
-	import Pencil from '@lucide/svelte/icons/pencil';
-	import Eye from '@lucide/svelte/icons/eye';
-	import Mail from '@lucide/svelte/icons/mail';
-	import Download from '@lucide/svelte/icons/download';
-	import ExternalLink from '@lucide/svelte/icons/external-link';
-	import { timeAgo } from '$lib/admin/labels.js';
+	import AdminReviewQueue, {
+		type QueueColumn
+	} from '$lib/components/organisms/admin/AdminReviewQueue.svelte';
+	import { shortDate, timeAgo } from '$lib/admin/labels.js';
+	import { keepFocus, lostText } from '$lib/components/organisms/admin/editor-support';
 
-	let { data }: { data: PageData } = $props();
+	let creating = $state(false);
+	let createError = $state('');
+	let adding = $state(false);
+	let { data }: PageProps = $props();
+
+	const columns: QueueColumn<(typeof data.events)[number]>[] = [
+		{ label: 'Organization', value: (item) => item.organizationName || item.hostOrg },
+		{ label: 'Location', value: (item) => item.venueName || item.location },
+		{
+			label: 'Starts',
+			date: true,
+			sort: 'start',
+			value: (item) => (item.startDate ? shortDate(item.startDate) : 'No date')
+		}
+	];
 
 	const statuses = $derived.by(() => [
 		{ value: 'all', label: 'All' },
 		...(data.statusCounts?.draft ? [{ value: 'draft', label: 'Draft' }] : []),
-		{ value: 'pending', label: 'Pending' },
+		{ value: 'pending', label: 'In review' },
 		{ value: 'published', label: 'Published' },
 		{ value: 'rejected', label: 'Rejected' },
 		...(data.statusCounts?.cancelled ? [{ value: 'cancelled', label: 'Cancelled' }] : [])
@@ -37,31 +52,24 @@
 	const exportBase = $derived(
 		`/admin/events/export?status=${data.currentStatus}&search=${encodeURIComponent(data.currentSearch ?? '')}&sort=${data.currentSort}&order=${data.currentOrder}`
 	);
+	const tools = $derived([
+		{ href: '/admin/events?tab=lists', label: 'Curated lists' },
+		{ href: '/admin/events/duplicates', label: 'Possible duplicates' },
+		...(data.legacyImportEnabled
+			? [{ href: '/admin/events/import', label: 'Calendar import' }]
+			: []),
+		{ href: `${exportBase}&format=csv`, label: 'Export CSV', download: true as const },
+		{ href: `${exportBase}&format=ical`, label: 'Export iCal', download: true as const }
+	]);
 </script>
 
-<div class="space-y-6">
-	<div class="flex flex-wrap items-center gap-2">
-		<Button
-			href="/admin/events?tab=queue"
-			variant={data.currentTab === 'queue' ? 'default' : 'outline'}
-			size="sm"
-		>
-			Review queue
-		</Button>
-		<Button
-			href="/admin/events?tab=lists"
-			variant={data.currentTab === 'lists' ? 'default' : 'outline'}
-			size="sm"
-		>
-			Curated lists
-		</Button>
-	</div>
-
+<div class="pt-0">
 	{#if data.currentTab === 'queue'}
 		<AdminReviewQueue
 			title="Events"
 			description="Review, edit, and publish event listings."
 			items={data.events}
+			{columns}
 			total={data.total}
 			{statuses}
 			statusCounts={data.statusCounts}
@@ -72,183 +80,105 @@
 			currentOrder={data.currentOrder}
 			{sortOptions}
 			searchPlaceholder="Search events…"
-			addHref="/admin/events/new"
+			section="events"
 			addLabel="Add event"
 			emptyTitle="No events yet"
-			emptyDescription="Create your first event to get started."
-			sectionTitle="Events"
-			tableAriaLabel="Events review queue"
-			tableMinWidthClass="min-w-[760px]"
-			columnCount={7}
+			emptyDescription="Add your first event to get started."
 			itemLabelSingular="event"
 			itemLabelPlural="events"
-			selectionLabel={(event) => `Select ${event.title}`}
-			approvedToast="Events approved"
-			rejectedToast="Events rejected"
-			deletedToast="Events deleted"
-			rejectPlaceholder="Add a rejection reason for these events (optional)"
-		>
-			{#snippet actions()}
-				<Button href={`${exportBase}&format=csv`} variant="secondary" title="Export to CSV">
-					<Download class="mr-2 h-4 w-4" />
-					CSV
-				</Button>
-				<Button href={`${exportBase}&format=ical`} variant="secondary" title="Export to iCal">
-					<Download class="mr-2 h-4 w-4" />
-					iCal
-				</Button>
-			{/snippet}
-
-			{#snippet headCells()}
-				<Table.Head>Title</Table.Head>
-				<Table.Head>Status</Table.Head>
-				<Table.Head>Organization</Table.Head>
-				<Table.Head>Start date</Table.Head>
-				<Table.Head>Submitted</Table.Head>
-				<Table.Head class="text-right">Actions</Table.Head>
-			{/snippet}
-
-			{#snippet rowCells(event)}
-				<Table.Cell class="font-medium">{event.title}</Table.Cell>
-				<Table.Cell>
-					<StatusBadge status={event.status ?? 'unknown'} />
-				</Table.Cell>
-				<Table.Cell class="text-sm text-[var(--mid)]">
-					{event.organizationName ?? event.hostOrg ?? '—'}
-				</Table.Cell>
-				<Table.Cell class="text-sm text-[var(--mid)]">
-					{formatDisplayDateTime(event.startDate, undefined, '—')}
-				</Table.Cell>
-				<Table.Cell class="text-sm text-[var(--mid)]">
-					{#if event.createdAt}
-						<div>{timeAgo(event.createdAt)}</div>
-						{#if event.submitterName || event.submitterEmail}
-							<div class="text-xs">{event.submitterName ?? event.submitterEmail}</div>
-						{/if}
-					{:else}
-						—
-					{/if}
-				</Table.Cell>
-				<Table.Cell class="text-right">
-					<div class="flex items-center justify-end gap-1">
-						<Button href={`/admin/events/${event.id}`} variant="ghost" size="icon-sm" title="Edit">
-							<Pencil class="h-4 w-4" />
-						</Button>
-						{#if event.slug}
-							<Button
-								href={`/events/${event.slug}`}
-								variant="ghost"
-								size="icon-sm"
-								title="View on site"
-								target="_blank"
-							>
-								<Eye class="h-4 w-4" />
-							</Button>
-						{/if}
-						{#if event.contactEmail}
-							<Button
-								href={`mailto:${event.contactEmail}`}
-								variant="ghost"
-								size="icon-sm"
-								title="Email contact"
-							>
-								<Mail class="h-4 w-4" />
-							</Button>
-						{/if}
-					</div>
-				</Table.Cell>
-			{/snippet}
-		</AdminReviewQueue>
+			{tools}
+		/>
 	{:else}
-		<div class="grid gap-6 xl:grid-cols-[360px_minmax(0,1fr)]">
-			<Card.Root>
-				<Card.Header>
-					<Card.Title>Create list</Card.Title>
-					<Card.Description>
-						Curated lists power the featured rail and iCal feeds without leaving the Events
-						workspace.
-					</Card.Description>
-				</Card.Header>
-				<Card.Content>
-					<form method="POST" action="?/createList" use:enhance class="space-y-4">
-						<div class="space-y-1.5">
-							<Label for="title">Title</Label>
-							<Input id="title" name="title" placeholder="Featured" required />
-						</div>
-						<div class="space-y-1.5">
-							<Label for="slug">Slug</Label>
-							<Input id="slug" name="slug" placeholder="featured" />
-						</div>
-						<Button type="submit" class="w-full">Create list</Button>
-					</form>
-				</Card.Content>
-			</Card.Root>
-
-			<Card.Root>
-				<Card.Header>
-					<Card.Title>Curated lists</Card.Title>
-					<Card.Description>
-						Manage homepage-ready event collections, item order, and feed links from one place.
-					</Card.Description>
-				</Card.Header>
-				<Card.Content class="overflow-x-auto">
-					{#if data.lists.length === 0}
-						<Empty.Root>
-							<Empty.Header>
-								<Empty.Title>No lists yet</Empty.Title>
-								<Empty.Description>
-									Create your first curated list to feature a custom set of events.
-								</Empty.Description>
-							</Empty.Header>
-						</Empty.Root>
-					{:else}
-						<Table.Root class="min-w-[680px]">
-							<Table.Header>
-								<Table.Row>
-									<Table.Head>Title</Table.Head>
-									<Table.Head>Slug</Table.Head>
-									<Table.Head>Items</Table.Head>
-									<Table.Head>Updated</Table.Head>
-									<Table.Head class="text-right">Actions</Table.Head>
-								</Table.Row>
-							</Table.Header>
-							<Table.Body>
-								{#each data.lists as list}
-									<Table.Row>
-										<Table.Cell class="font-medium">{list.title}</Table.Cell>
-										<Table.Cell class="text-sm text-[var(--mid)]">{list.slug}</Table.Cell>
-										<Table.Cell class="text-sm text-[var(--mid)]">{list.itemCount}</Table.Cell>
-										<Table.Cell class="text-sm text-[var(--mid)]">
-											{list.updatedAt ? timeAgo(list.updatedAt) : '—'}
-										</Table.Cell>
-										<Table.Cell class="text-right">
-											<div class="flex items-center justify-end gap-2">
-												<Button href={`/admin/events/lists/${list.id}`} variant="ghost" size="sm">
-													Edit
-												</Button>
-												<Button
-													href={`/events/feed.ics?list=${list.slug}`}
-													variant="ghost"
-													size="sm"
-													target="_blank"
-												>
-													Feed
-												</Button>
-												{#if list.slug === 'featured'}
-													<Button href="/events" variant="ghost" size="sm" target="_blank">
-														<ExternalLink class="mr-2 h-4 w-4" />
-														Events page
-													</Button>
-												{/if}
-											</div>
-										</Table.Cell>
-									</Table.Row>
-								{/each}
-							</Table.Body>
-						</Table.Root>
-					{/if}
-				</Card.Content>
-			</Card.Root>
+		<div class="space-y-3">
+			<ListToolbar title="Curated lists" count={data.lists.length}>
+				{#snippet actions()}
+					<Dialog.Root bind:open={creating} onOpenChange={() => (createError = '')}>
+						<Dialog.Trigger
+							>{#snippet child({ props })}<Button {...props} size="sm"><Plus />Add list</Button
+								>{/snippet}</Dialog.Trigger
+						>
+						<Dialog.Content>
+							<Dialog.Header>
+								<Dialog.Title>Add list</Dialog.Title>
+								<Dialog.Description
+									>Group events into a calendar people can follow.</Dialog.Description
+								>
+							</Dialog.Header>
+							<form
+								method="POST"
+								action="?/createList"
+								use:enhance={({ cancel }) => {
+									if (adding) return cancel();
+									adding = true;
+									return async ({ result, update }) => {
+										adding = false;
+										if (result.type === 'redirect' && result.location.startsWith('/admin/')) {
+											creating = false;
+											toast.success('List added');
+										} else
+											createError = String(
+												result.type === 'error'
+													? lostText(result)
+													: ('data' in result && result.data?.error) ||
+															'Could not add the list. Try again.'
+											);
+										if (result.type !== 'error') await update({ reset: false });
+										if (result.type === 'redirect') void keepFocus();
+									};
+								}}
+								class="space-y-4"
+							>
+								<TextField name="title" label="Name" required />
+								<Disclosure title="Technical details">
+									<div class="space-y-1.5">
+										<Label for="slug">Calendar feed address</Label>
+										<Input id="slug" name="slug" placeholder="Made from the name" />
+									</div>
+								</Disclosure>
+								{#if createError}<p role="alert" class="text-sm text-destructive">
+										{createError}
+									</p>{/if}
+								<Dialog.Footer>
+									<Button type="button" variant="outline" onclick={() => (creating = false)}
+										>Cancel</Button
+									>
+									<Button type="submit" aria-disabled={adding}
+										>{adding ? 'Adding…' : 'Add list'}</Button
+									>
+								</Dialog.Footer>
+							</form>
+						</Dialog.Content>
+					</Dialog.Root>
+				{/snippet}
+			</ListToolbar>
+			{#if data.lists.length}
+				<ul class="divide-y divide-border border-y border-border">
+					{#each data.lists as list (list.id)}
+						<AdminRow
+							href="/admin/events/lists/{list.id}"
+							title={list.title}
+							image={{ imageUrl: list.coverUrl, status: 'published' }}
+							kind="events"
+							details={[
+								`${list.itemCount} ${list.itemCount === 1 ? 'event' : 'events'}`,
+								list.visibleCount < list.itemCount &&
+									`${list.visibleCount || 'None'} still to come`,
+								list.updatedAt && `Updated ${timeAgo(list.updatedAt)}`
+							]}
+						/>
+					{/each}
+				</ul>
+			{:else}
+				<Empty.Root>
+					<Empty.Header>
+						<h2 class="mb-1 text-lg font-semibold">No lists yet</h2>
+						<Empty.Description>Group events into a calendar people can follow.</Empty.Description>
+					</Empty.Header>
+					<Empty.Content>
+						<Button size="sm" onclick={() => (creating = true)}><Plus />Add list</Button>
+					</Empty.Content>
+				</Empty.Root>
+			{/if}
 		</div>
 	{/if}
 </div>

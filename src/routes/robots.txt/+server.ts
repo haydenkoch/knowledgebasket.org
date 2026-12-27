@@ -11,7 +11,6 @@ export const GET: RequestHandler = async ({ url }) => {
 		'Disallow: /auth',
 		'Disallow: /orgs',
 		'Disallow: /org-invites',
-		'Disallow: /demo',
 		'Disallow: /api/',
 		'Disallow: /events/submit',
 		'Disallow: /funding/submit',

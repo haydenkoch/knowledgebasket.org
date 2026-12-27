@@ -56,8 +56,7 @@ const organizationDefinitions = [
 		aliases: ['Maidu Museum and Historic Site', 'Maidu Museum'],
 		description:
 			'Maidu Museum & Historic Site preserves and shares Maidu history, art, and place-based knowledge through exhibitions, education, and public programming in Roseville.',
-		website:
-			'https://www.roseville.ca.us/government/departments/library/maidu_museum_historic_site',
+		website: 'https://www.roseville.ca.gov/maidu_museum_historic_site/index.php',
 		orgType: 'Museum',
 		region: 'Sacramento Valley',
 		city: 'Roseville',
@@ -230,7 +229,7 @@ const venueDefinitions = [
 		city: 'Riverside',
 		state: 'CA',
 		zip: '92501',
-		website: 'http://riversidecvb.com/conventioncenter/',
+		website: 'https://riversidecvb.com/riverside-convention-center/',
 		venueType: 'Convention Center'
 	}
 ];
@@ -345,7 +344,7 @@ const eventUpdates = [
 		slug: 'comic-creation',
 		organizationSlug: 'maidu-museum-historic-site',
 		eventUrl:
-			'https://www.roseville.ca.us/government/departments/library/maidu_museum_historic_site/events_exhibits',
+			'https://www.roseville.ca.gov/maidu_museum_historic_site/programs_and_events/index.php',
 		registrationUrl:
 			'https://anc.apm.activecommunities.com/cityofroseville/activity/search/detail/14274?onlineSiteId=0&from_original_cui=true&locale=en-US',
 		ageRestriction: 'Ages 6-12',
@@ -592,7 +591,7 @@ const eventUpdates = [
 		slug: 'elderberry-clapper-stick-workshop',
 		organizationSlug: 'maidu-museum-historic-site',
 		eventUrl:
-			'https://www.roseville.ca.us/government/departments/library/maidu_museum_historic_site/events_exhibits',
+			'https://www.roseville.ca.gov/maidu_museum_historic_site/programs_and_events/index.php',
 		registrationUrl:
 			'https://anc.apm.activecommunities.com/cityofroseville/activity/search/detail/14309?onlineSiteId=0&from_original_cui=true&locale=en-US',
 		ageRestriction: 'Adults',

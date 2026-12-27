@@ -4,8 +4,6 @@
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
 	import SearchIcon from '@lucide/svelte/icons/search';
-	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import X from '@lucide/svelte/icons/x';
 	import type { CoilKey } from '$lib/data/kb';
 	import type { SearchResponse } from '$lib/server/search-contracts';
@@ -80,24 +78,11 @@
 		if (pathname.startsWith('/toolbox')) return 'toolbox';
 		return null;
 	});
-	const currentScopeLabel = $derived(
-		currentScope === 'redpages'
-			? 'Red Pages'
-			: currentScope === 'events'
-				? 'Events'
-				: currentScope === 'funding'
-					? 'Funding'
-					: currentScope === 'jobs'
-						? 'Jobs'
-						: currentScope === 'toolbox'
-							? 'Toolbox'
-							: null
-	);
 	const searchAllHref = $derived(buildSearchHref({ q: query, scope: selectedScope }));
 	const inputBadgeLabel = $derived(SEARCH_SCOPE_LABELS[selectedScope]);
 	const inputPrompt = $derived(
 		selectedScope === 'all'
-			? 'Search with natural language'
+			? 'Search events, funding, jobs and more'
 			: `Searching in ${SEARCH_SCOPE_LABELS[selectedScope]}`
 	);
 
@@ -131,7 +116,8 @@
 		}
 
 		controller?.abort();
-		controller = new AbortController();
+		const request = new AbortController();
+		controller = request;
 		loading = true;
 		errorMessage = '';
 
@@ -142,10 +128,10 @@
 					q: term,
 					surface: 'global',
 					scope: selectedScope,
-					limit: 10,
+					limit: selectedScope === 'all' ? 4 : 10,
 					sort: 'relevance'
 				},
-				controller
+				request
 			);
 			search = nextSearch;
 			if (query.trim() !== term) return;
@@ -172,7 +158,8 @@
 			search = null;
 			errorMessage = 'Search is temporarily unavailable.';
 		} finally {
-			loading = false;
+			// A newer search may have replaced this one and still be loading.
+			if (controller === request) loading = false;
 		}
 	}
 
@@ -263,63 +250,33 @@
 </script>
 
 {#snippet searchSurface()}
-	<Command.Root
-		value={query}
-		class="bg-[linear-gradient(180deg,color-mix(in_srgb,var(--color-alpine-100,var(--bone))_76%,white)_0%,white_18%,white_100%)] text-[var(--dark)]"
-	>
-		<div
-			class="flex items-center gap-3 border-b border-[color:var(--rule)] bg-white/90 py-2 pr-12 pl-4 backdrop-blur"
-		>
-			<div class="relative min-w-0 flex-1">
-				{#if !isMobile.current}
-					<div class="absolute top-1/2 left-3 z-10 flex -translate-y-1/2 items-center gap-1.5">
-						<button
-							type="button"
-							class="inline-flex cursor-pointer items-center gap-1 rounded-[0.3rem] border border-[color:var(--rule)] bg-[color-mix(in_srgb,var(--color-lakebed-950)_4%,white)] px-2.5 py-1 text-[10px] font-semibold tracking-[0.08em] text-[var(--dark)] uppercase transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_8%,white)]"
-							onclick={() => inputEl?.focus()}
-							onmousedown={(e) => e.preventDefault()}
-							tabindex={-1}
-						>
-							<Sparkles class="h-3 w-3 text-[var(--color-lakebed-900)]" />
-							{inputBadgeLabel}
-						</button>
-						{#if selectedScope !== 'all'}
-							<button
-								type="button"
-								class="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-[color:var(--rule)] bg-[color-mix(in_srgb,var(--color-lakebed-950)_4%,white)] text-[var(--mid)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_12%,white)] hover:text-[var(--dark)]"
-								aria-label="Clear scope filter"
-								onclick={clearScope}
-								onmousedown={(e) => e.preventDefault()}
-								tabindex={-1}
-							>
-								<X class="h-3 w-3" />
-							</button>
-						{/if}
-					</div>
-				{/if}
+	<Command.Root shouldFilter={false} class="bg-white text-[var(--dark)]">
+		<div class="flex items-center gap-2 border-b border-[color:var(--rule)] py-1 pr-12 pl-4">
+			<SearchIcon class="size-4 shrink-0 text-[var(--mid)]" aria-hidden="true" />
+			{#if !isMobile.current && selectedScope !== 'all'}
+				<button
+					type="button"
+					class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-secondary px-2 text-sm font-semibold text-[var(--dark)] transition-colors hover:bg-secondary/80"
+					aria-label={`Search everything instead of ${inputBadgeLabel}`}
+					onclick={clearScope}
+					onmousedown={(e) => e.preventDefault()}
+				>
+					{inputBadgeLabel}
+					<X class="size-3.5" aria-hidden="true" />
+				</button>
+			{/if}
+			<div class="min-w-0 flex-1">
 				<CommandPrimitive.Input bind:ref={inputEl} bind:value={query} placeholder={inputPrompt}>
 					{#snippet child({ props })}
 						<input
 							{...props}
 							oninput={onInput}
 							onkeydown={onInputKeydown}
-							class="flex h-10 w-full min-w-0 rounded-md bg-transparent py-3 pr-10 text-[15px] text-[var(--dark)] outline-none placeholder:text-[var(--mid)] disabled:cursor-not-allowed disabled:opacity-50 {isMobile.current
-								? 'pl-2'
-								: selectedScope !== 'all'
-									? 'pl-[11rem]'
-									: 'pl-[9.25rem]'}"
+							class="h-10 w-full min-w-0 bg-transparent text-base text-[var(--dark)] outline-none placeholder:text-[var(--mid)]"
 							autocomplete="off"
 						/>
 					{/snippet}
 				</CommandPrimitive.Input>
-				<button
-					type="button"
-					class="absolute top-1/2 right-0 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[0.4rem] bg-[var(--color-lakebed-900)] text-white transition-colors hover:bg-[var(--color-lakebed-950)]"
-					onclick={searchAll}
-					aria-label="Submit search"
-				>
-					<ChevronRight class="h-4 w-4" />
-				</button>
 			</div>
 		</div>
 
@@ -334,40 +291,37 @@
 				/>
 
 				<div
-					class="mt-1 border-t border-[color:var(--rule)] px-2 pt-2 pb-1 text-[9px] font-semibold tracking-[0.1em] text-[var(--mid)]/70 uppercase"
+					class="mt-1 border-t border-[color:var(--rule)] px-3 pt-3 pb-1 text-sm font-semibold text-[var(--dark)]"
 				>
 					Trending
 				</div>
 				<Command.Group class="px-1 pb-1">
-					{#each isMobile.current ? PUBLIC_POPULAR_SEARCHES.slice(0, 3) : PUBLIC_POPULAR_SEARCHES as term}
+					{#each isMobile.current ? PUBLIC_POPULAR_SEARCHES.slice(0, 3) : PUBLIC_POPULAR_SEARCHES as term (term)}
 						<Command.Item
-							value={term}
+							value={`popular:${term}`}
 							onSelect={() => void navigate(buildScopedSearchHref(term, selectedScope))}
-							class="rounded-[0.4rem] px-2 py-1.5 aria-selected:bg-[color-mix(in_srgb,var(--color-lakebed-950)_8%,white)] aria-selected:text-[var(--dark)]"
+							class="rounded-md px-2 py-2 aria-selected:bg-[color-mix(in_srgb,var(--color-lakebed-950)_8%,white)] aria-selected:text-[var(--dark)]"
 						>
 							<SearchIcon class="h-3.5 w-3.5 shrink-0 text-[var(--mid)]" />
-							<span class="truncate text-[13px] font-medium text-[var(--dark)]">{term}</span>
-							<span class="ml-auto shrink-0 text-[10px] text-[var(--mid)]/60">
-								in {SEARCH_SCOPE_LABELS[selectedScope].toLowerCase()}
-							</span>
+							<span class="truncate text-sm font-medium text-[var(--dark)]">{term}</span>
 						</Command.Item>
 					{/each}
 				</Command.Group>
 
 				<div
-					class="mt-1 border-t border-[color:var(--rule)] px-2 pt-2 pb-1 text-[9px] font-semibold tracking-[0.1em] text-[var(--mid)]/70 uppercase"
+					class="mt-1 border-t border-[color:var(--rule)] px-3 pt-3 pb-1 text-sm font-semibold text-[var(--dark)]"
 				>
 					Jump to
 				</div>
 				<Command.Group class="px-1 pb-1">
-					{#each isMobile.current ? quickLinks.slice(0, 2) : quickLinks as link}
+					{#each isMobile.current ? quickLinks.slice(0, 2) : quickLinks as link (link.id)}
 						<Command.Item
-							value={`${link.label} ${link.meta}`}
+							value={`quick:${link.id}`}
 							onSelect={() => void navigate(link.href)}
-							class="rounded-[0.4rem] px-2 py-1.5 aria-selected:bg-[color-mix(in_srgb,var(--color-lakebed-950)_8%,white)] aria-selected:text-[var(--dark)]"
+							class="rounded-md px-2 py-2 aria-selected:bg-[color-mix(in_srgb,var(--color-lakebed-950)_8%,white)] aria-selected:text-[var(--dark)]"
 						>
-							<span class="truncate text-[13px] font-medium text-[var(--dark)]">{link.label}</span>
-							<span class="ml-auto shrink-0 truncate text-[10px] text-[var(--mid)]/60">
+							<span class="truncate text-sm font-medium text-[var(--dark)]">{link.label}</span>
+							<span class="ml-auto hidden truncate text-sm text-[var(--mid)] sm:inline">
 								{link.meta}
 							</span>
 						</Command.Item>
@@ -380,7 +334,7 @@
 			{:else}
 				{#if search?.experience.degraded && search.experience.degradedLabel}
 					<div
-						class="mb-3 rounded-[0.45rem] border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+						class="mb-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"
 					>
 						{search.experience.degradedLabel}
 					</div>
@@ -400,7 +354,7 @@
 
 		{#if !isMobile.current}
 			<div
-				class="flex items-center gap-3 border-t border-[color:var(--rule)] px-4 py-2 text-[11px] text-[var(--mid)]/60"
+				class="flex items-center gap-3 border-t border-[color:var(--rule)] px-4 py-2 text-xs text-[var(--mid)]"
 			>
 				<span><kbd class="font-sans">↑↓</kbd> navigate</span>
 				<span><kbd class="font-sans">↵</kbd> open</span>
@@ -424,7 +378,7 @@
 		}
 	>
 		<Drawer.Content
-			class="max-h-[70vh] overflow-hidden border-[color:var(--rule)] bg-[var(--background)] p-0 shadow-[0_30px_90px_rgba(10,18,28,0.28)]"
+			class="max-h-[70vh] overflow-hidden border-[color:var(--rule)] bg-[var(--background)] p-0 shadow-xl"
 		>
 			<Drawer.Header class="sr-only">
 				<Drawer.DrawerTitle>Search Knowledge Basket</Drawer.DrawerTitle>
@@ -446,7 +400,7 @@
 		}
 	>
 		<Dialog.Content
-			class="max-w-[min(40rem,calc(100vw-2rem))] overflow-hidden rounded-[0.85rem] border-[color:var(--rule)] bg-[var(--background)] p-0 shadow-[0_30px_90px_rgba(10,18,28,0.28)] sm:max-w-[min(40rem,calc(100vw-2rem))]"
+			class="max-w-[min(40rem,calc(100vw-2rem))] overflow-hidden rounded-lg border-[color:var(--rule)] bg-[var(--background)] p-0 shadow-xl sm:max-w-[min(40rem,calc(100vw-2rem))]"
 		>
 			<Dialog.Header class="sr-only">
 				<Dialog.Title>Search Knowledge Basket</Dialog.Title>

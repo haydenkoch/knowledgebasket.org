@@ -1,8 +1,12 @@
+import { getEventChoices } from '$lib/server/taxonomy';
 import { fail } from '@sveltejs/kit';
+import { isAbsoluteHttpUrl } from '$lib/config/public-assets';
 import type { Actions } from './$types';
 import { createEvent } from '$lib/server/events';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
 import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_SIZE, uploadImage } from '$lib/server/upload';
+
+export const load = async () => getEventChoices();
 
 type EventSubmitDeps = {
 	createEvent: (data: Parameters<typeof createEvent>[0]) => Promise<unknown>;
@@ -15,12 +19,6 @@ export function _createEventSubmitActions(
 	return {
 		default: async (event) => {
 			const rateLimit = consumeRateLimit(event, RATE_LIMIT_POLICIES.publicSubmit, '/events/submit');
-			if (!rateLimit.allowed) {
-				return fail(429, {
-					error: `Too many submissions. Please wait ${rateLimit.retryAfterSeconds} seconds and try again.`
-				});
-			}
-
 			const { request, locals } = event;
 			const formData = await request.formData();
 			const event_name = (formData.get('event_name') as string)?.trim();
@@ -73,6 +71,23 @@ export function _createEventSubmitActions(
 				email
 			};
 
+			if (!rateLimit.allowed) {
+				return fail(429, {
+					error: `Too many submissions. Please wait ${rateLimit.retryAfterSeconds} seconds and try again.`,
+					values
+				});
+			}
+
+			// The form was opened signed in but the session has since ended. Saving
+			// now would detach the submission from the account that wrote it.
+			if (formData.get('signed_in') && !locals.user) {
+				return fail(401, {
+					error:
+						'You were signed out before this was sent, so it has not been submitted. Sign in again in another tab, then press Submit. Nothing you typed has been lost.',
+					values
+				});
+			}
+
 			if (
 				!event_name ||
 				!host_org ||
@@ -90,6 +105,22 @@ export function _createEventSubmitActions(
 				return fail(400, {
 					error:
 						'Please fill in all required fields: Event name, Host organization, Event type, Geography, Audience, Cost, Description, Start date, City/State, Event URL, Your name, and Your email.',
+					values
+				});
+			}
+
+			if (!isAbsoluteHttpUrl(event_url)) {
+				return fail(400, {
+					error: 'Event URL must be a full link starting with http:// or https://.',
+					values
+				});
+			}
+
+			const start = Date.parse(start_date);
+			// A one-day event may end on the day it starts, as the publish check allows.
+			if (!Number.isFinite(start) || (end_date && !(Date.parse(end_date) >= start))) {
+				return fail(400, {
+					error: 'Enter a valid start date, and an end date on or after it.',
 					values
 				});
 			}
@@ -120,7 +151,14 @@ export function _createEventSubmitActions(
 
 			let imageUrl: string | undefined;
 			if (image && image.size > 0) {
-				imageUrl = await deps.uploadImage(image, 'events');
+				try {
+					imageUrl = await deps.uploadImage(image, 'events');
+				} catch {
+					return fail(503, {
+						error: 'The image upload failed. Try again or submit without it.',
+						values
+					});
+				}
 			}
 
 			const locationParts = [venue, address, city_state].filter(Boolean);

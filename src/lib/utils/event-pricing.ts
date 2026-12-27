@@ -30,8 +30,7 @@ export type EventPricingSummary = {
 const currencyFormatter = new Intl.NumberFormat('en-US', {
 	style: 'currency',
 	currency: 'USD',
-	maximumFractionDigits: 2,
-	minimumFractionDigits: 0
+	trailingZeroDisplay: 'stripIfInteger'
 });
 
 const genericCostLabels = new Set([
@@ -62,6 +61,20 @@ function isFiniteNumber(value: unknown): value is number {
 
 function formatUsd(value: number): string {
 	return currencyFormatter.format(value);
+}
+
+/** Ticket prices as pages can show them, or null when the value is anything else. */
+export function readPricingTiers(value: unknown): PricingTier[] | null {
+	const readable = (tier: unknown) => {
+		if (!tier || typeof tier !== 'object') return false;
+		const { label, price } = tier as Partial<Record<keyof PricingTier, unknown>>;
+		return (
+			(label == null || typeof label === 'string') &&
+			(price == null || isFiniteNumber(price)) &&
+			(label != null || price != null)
+		);
+	};
+	return Array.isArray(value) && value.every(readable) ? value : null;
 }
 
 function sortPricingTiers(tiers?: PricingTier[]): PricingTier[] {
@@ -123,6 +136,8 @@ function getPriceRangeLabel(minPrice: number | null, maxPrice: number | null): s
 
 function isFreeEvent(costText: string, minPrice: number | null): boolean {
 	if (minPrice === 0) return true;
+	// A stated price outranks the word: "$20, members free" is not a free event.
+	if (minPrice != null && minPrice > 0) return false;
 	if (
 		costText.includes('free') ||
 		costText.includes('complimentary') ||
@@ -240,13 +255,21 @@ export function getEventPricingSummary(
 		badgeTone = 'variable';
 	}
 
+	const summaryLabel = isFree && !maxPrice ? 'Free' : (rangeLabel ?? badgeLabel ?? costText);
+	// "$45 – $180" says nothing that the "$45-$180" summary has not already said.
+	const comparable = (value: string | null) => value?.replace(/\s+/g, '').replace(/[–—]/g, '-');
 	const detailNote =
-		costText && !isGenericCostText(costText) && costText !== badgeLabel ? costText : null;
+		costText &&
+		!isGenericCostText(costText) &&
+		costText !== badgeLabel &&
+		comparable(costText) !== comparable(summaryLabel)
+			? costText
+			: null;
 
 	return {
 		badgeLabel,
 		badgeTone,
-		summaryLabel: rangeLabel ?? badgeLabel ?? costText,
+		summaryLabel,
 		detailNote,
 		filterBucket,
 		minPrice,

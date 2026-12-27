@@ -15,6 +15,7 @@
 		ref = $bindable(null),
 		open = $bindable(true),
 		onOpenChange = () => {},
+		remember = true,
 		class: className,
 		style,
 		children,
@@ -22,6 +23,8 @@
 	}: WithElementRef<HTMLAttributes<HTMLDivElement>> & {
 		open?: boolean;
 		onOpenChange?: (open: boolean) => void;
+		/** Off for the public menu, which would otherwise overwrite the admin sidebar's saved state. */
+		remember?: boolean;
 	} = $props();
 
 	const sidebar = setSidebar({
@@ -31,7 +34,7 @@
 			onOpenChange(value);
 
 			// This sets the cookie to keep the sidebar state.
-			if (hasConsent('preferences')) {
+			if (remember && hasConsent('preferences')) {
 				document.cookie = `${SIDEBAR_COOKIE_NAME}=${open}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
 			}
 		}

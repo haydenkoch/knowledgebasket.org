@@ -1,3 +1,5 @@
+import { serializeError } from '$lib/server/observability';
+
 type PublicLoadResult<T> = {
 	data: T;
 	unavailable: boolean;
@@ -13,10 +15,10 @@ function summarizeError(err: unknown): string {
 			typeof (err.cause as { code?: unknown }).code === 'string'
 				? (err.cause as { code: string }).code
 				: undefined;
-		return [code ?? causeCode, err.message].filter(Boolean).join(' ');
+		return [code ?? causeCode, serializeError(err).message].filter(Boolean).join(' ');
 	}
 
-	return String(err);
+	return serializeError(err).message;
 }
 
 export async function withPublicDataFallback<T>(

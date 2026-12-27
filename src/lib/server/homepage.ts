@@ -1,36 +1,27 @@
 /**
  * Homepage configuration: server-side operations (read, write, resolve).
  */
-import { toPublicItem } from '$lib/server/public-item';
-import { getSetting, setSetting } from '$lib/server/settings';
-import { getEventById } from '$lib/server/events';
-import { queryEventsForHomepage } from '$lib/server/events';
-import { getFundingById } from '$lib/server/funding';
-import { queryFundingForHomepage } from '$lib/server/funding';
-import { getJobById } from '$lib/server/jobs';
-import { queryJobsForHomepage } from '$lib/server/jobs';
-import { getResourceById } from '$lib/server/toolbox';
-import { queryResourcesForHomepage } from '$lib/server/toolbox';
-import { getBusinessById } from '$lib/server/red-pages';
-import { queryBusinessesForHomepage } from '$lib/server/red-pages';
+import { db, type DbExecutor } from '$lib/server/db';
+import { getSetting, replaceSetting, setSetting } from '$lib/server/settings';
+import { getEvents, queryEventsForHomepage } from '$lib/server/events';
+import { getPublishedFunding, queryFundingForHomepage } from '$lib/server/funding';
+import { getPublishedJobs, queryJobsForHomepage } from '$lib/server/jobs';
+import { getPublishedResources, queryResourcesForHomepage } from '$lib/server/toolbox';
+import { getPublishedBusinesses, queryBusinessesForHomepage } from '$lib/server/red-pages';
+import { isUuid } from '$lib/server/uuid';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { rewriteLegacyLocalObjectStorageUrlsInValue } from '$lib/config/public-assets';
-import type {
-	CoilKey,
-	EventItem,
-	FundingItem,
-	JobItem,
-	ToolboxItem,
-	RedPagesItem
-} from '$lib/data/kb';
+import type { CoilKey } from '$lib/data/kb';
 import {
 	DEFAULT_HEADINGS,
 	cloneHomepageConfig,
 	createDefaultHomepageConfig,
 	createSection,
+	isHomepageLink,
 	normalizeLayoutPreset,
 	genSectionId,
 	type HomepageConfig,
+	type HomepageItem,
 	type HomepageFeaturedRef,
 	type HomepageSectionConfig,
 	type SectionSource,
@@ -72,6 +63,11 @@ function sanitizeHomepageSectionContent(section: HomepageSectionConfig): Homepag
 	if (typeof nextSection.content === 'string') {
 		nextSection.content = sanitizeRichTextHtml(nextSection.content) ?? undefined;
 	}
+
+	// Links saved before they were checked.
+	if (nextSection.imageUrl && !isHomepageLink(nextSection.imageUrl)) nextSection.imageUrl = '';
+	if (nextSection.imageHref && !isHomepageLink(nextSection.imageHref))
+		nextSection.imageHref = undefined;
 
 	if (nextSection.source === 'container' && nextSection.children) {
 		nextSection.children = nextSection.children.map(sanitizeHomepageSectionContent);
@@ -235,8 +231,8 @@ function parseHomepageConfig(raw: string | null): HomepageConfig {
 	}
 }
 
-export async function getHomepageLiveConfig(): Promise<HomepageConfig> {
-	return parseHomepageConfig(await getSetting(HOMEPAGE_LIVE_CONFIG_KEY));
+export async function getHomepageLiveConfig(database: DbExecutor = db): Promise<HomepageConfig> {
+	return parseHomepageConfig(await getSetting(HOMEPAGE_LIVE_CONFIG_KEY, database));
 }
 
 export async function getHomepageConfig(): Promise<HomepageConfig> {
@@ -249,12 +245,31 @@ export async function getHomepageDraftConfig(): Promise<HomepageConfig> {
 	return cloneHomepageConfig(await getHomepageLiveConfig());
 }
 
-export async function saveHomepageConfig(config: HomepageConfig): Promise<void> {
-	await setSetting(HOMEPAGE_LIVE_CONFIG_KEY, JSON.stringify(cloneHomepageConfig(config)));
+export async function saveHomepageConfig(
+	config: HomepageConfig,
+	database: DbExecutor = db
+): Promise<void> {
+	await setSetting(HOMEPAGE_LIVE_CONFIG_KEY, JSON.stringify(cloneHomepageConfig(config)), database);
 }
 
-export async function saveHomepageDraftConfig(config: HomepageConfig): Promise<void> {
-	await setSetting(HOMEPAGE_DRAFT_CONFIG_KEY, JSON.stringify(cloneHomepageConfig(config)));
+/**
+ * Two people share one draft. Saves only while it still has the sections the page loaded, so one
+ * person cannot replace what the other just saved. False when it does not.
+ */
+export async function saveHomepageDraftConfig(
+	config: HomepageConfig,
+	loadedSections: string,
+	database: DbExecutor = db
+): Promise<boolean> {
+	const raw = await getSetting(HOMEPAGE_DRAFT_CONFIG_KEY, database);
+	const draft = raw ? parseHomepageConfig(raw) : await getHomepageLiveConfig(database);
+	if (JSON.stringify(draft.sections) !== loadedSections) return false;
+	return replaceSetting(
+		HOMEPAGE_DRAFT_CONFIG_KEY,
+		raw,
+		JSON.stringify(cloneHomepageConfig(config)),
+		database
+	);
 }
 
 export async function getHomepagePublishMeta(): Promise<HomepagePublishMeta | null> {
@@ -271,51 +286,73 @@ export async function getHomepagePublishMeta(): Promise<HomepagePublishMeta | nu
 	}
 }
 
+/**
+ * Saves the draft and puts it live together, so a slow publish cannot land on top of a newer one.
+ * False when the draft no longer has the sections the page loaded.
+ */
 export async function publishHomepageDraftConfig(
+	draft: HomepageConfig,
+	loadedSections: string,
 	publishedById: string | null
-): Promise<HomepagePublishMeta> {
-	const draft = await getHomepageDraftConfig();
-	await saveHomepageConfig(draft);
-	const meta = {
-		publishedAt: new Date().toISOString(),
-		publishedById
-	} satisfies HomepagePublishMeta;
-	await setSetting(HOMEPAGE_PUBLISH_META_KEY, JSON.stringify(meta));
-	return meta;
+): Promise<boolean> {
+	return db.transaction(async (tx) => {
+		if (!(await saveHomepageDraftConfig(draft, loadedSections, tx))) return false;
+		await saveHomepageConfig(draft, tx);
+		const meta = {
+			publishedAt: new Date().toISOString(),
+			publishedById
+		} satisfies HomepagePublishMeta;
+		await setSetting(HOMEPAGE_PUBLISH_META_KEY, JSON.stringify(meta), tx);
+		return true;
+	});
 }
 
-export async function resetHomepageDraftConfig(): Promise<HomepageConfig> {
-	const live = await getHomepageLiveConfig();
-	await saveHomepageDraftConfig(live);
-	return live;
+export async function resetHomepageDraftConfig(loadedSections: string): Promise<boolean> {
+	return saveHomepageDraftConfig(await getHomepageLiveConfig(), loadedSections);
 }
-
-export type ResolvedFeaturedItem = {
-	coil: CoilKey;
-	item: EventItem | FundingItem | JobItem | ToolboxItem | RedPagesItem;
-};
 
 export type HomepageSectionPreviewItem = {
 	id: string;
 	title: string;
 	skipped: boolean;
+	imageUrl?: string;
 };
 
-export async function resolveFeaturedItems(
-	refs: HomepageFeaturedRef[]
-): Promise<ResolvedFeaturedItem[]> {
-	const results = await Promise.all(
-		refs.map(async (ref) => {
-			try {
-				const item = await resolveItem(ref.coil, ref.itemId);
-				if (!item || item.status !== 'published') return null;
-				return { coil: ref.coil, item: toPublicItem(item) } as ResolvedFeaturedItem;
-			} catch {
-				return null;
-			}
+/** The picture staff see beside an item: its logo, its cover or its first extra picture. */
+export function homepageItemPicture(item: HomepageItem): string | undefined {
+	return (
+		('logoUrl' in item && item.logoUrl) ||
+		('imageUrl' in item && item.imageUrl) ||
+		('imageUrls' in item && item.imageUrls?.[0]) ||
+		undefined
+	);
+}
+
+export async function resolveFeaturedItems(refs: HomepageFeaturedRef[]): Promise<HomepageItem[]> {
+	const loaders = {
+		events: (ids: string[]) => getEvents({ ids, futureOnly: true }),
+		jobs: getPublishedJobs,
+		funding: getPublishedFunding,
+		toolbox: getPublishedResources,
+		redpages: getPublishedBusinesses
+	};
+	// One malformed legacy reference must not invalidate a whole batch of UUIDs.
+	const groups = await Promise.all(
+		Object.entries(loaders).map(([coil, load]) => {
+			const ids = refs
+				.filter((ref) => ref.coil === coil && isUuid(ref.itemId))
+				.map((ref) => ref.itemId);
+			return ids.length ? load(ids).catch(() => []) : [];
 		})
 	);
-	return results.filter((r): r is ResolvedFeaturedItem => r !== null);
+	const items = new Map(groups.flat().map((item) => [item.coil + ':' + item.id, item]));
+	// Keep the first occurrence of each pick in the editor's order.
+	const resolved = new Set<HomepageItem>();
+	for (const ref of refs) {
+		const item = items.get(ref.coil + ':' + ref.itemId);
+		if (item) resolved.add(item);
+	}
+	return [...resolved];
 }
 
 export async function fetchHomepageSectionPreview(
@@ -340,7 +377,7 @@ export async function fetchHomepageSectionPreview(
 		searchQuery: section.searchQuery
 	};
 
-	let items: { id: string; title: string }[] = [];
+	let items: HomepageItem[] = [];
 
 	switch (section.source) {
 		case 'events':
@@ -363,21 +400,7 @@ export async function fetchHomepageSectionPreview(
 	return items.map((item) => ({
 		id: item.id,
 		title: item.title,
-		skipped: excludedSet.has(item.id)
+		skipped: excludedSet.has(item.id),
+		imageUrl: homepageItemPicture(item)
 	}));
-}
-
-async function resolveItem(coil: CoilKey, id: string) {
-	switch (coil) {
-		case 'events':
-			return getEventById(id);
-		case 'funding':
-			return getFundingById(id);
-		case 'jobs':
-			return getJobById(id);
-		case 'toolbox':
-			return getResourceById(id);
-		case 'redpages':
-			return getBusinessById(id);
-	}
 }

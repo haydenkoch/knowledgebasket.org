@@ -63,52 +63,55 @@ export function _createInboxActions(
 				return fail(401, { error: 'You must be signed in to moderate content' });
 			}
 
+			// Every service returns null when it changed nothing: the item is gone or
+			// another reviewer decided it first.
+			let saved: unknown;
 			try {
 				switch (kind) {
 					case 'events':
-						if (decision === 'approve') await deps.approveEvent(id, reviewerId);
-						else if (decision === 'reject') await deps.rejectEvent(id, reviewerId, note);
+						if (decision === 'approve') saved = await deps.approveEvent(id, reviewerId, true);
+						else if (decision === 'reject') saved = await deps.rejectEvent(id, reviewerId, note);
 						else return fail(400, { error: 'Unsupported event decision' });
 						break;
 
 					case 'source_candidates':
 						if (decision === 'approve') {
-							await deps.approveCandidate(id, reviewerId, { reviewNotes: note });
+							saved = await deps.approveCandidate(id, reviewerId, { reviewNotes: note });
 						} else if (decision === 'reject') {
-							await deps.rejectCandidate(id, reviewerId, {
+							saved = await deps.rejectCandidate(id, reviewerId, {
 								rejectionReason: 'other',
 								reviewNotes: note
 							});
 						} else if (decision === 'needs_info') {
-							await deps.markCandidateNeedsInfo(id, reviewerId, { reviewNotes: note });
+							saved = await deps.markCandidateNeedsInfo(id, reviewerId, { reviewNotes: note });
 						} else if (decision === 'archive') {
-							await deps.archiveCandidate(id, reviewerId, { reviewNotes: note });
+							saved = await deps.archiveCandidate(id, reviewerId, { reviewNotes: note });
 						} else {
 							return fail(400, { error: 'Unsupported source decision' });
 						}
 						break;
 
 					case 'funding':
-						if (decision === 'approve') await deps.approveFunding(id, reviewerId);
-						else if (decision === 'reject') await deps.rejectFunding(id, reviewerId, note);
+						if (decision === 'approve') saved = await deps.approveFunding(id, reviewerId, true);
+						else if (decision === 'reject') saved = await deps.rejectFunding(id, reviewerId, note);
 						else return fail(400, { error: 'Unsupported funding decision' });
 						break;
 
 					case 'jobs':
-						if (decision === 'approve') await deps.approveJob(id, reviewerId);
-						else if (decision === 'reject') await deps.rejectJob(id, reviewerId, note);
+						if (decision === 'approve') saved = await deps.approveJob(id, reviewerId, true);
+						else if (decision === 'reject') saved = await deps.rejectJob(id, reviewerId, note);
 						else return fail(400, { error: 'Unsupported job decision' });
 						break;
 
 					case 'redpages':
-						if (decision === 'approve') await deps.approveBusiness(id, reviewerId);
-						else if (decision === 'reject') await deps.rejectBusiness(id, reviewerId, note);
+						if (decision === 'approve') saved = await deps.approveBusiness(id, reviewerId, true);
+						else if (decision === 'reject') saved = await deps.rejectBusiness(id, reviewerId, note);
 						else return fail(400, { error: 'Unsupported Red Pages decision' });
 						break;
 
 					case 'toolbox':
-						if (decision === 'approve') await deps.approveResource(id, reviewerId);
-						else if (decision === 'reject') await deps.rejectResource(id, reviewerId, note);
+						if (decision === 'approve') saved = await deps.approveResource(id, reviewerId, true);
+						else if (decision === 'reject') saved = await deps.rejectResource(id, reviewerId, note);
 						else return fail(400, { error: 'Unsupported toolbox decision' });
 						break;
 
@@ -118,6 +121,12 @@ export function _createInboxActions(
 			} catch (error) {
 				return fail(400, {
 					error: error instanceof Error ? error.message : 'Unable to complete review action'
+				});
+			}
+
+			if (!saved) {
+				return fail(409, {
+					error: 'This was already reviewed, so nothing changed. The list now shows what is left.'
 				});
 			}
 

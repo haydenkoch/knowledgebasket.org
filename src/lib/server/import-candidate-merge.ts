@@ -1,4 +1,5 @@
 import type { ImportedCandidateRow } from './import-candidates';
+import { sanitizeRichTextHtml } from './sanitize-rich-text';
 
 type Coil = ImportedCandidateRow['coil'];
 
@@ -21,7 +22,10 @@ export type MergePreview = {
 type FieldGroup = {
 	field: string;
 	keys: string[];
-	apply: (normalized: Record<string, unknown>) => Record<string, unknown>;
+	apply: (
+		normalized: Record<string, unknown>,
+		snapshot: Record<string, unknown> | null | undefined
+	) => Record<string, unknown>;
 };
 
 type DescriptorMap = Record<Coil, FieldGroup[]>;
@@ -46,12 +50,16 @@ const FIELD_GROUPS: DescriptorMap = {
 		{
 			field: 'start_date',
 			keys: ['start_date'],
-			apply: (normalized) => ({ startDate: readString(normalized, 'start_date') ?? undefined })
+			apply: (normalized) => ({
+				startDate: toDate(readString(normalized, 'start_date')),
+				// Only adapters that know say so; others leave the staff setting alone.
+				...('is_all_day' in normalized ? { isAllDay: readBoolean(normalized, 'is_all_day') } : {})
+			})
 		},
 		{
 			field: 'end_date',
 			keys: ['end_date'],
-			apply: (normalized) => ({ endDate: readString(normalized, 'end_date') ?? undefined })
+			apply: (normalized) => ({ endDate: toDate(readString(normalized, 'end_date')) })
 		},
 		{
 			field: 'location',
@@ -90,12 +98,12 @@ const FIELD_GROUPS: DescriptorMap = {
 		{
 			field: 'virtual_url',
 			keys: ['is_virtual', 'virtual_url'],
-			apply: (normalized) => ({
-				virtualEventUrl: readBoolean(normalized, 'is_virtual')
-					? (readString(normalized, 'virtual_url') ?? readString(normalized, 'url') ?? undefined)
-					: undefined,
-				eventFormat: readBoolean(normalized, 'is_virtual') ? 'online' : undefined
-			})
+			apply: (normalized, snapshot) => {
+				if (readBoolean(normalized, 'is_virtual'))
+					return { virtualEventUrl: virtualUrl(normalized) ?? undefined, eventFormat: 'online' };
+				// Clear only what this source set: an online link staff added stays.
+				return snapshot?.is_virtual === true ? { virtualEventUrl: null, eventFormat: null } : {};
+			}
 		},
 		{
 			field: 'cost',
@@ -215,7 +223,9 @@ const FIELD_GROUPS: DescriptorMap = {
 		{
 			field: 'job_type',
 			keys: ['job_type'],
-			apply: (normalized) => ({ jobType: readString(normalized, 'job_type') ?? null })
+			apply: (normalized) => ({
+				jobType: readString(normalized, 'job_type')?.replace('_', '-') ?? null
+			})
 		},
 		{
 			field: 'work_arrangement',
@@ -318,7 +328,10 @@ const FIELD_GROUPS: DescriptorMap = {
 		{
 			field: 'service_area',
 			keys: ['service_area'],
-			apply: (normalized) => ({ serviceArea: readString(normalized, 'service_area') ?? null })
+			apply: (normalized) => ({
+				serviceArea: readString(normalized, 'service_area') ?? null,
+				region: redPagesRegion(normalized)
+			})
 		},
 		{
 			field: 'tribal_affiliation',
@@ -329,7 +342,7 @@ const FIELD_GROUPS: DescriptorMap = {
 		},
 		{
 			field: 'website',
-			keys: ['website', 'url'],
+			keys: ['website'],
 			apply: (normalized) => ({
 				website: readString(normalized, 'website') ?? readString(normalized, 'url') ?? null
 			})
@@ -349,7 +362,7 @@ const FIELD_GROUPS: DescriptorMap = {
 			keys: ['state', 'region'],
 			apply: (normalized) => ({
 				state: readString(normalized, 'state') ?? null,
-				region: readString(normalized, 'region') ?? readString(normalized, 'state') ?? null
+				region: redPagesRegion(normalized)
 			})
 		},
 		{
@@ -437,6 +450,9 @@ const FIELD_GROUPS: DescriptorMap = {
 	]
 };
 
+// Compare the source's values in the shape they are published in. A raw value
+// never equals the stored one (sanitized HTML, joined location), and the
+// difference would read as a staff edit that blocks every later source update.
 export function mapCandidateToComparable(
 	coil: Coil,
 	normalized: Record<string, unknown>
@@ -445,19 +461,20 @@ export function mapCandidateToComparable(
 		case 'events':
 			return {
 				title: readString(normalized, 'title'),
-				description: readString(normalized, 'description'),
+				description: sanitizeRichTextHtml(readString(normalized, 'description')),
 				url: readString(normalized, 'url'),
 				start_date: readIsoString(normalized, 'start_date'),
 				end_date: readIsoString(normalized, 'end_date'),
-				location_name: readString(normalized, 'location_name'),
+				location_name: buildEventLocation(normalized) ?? null,
 				location_address: readString(normalized, 'location_address'),
-				location_state: readString(normalized, 'location_state'),
+				location_state:
+					readString(normalized, 'region') ?? readString(normalized, 'location_state'),
 				organization_name: readString(normalized, 'organization_name'),
 				event_type: readString(normalized, 'event_type'),
 				registration_url: readString(normalized, 'registration_url'),
 				timezone: readString(normalized, 'timezone'),
 				is_virtual: readBoolean(normalized, 'is_virtual'),
-				virtual_url: readString(normalized, 'virtual_url'),
+				virtual_url: virtualUrl(normalized),
 				cost: readString(normalized, 'cost'),
 				tags: readStringArray(normalized, 'tags'),
 				image_url: readString(normalized, 'image_url')
@@ -465,7 +482,7 @@ export function mapCandidateToComparable(
 		case 'funding':
 			return {
 				title: readString(normalized, 'title'),
-				description: readString(normalized, 'description'),
+				description: sanitizeRichTextHtml(readString(normalized, 'description')),
 				funder_name:
 					readString(normalized, 'funder_name') ?? readString(normalized, 'organization_name'),
 				funding_type: readString(normalized, 'funding_type'),
@@ -483,14 +500,15 @@ export function mapCandidateToComparable(
 		case 'jobs':
 			return {
 				title: readString(normalized, 'title'),
-				description: readString(normalized, 'description'),
+				description: sanitizeRichTextHtml(readString(normalized, 'description')),
 				organization_name: readString(normalized, 'organization_name'),
 				job_type: readString(normalized, 'job_type'),
 				is_remote: readBoolean(normalized, 'is_remote'),
 				is_hybrid: readBoolean(normalized, 'is_hybrid'),
 				location_city: readString(normalized, 'location_city'),
 				location_state: readString(normalized, 'location_state'),
-				region: readString(normalized, 'region'),
+				// Published with the state as the region when the source gives none.
+				region: readString(normalized, 'region') ?? readString(normalized, 'location_state'),
 				salary_min: readNumber(normalized, 'salary_min'),
 				salary_max: readNumber(normalized, 'salary_max'),
 				salary_period: readString(normalized, 'salary_period'),
@@ -504,7 +522,7 @@ export function mapCandidateToComparable(
 		case 'red_pages':
 			return {
 				title: readString(normalized, 'title'),
-				description: readString(normalized, 'description'),
+				description: sanitizeRichTextHtml(readString(normalized, 'description')),
 				organization_name: readString(normalized, 'organization_name'),
 				organization_type: readString(normalized, 'organization_type'),
 				service_area: readString(normalized, 'service_area'),
@@ -513,7 +531,7 @@ export function mapCandidateToComparable(
 				address: readString(normalized, 'address'),
 				city: readString(normalized, 'city'),
 				state: readString(normalized, 'state'),
-				region: readString(normalized, 'region'),
+				region: redPagesRegion(normalized) ?? undefined,
 				zip: readString(normalized, 'zip'),
 				email: readString(normalized, 'email'),
 				phone: readString(normalized, 'phone'),
@@ -523,7 +541,7 @@ export function mapCandidateToComparable(
 		case 'toolbox':
 			return {
 				title: readString(normalized, 'title'),
-				description: readString(normalized, 'description'),
+				description: sanitizeRichTextHtml(readString(normalized, 'description')),
 				publisher:
 					readString(normalized, 'publisher') ?? readString(normalized, 'organization_name'),
 				resource_type: readString(normalized, 'resource_type'),
@@ -594,7 +612,7 @@ export function planCandidateMerge(
 			continue;
 		}
 
-		Object.assign(patch, group.apply(normalized));
+		Object.assign(patch, group.apply(normalized, sourceSnapshot));
 		assignSnapshotValues(nextSnapshot, group.keys, candidate);
 		appliedFields.push({
 			field: group.field,
@@ -604,6 +622,10 @@ export function planCandidateMerge(
 			reason: 'Live content still matches the prior source snapshot, so the source update is safe.'
 		});
 	}
+
+	// Two Red Pages groups fill the region. One that staff changed is kept whichever group applies.
+	if (coil === 'red_pages' && preservedFields.some(({ field }) => field === 'state'))
+		delete patch.region;
 
 	return { appliedFields, preservedFields, unchangedFields, patch, nextSnapshot };
 }
@@ -656,9 +678,22 @@ function isEqual(left: unknown, right: unknown) {
 	return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 }
 
+/** The area the public site shows for a business. */
+export function redPagesRegion(data: Record<string, unknown>): string | null {
+	return (
+		readString(data, 'region') ?? readString(data, 'service_area') ?? readString(data, 'state')
+	);
+}
+
 function readString(data: Record<string, unknown>, key: string): string | null {
 	const value = data[key];
 	return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/** The link an online event is published with. */
+function virtualUrl(normalized: Record<string, unknown>) {
+	if (!readBoolean(normalized, 'is_virtual')) return null;
+	return readString(normalized, 'virtual_url') ?? readString(normalized, 'url');
 }
 
 function readStringArray(data: Record<string, unknown>, key: string): string[] | undefined {
@@ -692,13 +727,19 @@ function toDate(value: string | null) {
 	return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-function buildEventLocation(normalized: Record<string, unknown>) {
-	const parts = [
-		readString(normalized, 'location_name'),
-		readString(normalized, 'location_address'),
-		readString(normalized, 'location_city'),
-		readString(normalized, 'location_state')
-	].filter(Boolean);
+// Feeds often put the whole place in both the name and the address, with the
+// city and state inside it, so skip a part an earlier part already names.
+export function buildEventLocation(normalized: Record<string, unknown>) {
+	const parts: string[] = [];
+	for (const key of ['location_name', 'location_address', 'location_city', 'location_state']) {
+		const part = readString(normalized, key);
+		if (!part) continue;
+		const named = new RegExp(
+			'(^|[\\s,])' + part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[\\s,])',
+			'i'
+		);
+		if (!parts.some((seen) => named.test(seen))) parts.push(part);
+	}
 	return parts.length > 0 ? parts.join(', ') : undefined;
 }
 

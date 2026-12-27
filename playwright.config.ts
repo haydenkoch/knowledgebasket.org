@@ -16,8 +16,7 @@ export default defineConfig({
 		baseURL,
 		channel: process.env.CI ? undefined : 'chrome',
 		trace: 'retain-on-failure',
-		screenshot: 'only-on-failure',
-		video: 'retain-on-failure'
+		screenshot: 'only-on-failure'
 	},
 	webServer: {
 		command: `pnpm exec vite dev --host ${host} --port ${port} --strictPort`,
@@ -25,8 +24,7 @@ export default defineConfig({
 		reuseExistingServer: !process.env.CI,
 		env: {
 			...process.env,
-			ORIGIN: baseURL,
-			REINDEX_SECRET: process.env.REINDEX_SECRET ?? 'playwright-reindex-secret'
+			ORIGIN: baseURL
 		}
 	},
 	projects: [

@@ -1,30 +1,87 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
+	import 'temporal-polyfill/global';
+	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import type { CalendarApp } from '@schedule-x/calendar';
-	import type { EventItem } from '$lib/data/kb';
 	import { ScheduleXCalendar } from '@schedule-x/svelte';
-	import { formatDisplayDate } from '$lib/utils/display';
-	import ArrowRight from '@lucide/svelte/icons/arrow-right';
-	import MapPin from '@lucide/svelte/icons/map-pin';
-
-	interface Props {
-		scheduleXApp: CalendarApp | null;
-		calendarSelectedEvent: EventItem | null | undefined;
-		eventDetailsOpen: boolean;
-		isMobile: { current: boolean } | boolean;
-	}
+	import type { EventsPageItem } from '$lib/server/listing-cards';
+	import {
+		CALENDAR_TZ,
+		eventToSx,
+		isCalendarAllDay,
+		type CalendarDateRange
+	} from '$lib/calendar/event-to-sx';
+	import * as Dialog from '$lib/components/ui/dialog';
+	import { formatEventDateRange, formatEventTimeRange } from '$lib/utils/format';
 
 	let {
-		scheduleXApp,
-		calendarSelectedEvent,
-		eventDetailsOpen = $bindable(false),
-		isMobile
-	}: Props = $props();
+		events,
+		onRangeChange
+	}: {
+		events: EventsPageItem[];
+		onRangeChange?: (range: CalendarDateRange) => void;
+	} = $props();
+	let scheduleXApp = $state.raw<CalendarApp | null>(null);
+	let loadFailed = $state(false);
+	let selectedId = $state<string | null>(null);
+	const selected = $derived(events.find((event) => (event.slug ?? event.id) === selectedId));
 
-	const isMobileVal = $derived(typeof isMobile === 'boolean' ? isMobile : isMobile.current);
+	/** A month with nothing in it is a poor place to open, so start where the next event is. */
+	function firstMonthWithEvents(): string | null {
+		const now = Temporal.Now.plainDateISO(CALENDAR_TZ);
+		const month = now.with({ day: 1 }).toString();
+		const next = calendarEvents
+			.map((event) =>
+				(event.start instanceof Temporal.PlainDate
+					? event.start
+					: event.start.toPlainDate()
+				).toString()
+			)
+			.filter((start) => start >= month)
+			.sort()[0];
+		return next && next.slice(0, 7) !== month.slice(0, 7) ? next : null;
+	}
+
+	onMount(() => {
+		let disposed = false;
+		const params = page.url.searchParams;
+		const date = params.get('date');
+		const valid =
+			date &&
+			/^\d{4}-\d{2}-\d{2}$/.test(date) &&
+			Number.isFinite(Date.parse(date)) &&
+			new Date(date).toISOString().startsWith(date);
+		import('$lib/calendar/calendar-loader')
+			.then(({ createScheduleXAppFromEvents }) => {
+				if (!disposed) {
+					scheduleXApp = createScheduleXAppFromEvents(
+						params.get('mode'),
+						valid ? date : firstMonthWithEvents(),
+						(id) => (selectedId = id),
+						(range) => onRangeChange?.(range)
+					);
+				}
+			})
+			.catch(() => {
+				loadFailed = true;
+			});
+		return () => {
+			disposed = true;
+			scheduleXApp?.destroy();
+		};
+	});
+
+	const calendarEvents = $derived(events.map(eventToSx).filter((event) => event !== null));
+	$effect(() => {
+		scheduleXApp?.events.set(calendarEvents);
+	});
 </script>
 
 <div class="kb-calendar-view">
-	{#if scheduleXApp}
+	{#if loadFailed}
+		<p role="alert">The calendar could not load. Choose List or Cards to see events.</p>
+	{:else if scheduleXApp}
 		<ScheduleXCalendar calendarApp={scheduleXApp} />
 	{:else}
 		<div class="kb-calendar-loading" role="status" aria-live="polite">
@@ -32,43 +89,28 @@
 			<p>Loading calendar…</p>
 		</div>
 	{/if}
-
-	{#if calendarSelectedEvent && eventDetailsOpen && isMobileVal}
-		<div class="kb-event-mobile-drawer" role="dialog" aria-label="Event details" aria-modal="true">
-			<div class="kb-event-mobile-drawer-content">
-				<button
-					type="button"
-					class="kb-drawer-close"
-					onclick={() => (eventDetailsOpen = false)}
-					aria-label="Close">×</button
+	{#if selected}
+		<Dialog.Root
+			open
+			onOpenChange={(open) => {
+				if (!open) selectedId = null;
+			}}
+		>
+			<Dialog.Content>
+				<Dialog.Title>{selected.title}</Dialog.Title>
+				<Dialog.Description>
+					{@const timeRange = isCalendarAllDay(selected)
+						? null
+						: formatEventTimeRange(selected.startDate, selected.endDate)}
+					{formatEventDateRange(selected.startDate, selected.endDate)}{#if timeRange}, {timeRange}{/if}
+				</Dialog.Description>
+				{#if selected.location}<p>{selected.location}</p>{/if}
+				<a
+					class="font-semibold text-link hover:text-primary"
+					href={resolve('/events/[slug]', { slug: selected.slug ?? selected.id })}>View event</a
 				>
-				<h2 class="kb-drawer-title">{calendarSelectedEvent.title}</h2>
-				{#if calendarSelectedEvent.startDate}
-					<p class="kb-drawer-date">
-						{formatDisplayDate(
-							calendarSelectedEvent.startDate,
-							{
-								weekday: 'long',
-								month: 'long',
-								day: 'numeric'
-							},
-							''
-						)}
-					</p>
-				{/if}
-				{#if calendarSelectedEvent.location}
-					<p class="kb-drawer-loc">
-						<MapPin class="inline h-3.5 w-3.5" />
-						{calendarSelectedEvent.location}
-					</p>
-				{/if}
-				{#if calendarSelectedEvent.slug}
-					<a href="/events/{calendarSelectedEvent.slug}" class="kb-drawer-link"
-						>View event <ArrowRight class="inline h-4 w-4" /></a
-					>
-				{/if}
-			</div>
-		</div>
+			</Dialog.Content>
+		</Dialog.Root>
 	{/if}
 </div>
 
@@ -80,7 +122,7 @@
 		/* Map Schedule-X (Material) tokens onto KB brand palette so the
 		   calendar inherits the same Lakebed/Alpine Snow/Obsidian look as
 		   the rest of the site. Variables cascade into the Schedule-X tree. */
-		--sx-color-primary: var(--color-lakebed-700);
+		--sx-color-primary: var(--color-lakebed-950);
 		--sx-color-on-primary: var(--color-alpine-snow-50);
 		--sx-color-primary-container: var(--color-lakebed-100);
 		--sx-color-on-primary-container: var(--color-lakebed-950);
@@ -100,14 +142,14 @@
 		--sx-color-surface-container: var(--color-alpine-snow-100);
 		--sx-color-surface-container-low: var(--color-alpine-snow-50);
 		--sx-color-surface-container-high: var(--color-alpine-snow-200);
-		--sx-color-background: var(--color-alpine-snow-50);
+		--sx-color-background: var(--card);
 		--sx-color-on-background: var(--color-obsidian-950);
 
 		--sx-color-outline: var(--color-granite-400);
 		--sx-color-outline-variant: var(--color-granite-200);
 		--sx-color-neutral: var(--color-obsidian-700);
 		--sx-color-neutral-variant: var(--color-granite-500);
-		--sx-color-surface-tint: var(--color-lakebed-700);
+		--sx-color-surface-tint: var(--color-lakebed-950);
 
 		--sx-internal-color-text: var(--color-obsidian-950);
 		--sx-internal-color-light-gray: var(--color-alpine-snow-100);
@@ -134,6 +176,19 @@
 		font-weight: 600;
 		letter-spacing: -0.01em;
 	}
+	.kb-calendar-view :global(.sx__month-grid-day__header-day-name) {
+		margin-bottom: 0.25rem;
+		font-size: 0.875rem;
+		text-transform: none;
+	}
+	.kb-calendar-view :global(.sx__month-grid-day__header-date) {
+		width: 1.75rem;
+		height: 1.75rem;
+		font-size: 0.875rem;
+	}
+	.kb-calendar-view :global(.sx__calendar:not(.sx__is-calendar-small) .sx__month-grid-week) {
+		min-height: 6.5rem;
+	}
 	.kb-calendar-view :global(.sx__week-grid__day-name),
 	.kb-calendar-view :global(.sx__week-grid__date-number),
 	.kb-calendar-view :global(.sx__month-grid-day__header-day-name) {
@@ -149,18 +204,37 @@
 	.kb-calendar-view :global(.sx__month-agenda-event) {
 		cursor: pointer;
 		font-family: var(--font-sans);
-		font-size: 0.75rem;
-		font-weight: 500;
+		font-size: 0.8125rem;
+		font-weight: 600;
 		transition:
 			background-color 120ms ease,
-			box-shadow 120ms ease,
-			transform 120ms ease;
+			box-shadow 120ms ease;
 	}
 	.kb-calendar-view :global(.sx__month-grid-event:hover),
 	.kb-calendar-view :global(.sx__time-grid-event:hover),
 	.kb-calendar-view :global(.sx__date-grid-event:hover),
 	.kb-calendar-view :global(.sx__month-agenda-event:hover) {
 		box-shadow: var(--sh);
+	}
+
+	/* Keep Schedule-X datepicker label accessible to screen readers (theme-shadcn sets display:none) */
+	.kb-calendar-view :global(.sx__view-selection-label),
+	.kb-calendar-view :global(.is-shadcn .sx__date-input-label) {
+		display: block;
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border: 0;
+	}
+
+	/* Keep prev/next month navigation buttons usable on narrow mobile viewports */
+	.kb-calendar-view :global(.sx__is-calendar-small .sx__forward-backward-navigation) {
+		display: flex;
 	}
 
 	/* "Today" highlight: use lakebed tint instead of default purple */
@@ -230,51 +304,5 @@
 		to {
 			transform: rotate(360deg);
 		}
-	}
-	.kb-event-mobile-drawer {
-		position: fixed;
-		bottom: 0;
-		left: 0;
-		right: 0;
-		z-index: 900;
-		background: var(--background);
-		border-top: 1px solid var(--border);
-		border-radius: 12px 12px 0 0;
-		box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.15);
-	}
-	.kb-event-mobile-drawer-content {
-		padding: 20px;
-		max-height: 60vh;
-		overflow-y: auto;
-	}
-	.kb-drawer-close {
-		position: absolute;
-		top: 12px;
-		right: 16px;
-		font-size: 20px;
-		border: none;
-		background: transparent;
-		cursor: pointer;
-		color: var(--muted-foreground);
-	}
-	.kb-drawer-title {
-		font-size: 18px;
-		font-weight: 600;
-		margin: 0 0 8px;
-		padding-right: 32px;
-	}
-	.kb-drawer-date,
-	.kb-drawer-loc {
-		font-size: 14px;
-		color: var(--muted-foreground);
-		margin: 4px 0;
-	}
-	.kb-drawer-link {
-		display: inline-block;
-		margin-top: 12px;
-		font-size: 14px;
-		font-weight: 600;
-		color: var(--primary);
-		text-decoration: none;
 	}
 </style>

@@ -4,30 +4,24 @@
  * ============================================
  * For each resource with a local PDF:
  *   1. Compute sha256 of the file
- *   2. Upload to MinIO at toolbox/original/{sha256}.{ext}
+ *   2. Upload to R2 at toolbox/original/{sha256}.{ext}
  *   3. Insert DB record with contentMode='file', fileUrl='/uploads/toolbox/original/{sha256}.{ext}'
  *
  * For web-only resources (videos, podcasts, web pages, live websites):
  *   - Insert with contentMode='link', externalUrl set
  *
  * For items with both a local PDF and a canonical URL:
- *   - Hosted in MinIO (contentMode='file'), externalUrl kept for attribution
+ *   - Hosted in R2 (contentMode='file'), externalUrl kept for attribution
  *
  * Run from site/:
  *   node scripts/toolbox-foundation-seed.js
  *
- * Requires .env with MINIO_ENDPOINT, MINIO_ACCESS_KEY, MINIO_SECRET_KEY, MINIO_BUCKET, DATABASE_URL
+ * Requires .env with R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, DATABASE_URL
  */
 
 import 'dotenv/config';
 import postgres from 'postgres';
-import {
-	S3Client,
-	PutObjectCommand,
-	HeadBucketCommand,
-	CreateBucketCommand,
-	HeadObjectCommand
-} from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -38,10 +32,10 @@ import { randomUUID } from 'crypto';
 
 const {
 	DATABASE_URL,
-	MINIO_ENDPOINT,
-	MINIO_ACCESS_KEY,
-	MINIO_SECRET_KEY,
-	MINIO_BUCKET,
+	R2_ENDPOINT,
+	R2_ACCESS_KEY_ID,
+	R2_SECRET_ACCESS_KEY,
+	R2_BUCKET,
 	KB_RESOURCES_PATH
 } = process.env;
 
@@ -49,39 +43,30 @@ if (!DATABASE_URL) {
 	console.error('DATABASE_URL is not set.');
 	process.exit(1);
 }
-if (!MINIO_ENDPOINT || !MINIO_ACCESS_KEY || !MINIO_SECRET_KEY || !MINIO_BUCKET) {
+if (!R2_ENDPOINT || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET) {
 	console.error(
-		'MinIO env vars not set. Need: MINIO_ENDPOINT, MINIO_ACCESS_KEY, MINIO_SECRET_KEY, MINIO_BUCKET'
+		'R2 env vars not set. Need: R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET'
 	);
 	process.exit(1);
 }
 
 const sql = postgres(DATABASE_URL);
 
-// ── MinIO client ──────────────────────────────────────────────────────────────
+// ── R2 client ──────────────────────────────────────────────────────────────
 
 const s3 = new S3Client({
-	region: 'us-east-1',
-	endpoint: MINIO_ENDPOINT,
+	region: 'auto',
+	endpoint: R2_ENDPOINT,
 	forcePathStyle: true,
-	credentials: { accessKeyId: MINIO_ACCESS_KEY, secretAccessKey: MINIO_SECRET_KEY }
+	credentials: { accessKeyId: R2_ACCESS_KEY_ID, secretAccessKey: R2_SECRET_ACCESS_KEY }
 });
 
-async function ensureBucket() {
-	try {
-		await s3.send(new HeadBucketCommand({ Bucket: MINIO_BUCKET }));
-	} catch {
-		await s3.send(new CreateBucketCommand({ Bucket: MINIO_BUCKET }));
-		console.log(`  Created bucket: ${MINIO_BUCKET}`);
-	}
-}
-
 /**
- * Upload a file to MinIO. Uses sha256 as the object key to deduplicate.
+ * Upload a file to R2. Uses sha256 as the object key to deduplicate.
  * Returns the /uploads/... URL path that the SvelteKit route serves.
  * Skips the PUT if the object already exists (idempotent re-runs).
  */
-async function uploadToMinio(absolutePath) {
+async function uploadToR2(absolutePath) {
 	const buf = await readFile(absolutePath);
 	const sha256 = createHash('sha256').update(buf).digest('hex');
 	const ext = extname(absolutePath).replace(/^\./, '').toLowerCase() || 'bin';
@@ -95,7 +80,7 @@ async function uploadToMinio(absolutePath) {
 
 	// Check if already uploaded (idempotent)
 	try {
-		await s3.send(new HeadObjectCommand({ Bucket: MINIO_BUCKET, Key: objectKey }));
+		await s3.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: objectKey }));
 		return { fileUrl: `/uploads/${objectKey}`, objectKey, skipped: true };
 	} catch {
 		/* not found, will upload */
@@ -103,7 +88,7 @@ async function uploadToMinio(absolutePath) {
 
 	await s3.send(
 		new PutObjectCommand({
-			Bucket: MINIO_BUCKET,
+			Bucket: R2_BUCKET,
 			Key: objectKey,
 			Body: buf,
 			ContentType: mimeType,
@@ -281,7 +266,7 @@ const resources = [
 			'international'
 		],
 		localFile: 'Land & Water Guardianship/IPCA/ICCA Toolkit Final - web.pdf',
-		externalUrl: 'https://www.iccaforum.org/icca-toolkit'
+		externalUrl: null
 	},
 
 	{
@@ -326,7 +311,7 @@ const resources = [
 			'international law'
 		],
 		localFile: 'Land & Water Guardianship/IWGIA_Book_The Indigenous World 2024_ENG.pdf',
-		externalUrl: 'https://iwgia.org/en/resources/indigenous-world.html'
+		externalUrl: 'https://www.iwgia.org/en/resources/indigenous-world'
 	},
 
 	{
@@ -395,7 +380,7 @@ const resources = [
 			'Pacific Southwest Region'
 		],
 		localFile: 'Land & Water Guardianship/USFS PSW Region Tribal Partnership Matrix.pdf',
-		externalUrl: 'https://www.fs.usda.gov/Internet/FSE_DOCUMENTS/fseprd1019068.pdf'
+		externalUrl: null
 	},
 
 	{
@@ -753,7 +738,8 @@ const resources = [
 		tags: ['FPIC', 'indigenous rights', 'UN', 'consent', 'UNDRIP', 'international law', 'FAO'],
 		localFile:
 			'Reconciliation & Equity/Free, Prior and Informed Consent _ Indigenous Peoples _ Food and Agriculture Organization of the United Nations.pdf',
-		externalUrl: 'https://www.fao.org/indigenous-peoples/our-pillars/fpic/en/'
+		externalUrl:
+			'https://www.fao.org/indigenous-peoples/pillars-of-work/free--prior-and-informed-consent/en'
 	},
 
 	{
@@ -777,7 +763,7 @@ const resources = [
 		],
 		localFile: 'Reconciliation & Equity/Operational Guide FPIC.pdf',
 		externalUrl:
-			'https://accountability-framework.org/fileadmin/uploads/afi/Documents/Operational_Guidance/OG_FPIC-2020-5.pdf'
+			'https://afi.earth/fileadmin/uploads/afi/Documents/Operational_Guidance/OG_FPIC-2020-5.pdf'
 	},
 
 	{
@@ -920,7 +906,7 @@ const resources = [
 		],
 		localFile: 'Reconciliation & Equity/Early CA Laws and Policies.pdf',
 		externalUrl:
-			'https://www.nijc.org/pdfs/Subject%20Matter%20Articles/Historical/Early%20CA%20Laws%20and%20Policies.pdf'
+			'https://tribalaffairs.ca.gov/wp-content/uploads/sites/10/2024/11/2002-Early-California-Laws-and-Policies-Related-to-California-I.pdf'
 	},
 
 	{
@@ -1153,7 +1139,7 @@ const resources = [
 			'TEK'
 		],
 		localFile: null,
-		externalUrl: 'https://www.kcet.org/shows/tending-nature'
+		externalUrl: 'https://www.pbssocal.org/shows/tending-nature'
 	},
 
 	{
@@ -1298,7 +1284,7 @@ const resources = [
 		],
 		localFile: null,
 		externalUrl:
-			'https://www.ncai.org/tribalnations/introduction/Tribal_Nations_and_the_United_States_An_Introduction.pdf'
+			'https://www.nnigovernance.arizona.edu/sites/default/files/2025-06/NCAI-Tribal-Nations-US.pdf'
 	},
 
 	{
@@ -1322,7 +1308,7 @@ const resources = [
 			'federal Indian law'
 		],
 		localFile: null,
-		externalUrl: 'https://www.bia.gov/sites/default/files/dup/assets/bia/ois/pdf/idc1-024284.pdf'
+		externalUrl: 'https://www.govinfo.gov/content/pkg/COMPS-10401/pdf/COMPS-10401.pdf'
 	},
 
 	{
@@ -1397,7 +1383,7 @@ const resources = [
 		],
 		localFile: null,
 		externalUrl:
-			'https://nni.arizona.edu/programs-projects/policy-analysis-research/rebuilding-native-nations'
+			'https://nni.arizona.edu/our-work/education-professional-development/rebuilding-native-nations-online'
 	},
 
 	{
@@ -1422,7 +1408,7 @@ const resources = [
 			'annual funding agreement'
 		],
 		localFile: null,
-		externalUrl: 'https://tribalselfgov.org/tribal-self-governance/getting-started/'
+		externalUrl: 'https://tribalselfgov.org/about-tsg/'
 	},
 
 	{
@@ -1445,7 +1431,7 @@ const resources = [
 			'policy'
 		],
 		localFile: null,
-		externalUrl: 'https://www.ncai.org/policy-issues/tribal-governance/consultation'
+		externalUrl: 'https://www.bia.gov/manual/tribal-consultation-process'
 	},
 
 	// ── INDIGENOUS WOMEN & GENDER JUSTICE ────────────────────────────────────
@@ -1543,7 +1529,7 @@ const resources = [
 			'tribal law'
 		],
 		localFile: null,
-		externalUrl: 'https://www.niwrc.org/mmiwr'
+		externalUrl: 'https://www.niwrc.org/research-policy/mmiwr/'
 	},
 
 	{
@@ -1567,7 +1553,8 @@ const resources = [
 			'Sogorea Te'
 		],
 		localFile: null,
-		externalUrl: 'https://gender.stanford.edu/news-publications/gender-news/land-back'
+		externalUrl:
+			'https://gender.stanford.edu/events/clayman-conversations-presents-why-indigenous-land-back-feminist-issue'
 	}
 ];
 
@@ -1584,16 +1571,13 @@ async function run() {
 		process.exit(1);
 	}
 
-	await ensureBucket();
-	console.log(`MinIO bucket ready: ${MINIO_BUCKET}\n`);
-
 	const seen = new Set();
 	const results = { inserted: 0, skipped: 0, uploadFailed: 0 };
 
 	for (const item of resources) {
 		const slug = uniqueSlug(slugify(item.title), seen);
 
-		// ── Upload local file to MinIO ─────────────────────────────────────
+		// ── Upload local file to R2 ─────────────────────────────────────
 		let fileUrl = null;
 		let contentMode = item.localFile ? 'file' : 'link';
 
@@ -1604,9 +1588,9 @@ async function run() {
 				contentMode = item.externalUrl ? 'link' : 'file'; // keep 'file' so admin knows to fix it
 			} else {
 				try {
-					const upload = await uploadToMinio(absolutePath);
+					const upload = await uploadToR2(absolutePath);
 					fileUrl = upload.fileUrl;
-					const action = upload.skipped ? 'already in MinIO' : 'uploaded';
+					const action = upload.skipped ? 'already in R2' : 'uploaded';
 					console.log(`  ↑ ${action.padEnd(18)} ${item.localFile.split('/').pop()}`);
 				} catch (err) {
 					console.error(`  ✗ Upload failed: ${item.localFile}\n    ${err.message}`);
@@ -1615,6 +1599,10 @@ async function run() {
 				}
 			}
 		}
+
+		// With neither a file nor a link there is nothing to open, so keep it a draft.
+		const ready = Boolean(fileUrl || item.externalUrl);
+		if (!ready) console.warn(`  ⚠ Saved as a draft, nothing to open: ${item.title}`);
 
 		// ── Insert into toolbox_resources ─────────────────────────────────
 		try {
@@ -1632,7 +1620,7 @@ async function run() {
 					${item.resourceType}, ${item.mediaType ?? null},
 					${item.category}, ${item.tags ?? []},
 					${contentMode}, ${item.externalUrl ?? null}, ${fileUrl},
-					'published', 'seed', NOW()
+					${ready ? 'published' : 'draft'}, 'seed', ${ready ? new Date() : null}
 				)
 				ON CONFLICT (slug) DO NOTHING
 				RETURNING id

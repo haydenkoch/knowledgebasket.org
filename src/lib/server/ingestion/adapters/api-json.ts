@@ -6,7 +6,7 @@ import {
 	selectSourceUrl,
 	splitTags
 } from '../shared';
-import { extractPath } from '../shared';
+import { extractPath, sha256 } from '../shared';
 import { normalizeUrl } from '../dedupe';
 import type {
 	AdapterConfig,
@@ -48,6 +48,7 @@ export const apiJsonAdapter: IngestionAdapter = {
 		const aggregatedItems: unknown[] = [];
 		let pagesFetched = 0;
 		let lastFetch: FetchResult | null = null;
+		let cursor: string | null = null;
 
 		for (let page = 0; page < resolved.maxPages; page += 1) {
 			const query = { ...resolved.queryParams };
@@ -56,6 +57,8 @@ export const apiJsonAdapter: IngestionAdapter = {
 					query[resolved.pagination.paramName] = String(page + 1);
 				} else if (resolved.pagination.type === 'offset') {
 					query[resolved.pagination.paramName] = String(page * resolved.pagination.pageSize);
+				} else if (cursor) {
+					query[resolved.pagination.paramName] = cursor;
 				}
 			}
 
@@ -79,6 +82,11 @@ export const apiJsonAdapter: IngestionAdapter = {
 			pagesFetched += 1;
 
 			if (!resolved.pagination || normalizedItems.length < resolved.pagination.pageSize) break;
+			if (resolved.pagination.type === 'cursor') {
+				// Without the API's next cursor the same page would be read again.
+				cursor = readString(data.next_cursor) ?? readString(data.nextCursor);
+				if (!cursor) break;
+			}
 		}
 
 		const rawContent = JSON.stringify({ items: aggregatedItems, pagesFetched });
@@ -88,7 +96,7 @@ export const apiJsonAdapter: IngestionAdapter = {
 			httpStatusCode: lastFetch?.httpStatusCode ?? 200,
 			responseTimeMs: lastFetch?.responseTimeMs ?? 0,
 			rawContent,
-			contentHash: lastFetch?.contentHash ?? null,
+			contentHash: sha256(rawContent),
 			contentSizeBytes: Buffer.byteLength(rawContent, 'utf8'),
 			errorMessage: null,
 			errorCategory: null,
@@ -154,7 +162,12 @@ export const apiJsonAdapter: IngestionAdapter = {
 	},
 
 	validateConfig(config, source): ConfigValidationResult {
-		const resolved = resolveApiConfig(source as SourceRecord, config as ApiAdapterConfig);
+		let resolved: ReturnType<typeof resolveApiConfig>;
+		try {
+			resolved = resolveApiConfig(source as SourceRecord, config as ApiAdapterConfig);
+		} catch (error) {
+			return { valid: false, errors: [(error as Error).message], warnings: [] };
+		}
 		const errors: string[] = [];
 		if (resolved.mode === 'request') {
 			try {
@@ -178,12 +191,13 @@ function resolveApiConfig(source: SourceRecord, config: ApiAdapterConfig) {
 		};
 	}
 
+	const url = selectSourceUrl(source, config);
 	return {
 		mode: 'request' as const,
-		url: selectSourceUrl(source, config),
+		url,
 		method: config.method ?? 'GET',
 		queryParams: { ...(config.query_params ?? {}) },
-		headers: resolveAdapterHeaders(config.headers),
+		headers: resolveAdapterHeaders(config.headers, url),
 		itemsPath: config.items_path ?? 'items',
 		pagination: config.pagination
 			? {
@@ -234,7 +248,7 @@ async function fetchArcGisFeatures(serviceUrl: string, maxPages: number, pageSiz
 		httpStatusCode: lastFetch?.httpStatusCode ?? 200,
 		responseTimeMs: lastFetch?.responseTimeMs ?? 0,
 		rawContent,
-		contentHash: lastFetch?.contentHash ?? null,
+		contentHash: sha256(rawContent),
 		contentSizeBytes: Buffer.byteLength(rawContent, 'utf8'),
 		errorMessage: null,
 		errorCategory: null,
@@ -301,5 +315,7 @@ function normalizeRedPages(fields: Record<string, unknown>): NormalizedRedPagesE
 }
 
 function readString(value: unknown): string | null {
+	// Spreadsheets and JSON APIs give ids and zip codes as numbers.
+	if (typeof value === 'number' && Number.isFinite(value)) return String(value);
 	return typeof value === 'string' && value.trim() ? value.trim() : null;
 }

@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { auth } from '$lib/server/auth';
 import { db } from '$lib/server/db';
 import { account as accountTable, user as userTable } from '$lib/server/db/auth.schema';
+import { buildDeletedEmail } from '$lib/server/privacy';
 import { GOOGLE_PROVIDER_ID } from '$lib/server/social-auth';
 
 type LinkedGoogleAccount = {
@@ -26,7 +27,8 @@ type GoogleProfileDeps = {
 	findLinkedGoogleAccount: (userId: string) => Promise<LinkedGoogleAccount | null>;
 	getUserProfile: (userId: string) => Promise<UserProfile | null>;
 	getGoogleAccountInfo: (accountId: string, headers: Headers) => Promise<GoogleAccountInfo>;
-	updateUserProfile: (userId: string, updates: Partial<UserProfile>) => Promise<void>;
+	/** Returns false when nothing was written (the account was erased meanwhile). */
+	updateUserProfile: (userId: string, updates: Partial<UserProfile>) => Promise<boolean | void>;
 };
 
 const defaultDeps: GoogleProfileDeps = {
@@ -45,10 +47,30 @@ const defaultDeps: GoogleProfileDeps = {
 			query: { accountId },
 			headers
 		}) as Promise<GoogleAccountInfo>,
-	updateUserProfile: async (userId, updates) => {
-		await db.update(userTable).set(updates).where(eq(userTable.id, userId));
-	}
+	updateUserProfile: updateEmptyProfileFields
 };
+
+/**
+ * Writes Google's name or photo into fields that are still empty. The row is locked, as the
+ * account page does, so an account erased after the profile was read is never written to.
+ * Returns whether anything was written.
+ */
+export function updateEmptyProfileFields(userId: string, updates: Partial<UserProfile>) {
+	return db.transaction(async (tx) => {
+		const [current] = await tx
+			.select({ name: userTable.name, image: userTable.image, email: userTable.email })
+			.from(userTable)
+			.where(eq(userTable.id, userId))
+			.for('update');
+		if (!current || current.email === buildDeletedEmail(userId)) return false;
+		const still: Partial<UserProfile> = {};
+		if (updates.name !== undefined && !current.name.trim()) still.name = updates.name;
+		if (updates.image !== undefined && !current.image?.trim()) still.image = updates.image;
+		if (!Object.keys(still).length) return false;
+		await tx.update(userTable).set(still).where(eq(userTable.id, userId));
+		return true;
+	});
+}
 
 export async function findLinkedGoogleAccount(userId: string): Promise<LinkedGoogleAccount | null> {
 	const [account] = await db
@@ -96,6 +118,6 @@ export async function backfillGoogleProfile(
 		return { linked: true, updated: false };
 	}
 
-	await deps.updateUserProfile(userId, updates);
-	return { linked: true, updated: true };
+	const written = await deps.updateUserProfile(userId, updates);
+	return { linked: true, updated: written !== false };
 }

@@ -1,13 +1,10 @@
-import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit';
-import { sequence } from '@sveltejs/kit/hooks';
-import * as Sentry from '@sentry/sveltekit';
+import { isRedirect, type Handle, type HandleServerError } from '@sveltejs/kit';
+import { withDatabase } from '$lib/server/db';
 import { building, dev } from '$app/environment';
-import { env as privateEnv } from '$env/dynamic/private';
 import { env as publicEnv } from '$env/dynamic/public';
 import { auth, googleAuthEnabled } from '$lib/server/auth';
-import { guardAdminRequest } from '$lib/server/access-control';
+import { decodedPathname, guardAdminRequest, isAdminPath } from '$lib/server/access-control';
 import { captureServerError } from '$lib/server/observability';
-import { contentExpiryEnabled, startContentExpirySweep } from '$lib/server/content-expiry';
 import { assertProductionRuntimeConfig } from '$lib/server/runtime-config';
 import { getServerRobotsDirective } from '$lib/server/seo';
 import { POSTHOG_DEFAULT_HOST } from '$lib/insights/catalog';
@@ -45,13 +42,6 @@ function pushIfMissing(target: string[], value: string | null): void {
 if (!building && !dev) {
 	assertProductionRuntimeConfig();
 }
-
-export const init: ServerInit = () => {
-	// Close expired jobs and funding on a timer once CONTENT_EXPIRY_SWEEP=on.
-	// Dev keeps seeded data as-is.
-	if (building || dev || !contentExpiryEnabled()) return;
-	startContentExpirySweep();
-};
 
 function allowsSameOriginEmbedding(pathname: string | undefined): boolean {
 	if (!pathname) return false;
@@ -138,6 +128,11 @@ function applySecurityHeaders(response: Response, pathname?: string, nonce?: str
 		response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 	}
 
+	// A kept copy would show staff pages after signing out, or ask someone signed in to sign in.
+	if (pathname && isAdminPath(pathname) && !response.headers.has('Cache-Control')) {
+		response.headers.set('Cache-Control', 'private, no-store');
+	}
+
 	const robotsDirective = pathname ? getServerRobotsDirective(pathname) : null;
 	if (robotsDirective && !response.headers.has('X-Robots-Tag')) {
 		response.headers.set('X-Robots-Tag', robotsDirective);
@@ -156,15 +151,27 @@ function generateCspNonce(): string {
 
 const handleBetterAuth: Handle = async ({ event, resolve }) => {
 	const cspNonce = generateCspNonce();
+	// Decoded like SvelteKit's router, so `/%61uth/login` cannot skip path checks.
+	const pathname = decodedPathname(event.url);
+	// One edge counter covers both form actions and direct authentication APIs.
+	if (!dev && event.request.method === 'POST' && /^\/(?:api\/)?auth\//.test(pathname)) {
+		const limiter = event.platform?.env.AUTH_LIMIT;
+		if (!limiter)
+			return applySecurityHeaders(new Response('Authentication unavailable', { status: 503 }));
+		const { success } = await limiter.limit({ key: event.getClientAddress() });
+		if (!success)
+			return applySecurityHeaders(
+				new Response('Too many requests', {
+					status: 429,
+					headers: { 'Retry-After': '60', 'Cache-Control': 'no-store' }
+				})
+			);
+	}
 	const session = await auth.api.getSession({ headers: event.request.headers });
 
 	if (session) {
 		event.locals.session = session.session;
 		event.locals.user = session.user;
-
-		Sentry.setUser({ id: session.user.id });
-	} else {
-		Sentry.setUser(null);
 	}
 
 	const url = event.url.toString();
@@ -172,29 +179,24 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 		const { isAuthPath } = await import('better-auth/svelte-kit');
 		const matched = isAuthPath(url, auth.options);
 		if (matched) {
-			return applySecurityHeaders(await auth.handler(event.request), event.url.pathname, cspNonce);
+			return applySecurityHeaders(await auth.handler(event.request), pathname, cspNonce);
 		}
 	}
 
-	const adminGuardResponse = guardAdminRequest(event);
+	let adminGuardResponse: Response | null;
+	try {
+		adminGuardResponse = guardAdminRequest(event);
+	} catch (refusal) {
+		// SvelteKit answers a page address with a bare redirect, which the browser may keep.
+		if (!isRedirect(refusal) || event.isDataRequest) throw refusal;
+		adminGuardResponse = new Response(null, {
+			status: refusal.status,
+			headers: { location: refusal.location }
+		});
+	}
 	if (adminGuardResponse) {
-		return applySecurityHeaders(adminGuardResponse, event.url.pathname, cspNonce);
+		return applySecurityHeaders(adminGuardResponse, pathname, cspNonce);
 	}
-
-	Sentry.setTag('runtime', 'railway');
-	if (privateEnv.RAILWAY_ENVIRONMENT_NAME) {
-		Sentry.setTag('railway.environment', privateEnv.RAILWAY_ENVIRONMENT_NAME);
-	}
-	if (privateEnv.RAILWAY_DEPLOYMENT_ID) {
-		Sentry.setTag('railway.deployment_id', privateEnv.RAILWAY_DEPLOYMENT_ID);
-	}
-	if (privateEnv.RAILWAY_SERVICE_NAME) {
-		Sentry.setTag('railway.service', privateEnv.RAILWAY_SERVICE_NAME);
-	}
-	if (event.route.id) {
-		Sentry.setTag('sveltekit.route_id', event.route.id);
-	}
-	Sentry.setTag('request.method', event.request.method);
 
 	const resolveWithNonce: typeof resolve = (ev, opts) =>
 		resolve(ev, {
@@ -218,35 +220,24 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 		auth,
 		building
 	});
-	return applySecurityHeaders(response, event.url.pathname, cspNonce);
+	return applySecurityHeaders(response, pathname, cspNonce);
 };
 
-export const handle: Handle = sequence(Sentry.sentryHandle(), handleBetterAuth);
-
-export const handleError: HandleServerError = Sentry.handleErrorWithSentry(
-	({ error, event, status, message }) => {
-		void captureServerError(
-			'request.unhandled',
-			// Database and framework errors can carry invite codes or paths in their
-			// message and stack, so the log keeps only the error's name.
-			Object.assign(new Error(message), {
-				name: error instanceof Error ? error.name : 'Error',
-				stack: undefined
-			}),
-			{
-				// The route ID, because some paths contain invite or feed tokens.
-				path: event.route.id ?? 'unmatched',
-				method: event.request.method,
-				status,
-				message
-			},
-			{
-				reportToSentry: false
-			}
-		);
-
-		return {
-			message
-		};
+export const handle: Handle = async (input) => {
+	// Public media needs neither a session lookup nor a database connection.
+	if (input.event.route.id === '/uploads/[...path]') {
+		return applySecurityHeaders(await input.resolve(input.event), decodedPathname(input.event.url));
 	}
-);
+	return withDatabase(async () => handleBetterAuth(input));
+};
+
+export const handleError: HandleServerError = async ({ error, event, status, message }) => {
+	await captureServerError('request.unhandled', error, {
+		// The route id, not the pathname: invite and calendar-feed paths carry tokens.
+		route: event.route.id,
+		method: event.request.method,
+		status,
+		message
+	});
+	return { message };
+};

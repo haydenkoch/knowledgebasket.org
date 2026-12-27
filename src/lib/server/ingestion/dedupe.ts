@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { canonicalRecords, sourceRecordLinks } from '$lib/server/db/schema';
 import type {
+	Coil,
 	DedupeCheckResult,
 	DedupeLookup,
 	DedupeMatch,
@@ -12,8 +13,12 @@ import type {
 	NormalizedJob,
 	NormalizedRecord,
 	NormalizedRedPagesEntry,
-	NormalizedToolboxItem
+	NormalizedToolboxItem,
+	PreviewCandidate,
+	SourceLinkMatch
 } from './types';
+
+type SourceItem = Pick<PreviewCandidate, 'sourceItemId' | 'sourceItemUrl'>;
 
 const VOLATILE_FIELDS = new Set([
 	'organization_id',
@@ -26,6 +31,38 @@ export function contentFingerprint(record: NormalizedRecord): string {
 	const cleaned = stripVolatileFields(record as unknown as Record<string, unknown>);
 	const canonical = stableStringify(cleaned);
 	return createHash('sha256').update(canonical).digest('hex');
+}
+
+// Fields filled in from this site's own data rather than the source.
+const CHANGE_IGNORED_FIELDS = new Set([
+	'organization_id',
+	'venue_id',
+	'last_verified_at',
+	'link_healthy'
+]);
+
+/**
+ * Identifies one version of an item as the source lists it. Unlike
+ * contentFingerprint, which matches the same item across sources, this keeps
+ * case and the image so that any edit at the source counts as a change.
+ */
+export function sourceChangeHash(record: NormalizedRecord): string {
+	const kept: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(record as unknown as Record<string, unknown>)) {
+		if (CHANGE_IGNORED_FIELDS.has(key) || value === null || value === undefined) continue;
+		if (typeof value === 'string') {
+			const collapsed = value.replace(/\s+/g, ' ').trim();
+			if (collapsed) kept[key] = collapsed;
+		} else if (Array.isArray(value)) {
+			kept[key] = value
+				.filter((entry) => entry !== null && entry !== undefined)
+				.map((entry) => (typeof entry === 'string' ? entry.trim() : entry))
+				.sort();
+		} else {
+			kept[key] = value;
+		}
+	}
+	return createHash('sha256').update(stableStringify(kept)).digest('hex');
 }
 
 export function compositeKey(record: NormalizedRecord): { raw: string; hash: string } {
@@ -63,8 +100,40 @@ export async function runDedupeStrategies(
 	record: NormalizedRecord,
 	sourceId: string,
 	lookup: DedupeLookup,
-	options?: { externalId?: string | null }
+	options?: {
+		externalId?: string | null;
+		sourceItemUrl?: string | null;
+		sourceContentHash?: string | null;
+	}
 ): Promise<DedupeCheckResult> {
+	// An item this source already published is identified by its own link, so
+	// a changed listing is an update rather than a duplicate of the old version.
+	// Items without a source id fall back to the item URL the source listed.
+	const sourceItemId = options?.externalId ?? null;
+	const sourceItemUrl = options?.sourceItemUrl ?? null;
+	if ((sourceItemId || sourceItemUrl) && lookup.bySourceLink) {
+		const link = await lookup.bySourceLink(sourceId, { sourceItemId, sourceItemUrl });
+		if (link) {
+			const changed = Boolean(
+				link.contentHash &&
+				options?.sourceContentHash &&
+				link.contentHash !== options.sourceContentHash
+			);
+			return {
+				result: changed ? 'update' : 'duplicate',
+				match: {
+					strategy: 'external_id',
+					canonicalRecordId: link.canonicalRecordId,
+					confidence: 1,
+					canonicalTitle: link.canonicalTitle,
+					publishedRecordId: link.publishedRecordId
+				},
+				strategyUsed: 'external_id',
+				sourceLink: { id: link.linkId, contentHash: link.contentHash }
+			};
+		}
+	}
+
 	const fingerprint = contentFingerprint(record);
 	const key = compositeKey(record);
 	const normalizedUrl = normalizeUrl(record.url);
@@ -90,8 +159,9 @@ export async function runDedupeStrategies(
 				}
 				break;
 			case 'title_fuzzy':
-				match = await lookup.byTitleSimilarity(record.coil, record.title, 0.85);
-				break;
+				// Identical titles can belong to different dates or organizations.
+				// Check stronger identifiers first, regardless of the configured order.
+				continue;
 		}
 
 		if (!match) continue;
@@ -105,10 +175,68 @@ export async function runDedupeStrategies(
 		return { result: 'ambiguous', match, strategyUsed: strategy };
 	}
 
+	if (strategies.includes('title_fuzzy')) {
+		const match = await lookup.byTitleSimilarity(record.coil, record.title, 0.85);
+		if (match) return { result: 'ambiguous', match, strategyUsed: 'title_fuzzy' };
+	}
 	return { result: 'new', match: null, strategyUsed: null };
 }
 
+/** What identifies an item at its source: the source's own id or, without one, its URL. */
+export function sourceItemKey(item: SourceItem): string | null {
+	if (item.sourceItemId) return `id ${item.sourceItemId}`;
+	return item.sourceItemUrl ? `url ${item.sourceItemUrl}` : null;
+}
+
+/** The link to the listing each item was published as, by `sourceItemKey`, in one query. */
+export async function readSourceLinks(sourceId: string, items: SourceItem[]) {
+	const links = new Map<string, SourceLinkMatch>();
+	const ids = items.flatMap((item) => item.sourceItemId || []);
+	const urls = items.flatMap((item) => (!item.sourceItemId && item.sourceItemUrl) || []);
+	if (!ids.length && !urls.length) return links;
+	const rows = await db
+		.select({
+			item: {
+				sourceItemId: sourceRecordLinks.sourceItemId,
+				sourceItemUrl: sourceRecordLinks.sourceItemUrl
+			},
+			link: {
+				linkId: sourceRecordLinks.id,
+				contentHash: sourceRecordLinks.contentHash,
+				canonicalRecordId: canonicalRecords.id,
+				canonicalTitle: canonicalRecords.canonicalTitle,
+				publishedRecordId: canonicalRecords.publishedRecordId
+			}
+		})
+		.from(sourceRecordLinks)
+		.innerJoin(canonicalRecords, eq(sourceRecordLinks.canonicalRecordId, canonicalRecords.id))
+		.where(
+			and(
+				eq(sourceRecordLinks.sourceId, sourceId),
+				or(
+					inArray(sourceRecordLinks.sourceItemId, ids),
+					and(
+						isNull(sourceRecordLinks.sourceItemId),
+						inArray(sourceRecordLinks.sourceItemUrl, urls)
+					)
+				)
+			)
+		)
+		.orderBy(sql`${sourceRecordLinks.lastSyncAt} desc nulls last`);
+	// An item can have several links; the one synced last counts.
+	for (const { item, link } of rows) {
+		const key = sourceItemKey(item);
+		if (key && !links.has(key)) links.set(key, link);
+	}
+	return links;
+}
+
 export function createDedupeLookup(): DedupeLookup {
+	// One lookup lives for one preview. Only load titles when fuzzy matching is enabled.
+	const titles = new Map<
+		Coil,
+		Pick<typeof canonicalRecords.$inferSelect, 'id' | 'canonicalTitle' | 'publishedRecordId'>[]
+	>();
 	return {
 		async byFingerprint(coil, fingerprint) {
 			const [row] = await db
@@ -208,18 +336,26 @@ export function createDedupeLookup(): DedupeLookup {
 				: null;
 		},
 
-		async byTitleSimilarity(coil, title, threshold = 0.85) {
-			const rows = await db
-				.select({
-					id: canonicalRecords.id,
-					canonicalTitle: canonicalRecords.canonicalTitle,
-					publishedRecordId: canonicalRecords.publishedRecordId
-				})
-				.from(canonicalRecords)
-				.where(eq(canonicalRecords.coil, coil))
-				.limit(100);
+		async bySourceLink(sourceId, item) {
+			return (await readSourceLinks(sourceId, [item])).get(sourceItemKey(item) ?? '') ?? null;
+		},
 
+		async byTitleSimilarity(coil, title, threshold = 0.85) {
 			const normalizedTitle = normalize(title);
+			if (!normalizedTitle) return null;
+			let rows = titles.get(coil);
+			if (!rows) {
+				rows = await db
+					.select({
+						id: canonicalRecords.id,
+						canonicalTitle: canonicalRecords.canonicalTitle,
+						publishedRecordId: canonicalRecords.publishedRecordId
+					})
+					.from(canonicalRecords)
+					.where(eq(canonicalRecords.coil, coil))
+					.orderBy(canonicalRecords.id);
+				titles.set(coil, rows);
+			}
 			let best: DedupeMatch | null = null;
 			for (const row of rows) {
 				const confidence = titleSimilarity(normalizedTitle, normalize(row.canonicalTitle));
@@ -334,12 +470,21 @@ function toolboxCompositeKey(record: NormalizedToolboxItem): string[] {
 }
 
 function normalize(value: string): string {
-	return value
-		.toLowerCase()
-		.replace(/&/g, ' and ')
+	const lower = value.toLowerCase().replace(/&/g, ' and ');
+	const latin = lower
 		.replace(/[^a-z0-9]+/g, ' ')
 		.replace(/\s+/g, ' ')
 		.trim();
+	// A title in another script (Cherokee syllabics, for one) has no a-z at all.
+	// Keep its own letters so different titles do not collapse into one key.
+	// Latin titles keep the key already stored for them.
+	return (
+		latin ||
+		lower
+			.replace(/[^\p{L}\p{N}]+/gu, ' ')
+			.replace(/\s+/g, ' ')
+			.trim()
+	);
 }
 
 function titleSimilarity(left: string, right: string): number {

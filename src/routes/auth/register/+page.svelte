@@ -25,15 +25,13 @@
 </script>
 
 <svelte:head>
-	<title>Create Account — Knowledge Basket</title>
+	<title>Create account | Knowledge Basket</title>
+	<meta name="description" content="Create a Knowledge Basket account and join the community." />
 </svelte:head>
 
 <Card.Root class="auth-card">
 	<Card.Header class="auth-card__header">
-		<Card.Title class="auth-card__title">Create your account</Card.Title>
-		<Card.Description class="auth-card__description">
-			Join the Knowledge Basket community
-		</Card.Description>
+		<h1 class="auth-card__title">Create your account</h1>
 	</Card.Header>
 
 	<Card.Content class="auth-card__content">
@@ -174,7 +172,7 @@
 
 			<Button type="submit" disabled={submitting} class="auth-submit">
 				{#if submitting}
-					<Loader2 size={14} class="mr-1.5 animate-spin" />
+					<Loader2 class="animate-spin" />
 					Creating account…
 				{:else}
 					Create account
@@ -190,156 +188,3 @@
 		</p>
 	</Card.Footer>
 </Card.Root>
-
-<style>
-	:global(.auth-card) {
-		border-color: var(--color-granite-200);
-		box-shadow:
-			0 1px 3px rgba(0, 0, 0, 0.06),
-			0 4px 16px rgba(0, 0, 0, 0.06);
-	}
-
-	:global(.auth-card__header) {
-		padding-bottom: 8px;
-	}
-
-	:global(.auth-card__title) {
-		font-family: var(--font-sans) !important;
-		font-size: 22px !important;
-		font-weight: 700 !important;
-		letter-spacing: 0.02em !important;
-		color: var(--color-lakebed-950) !important;
-		text-transform: uppercase !important;
-	}
-
-	:global(.auth-card__description) {
-		font-family: var(--font-serif) !important;
-		font-size: 14px !important;
-		color: var(--color-obsidian-600) !important;
-		font-style: italic !important;
-	}
-
-	:global(.auth-card__content) {
-		padding-top: 8px !important;
-	}
-
-	.auth-form {
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
-	}
-
-	.auth-google-form {
-		margin-bottom: 18px;
-	}
-
-	:global(.auth-google-button) {
-		width: 100% !important;
-		display: inline-flex !important;
-		align-items: center !important;
-		justify-content: center !important;
-		gap: 10px !important;
-		font-family: var(--font-sans) !important;
-		font-size: 12px !important;
-		font-weight: 600 !important;
-		letter-spacing: 0.03em !important;
-		text-transform: uppercase !important;
-	}
-
-	.auth-google-mark {
-		display: inline-flex;
-		width: 16px;
-		height: 16px;
-	}
-
-	.auth-google-mark svg {
-		display: block;
-		width: 100%;
-		height: 100%;
-	}
-
-	.auth-divider {
-		position: relative;
-		margin: 0 0 18px;
-		text-align: center;
-	}
-
-	.auth-divider::before {
-		content: '';
-		position: absolute;
-		inset-inline: 0;
-		top: 50%;
-		border-top: 1px solid var(--color-granite-200);
-	}
-
-	.auth-divider span {
-		position: relative;
-		display: inline-block;
-		padding: 0 10px;
-		background: var(--background);
-		font-family: var(--font-sans);
-		font-size: 10px;
-		font-weight: 700;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		color: var(--color-obsidian-500);
-	}
-
-	.auth-field {
-		display: flex;
-		flex-direction: column;
-		gap: 5px;
-	}
-
-	.auth-field-error {
-		font-family: var(--font-sans);
-		font-size: 12px;
-		color: var(--color-ember-700);
-		margin: 0;
-	}
-
-	.auth-field-hint {
-		font-family: var(--font-sans);
-		font-size: 12px;
-		color: var(--color-obsidian-500);
-		margin: 0;
-	}
-
-	:global(.auth-submit) {
-		width: 100% !important;
-		margin-top: 4px !important;
-		background: var(--color-lakebed-950) !important;
-		color: var(--color-alpine-snow-50) !important;
-		font-family: var(--font-sans) !important;
-		font-weight: 600 !important;
-		letter-spacing: 0.04em !important;
-		text-transform: uppercase !important;
-		font-size: 12px !important;
-	}
-
-	:global(.auth-submit:hover:not(:disabled)) {
-		background: var(--color-lakebed-800) !important;
-	}
-
-	:global(.auth-card__footer) {
-		border-top: 1px solid var(--color-granite-100) !important;
-		padding-top: 16px !important;
-	}
-
-	.auth-footer-text {
-		font-family: var(--font-serif);
-		font-size: 13px;
-		color: var(--color-obsidian-600);
-		margin: 0;
-	}
-
-	.auth-link {
-		color: var(--color-lakebed-700);
-		text-decoration: none;
-		font-weight: 500;
-	}
-
-	.auth-link:hover {
-		text-decoration: underline;
-	}
-</style>

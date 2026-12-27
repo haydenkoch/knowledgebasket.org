@@ -77,6 +77,12 @@ export const organizationInvites = pgTable(
 		role: text('role').notNull().default('editor'),
 		token: text('token').notNull().unique(),
 		invitedById: text('invited_by_id').references(() => user.id, { onDelete: 'set null' }),
+		// Who the invite is for: the account that held the address when it was sent, or null if
+		// none did. No foreign key, so removing that account cannot turn the invite into one for
+		// whoever takes the address next. Rows written without it (`inviteeRecorded` false) are
+		// never accepted.
+		inviteeUserId: text('invitee_user_id'),
+		inviteeRecorded: boolean('invitee_recorded').notNull().default(false),
 		expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 		acceptedAt: timestamp('accepted_at', { withTimezone: true }),
 		revokedAt: timestamp('revoked_at', { withTimezone: true }),

@@ -1,59 +1,69 @@
 import type { Actions, PageServerLoad } from './$types';
-import { fail } from '@sveltejs/kit';
-import {
-	createSource,
-	getSourceHealthSummary,
-	getSourcesForAdmin,
-	getSourceStatusCounts
-} from '$lib/server/sources';
+import { fail, redirect } from '@sveltejs/kit';
+import { listSources, sourceFormError } from '$lib/server/admin-source-pages';
+import { createSource } from '$lib/server/sources';
+import { readerFor } from '$lib/admin/source-state';
+import { adminActions, adminLoad } from '$lib/server/access-control';
 
-export const load: PageServerLoad = async ({ url }) => {
-	const status = url.searchParams.get('status') ?? 'all';
-	const healthStatus = url.searchParams.get('healthStatus') ?? 'all';
-	const enabled = url.searchParams.get('enabled') ?? 'all';
-	const coil = url.searchParams.get('coil') ?? 'all';
-	const search = url.searchParams.get('search') ?? '';
-	const page = parseInt(url.searchParams.get('page') ?? '1', 10);
+const pageSize = 25;
 
-	const [{ items, total }, statusCounts, healthSummary] = await Promise.all([
-		getSourcesForAdmin({
-			status,
-			healthStatus,
-			enabled,
-			coil,
-			search,
-			page,
-			limit: 25
-		}),
-		getSourceStatusCounts(),
-		getSourceHealthSummary()
-	]);
+export const load: PageServerLoad = adminLoad(async ({ url }) => {
+	const text = (name: string) => url.searchParams.get(name) ?? '';
+	const filters = {
+		state: text('state'),
+		coil: text('coil'),
+		reviewRequired: text('reviewRequired') === 'true',
+		quarantined: text('quarantined') === 'true',
+		// Older links use these three.
+		status: text('status'),
+		healthStatus: text('healthStatus'),
+		enabled: text('enabled')
+	};
+	const search = text('search').trim();
+	const matching = await listSources({
+		...filters,
+		quarantined: filters.quarantined || undefined,
+		search
+	});
+
+	const states = new Map<string, { key: string; label: string; count: number }>();
+	for (const { state } of matching) {
+		const entry = states.get(state.key) ?? { key: state.key, label: state.label, count: 0 };
+		entry.count += 1;
+		states.set(state.key, entry);
+	}
+	const rows = filters.state
+		? matching.filter(({ state }) => state.key === filters.state)
+		: matching;
+	const last = Math.max(1, Math.ceil(rows.length / pageSize));
+	const page = Math.min(last, Math.max(1, parseInt(text('page'), 10) || 1));
 
 	return {
-		sources: items,
-		total,
-		statusCounts,
-		healthSummary,
-		currentStatus: status,
-		currentHealthStatus: healthStatus,
-		currentEnabled: enabled,
-		currentCoil: coil,
-		currentSearch: search,
-		currentPage: page
+		sources: rows.slice((page - 1) * pageSize, page * pageSize),
+		total: rows.length,
+		matching: matching.length,
+		states: [...states.values()],
+		filters,
+		search,
+		page,
+		pageSize
 	};
-};
+});
 
-export const actions: Actions = {
+export const actions: Actions = adminActions({
 	createSource: async ({ request }) => {
 		const fd = await request.formData();
 		const name = (fd.get('name') as string)?.trim();
 		const sourceUrl = (fd.get('sourceUrl') as string)?.trim();
 
 		if (!name) return fail(400, { error: 'Name is required' });
-		if (!sourceUrl) return fail(400, { error: 'Source URL is required' });
+		if (!sourceUrl) return fail(400, { error: 'Website is required' });
+		if (!fd.has('coils')) return fail(400, { error: 'Tick what this source brings in.' });
+		if (!fd.get('ingestionMethod')) return fail(400, { error: 'Choose how it is checked.' });
+		let id: string;
 
 		try {
-			await createSource({
+			const { source } = await createSource({
 				name,
 				description: ((fd.get('description') as string) || '').trim() || null,
 				sourceUrl,
@@ -61,7 +71,7 @@ export const actions: Actions = {
 				coils: fd.getAll('coils') as string[] as Array<
 					'events' | 'funding' | 'jobs' | 'red_pages' | 'toolbox'
 				>,
-				ingestionMethod: ((fd.get('ingestionMethod') as string) || 'manual_only') as
+				ingestionMethod: fd.get('ingestionMethod') as
 					| 'manual_only'
 					| 'manual_with_reminder'
 					| 'rss_import'
@@ -72,6 +82,7 @@ export const actions: Actions = {
 					| 'document_extraction'
 					| 'newsletter_triage'
 					| 'hybrid',
+				adapterType: readerFor[String(fd.get('ingestionMethod'))] ?? null,
 				sourceCategory: ((fd.get('sourceCategory') as string) || null) as
 					| null
 					| 'government_federal'
@@ -89,12 +100,10 @@ export const actions: Actions = {
 				reviewRequired: !fd.has('autoApprove'),
 				autoApprove: fd.has('autoApprove')
 			});
+			id = source.id;
 		} catch (err) {
-			return fail(400, {
-				error: err instanceof Error ? err.message : 'Failed to create source'
-			});
+			return fail(400, { error: sourceFormError(err) });
 		}
-
-		return { success: true };
+		redirect(303, '/admin/sources/' + id);
 	}
-};
+});

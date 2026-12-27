@@ -1,28 +1,35 @@
 <script lang="ts">
-	import * as Card from '$lib/components/ui/card/index.js';
+	import { page } from '$app/state';
 	import { Button } from '$lib/components/ui/button/index.js';
+	import * as Empty from '$lib/components/ui/empty/index.js';
 
-	let { error } = $props();
-
-	const is404 = $derived((error as { status?: number })?.status === 404);
-	const message = $derived(is404 ? 'Page not found' : (error?.message ?? 'Something went wrong'));
+	const words = $derived(
+		page.status === 404
+			? { title: 'Page not found', text: 'It may have been deleted, or the link may be wrong.' }
+			: page.status === 403
+				? {
+						title: 'Only admins can open this page',
+						text: 'Ask an admin if you need something here.'
+					}
+				: { title: 'This page did not load', text: 'Try again in a moment.' }
+	);
 </script>
 
-<svelte:head>
-	<title>{is404 ? 'Not found' : 'Error'} | KB Admin</title>
-</svelte:head>
+<svelte:head><title>{words.title} | KB Admin</title></svelte:head>
 
-<div class="flex min-h-[50vh] items-center justify-center p-6">
-	<Card.Root class="w-full max-w-md">
-		<Card.Header>
-			<Card.Title>{is404 ? 'Not found' : 'Something went wrong'}</Card.Title>
-			<Card.Description>{message}</Card.Description>
-		</Card.Header>
-		<Card.Footer class="flex gap-2">
-			<Button href="/admin">Dashboard</Button>
-			{#if !is404}
-				<Button href="/admin/events" variant="outline">Events</Button>
-			{/if}
-		</Card.Footer>
-	</Card.Root>
+<div class="grid min-h-[60vh] place-items-center">
+	<Empty.Root>
+		<Empty.Header>
+			<Empty.Title><h1>{words.title}</h1></Empty.Title>
+			<Empty.Description>{words.text}</Empty.Description>
+		</Empty.Header>
+		<Empty.Content>
+			<div class="flex justify-center gap-2">
+				{#if page.status !== 404 && page.status !== 403}
+					<Button size="sm" variant="outline" onclick={() => location.reload()}>Try again</Button>
+				{/if}
+				<Button size="sm" href="/admin">Go to Inbox</Button>
+			</div>
+		</Empty.Content>
+	</Empty.Root>
 </div>

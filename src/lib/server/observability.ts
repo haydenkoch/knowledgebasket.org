@@ -1,4 +1,3 @@
-import * as Sentry from '@sentry/sveltekit';
 import { env } from '$env/dynamic/private';
 import { sanitizeSentryAttributes, sanitizeSentryValue } from '$lib/shared/sentry';
 
@@ -24,18 +23,33 @@ function shouldLog(level: LogLevel): boolean {
 	return LOG_LEVEL_PRIORITY[level] >= LOG_LEVEL_PRIORITY[configuredLogLevel()];
 }
 
-function serializeError(error: unknown) {
+/**
+ * Error text can carry secrets: drizzle puts the query parameters (including
+ * invite and calendar-feed tokens) in its message, and URLs can carry tokens in
+ * the path or query string. Redact those before the console or the webhook.
+ */
+function redactErrorText(text: string): string {
+	return text
+		.replace(/params: [\s\S]*?(?=\n\s+at |$)/g, 'params: [REDACTED]')
+		.replace(
+			/(\/(?:org-invites|calendar\/feed|api\/auth\/reset-password)\/)[^\s/?#'"]+/g,
+			'$1[REDACTED]'
+		)
+		.replace(/(\/[^\s?#'"]*)\?[^\s#'"]*/g, '$1?[REDACTED]');
+}
+
+export function serializeError(error: unknown) {
 	if (error instanceof Error) {
 		return {
 			name: error.name,
-			message: error.message,
-			stack: error.stack
+			message: redactErrorText(error.message),
+			stack: error.stack && redactErrorText(error.stack)
 		};
 	}
 
 	return {
-		message: typeof error === 'string' ? error : 'Unknown error',
-		value: error
+		message: typeof error === 'string' ? redactErrorText(error) : 'Unknown error',
+		value: typeof error === 'string' ? undefined : sanitizeSentryValue(error)
 	};
 }
 
@@ -49,7 +63,9 @@ async function sendErrorWebhook(payload: Record<string, unknown>) {
 			headers: {
 				'Content-Type': 'application/json'
 			},
-			body: JSON.stringify(payload)
+			body: JSON.stringify(payload),
+			// The error page waits on this call; a hung webhook must not hold it.
+			signal: AbortSignal.timeout(5000)
 		});
 	} catch (webhookError) {
 		console.error(
@@ -74,85 +90,27 @@ export function logServerEvent(
 		timestamp: new Date().toISOString(),
 		level,
 		event,
-		...details
+		...sanitizeSentryAttributes(details)
 	};
 
 	const method = level === 'error' ? 'error' : level === 'warn' ? 'warn' : 'log';
 	console[method](JSON.stringify(payload));
-
-	const sentryAttributes = sanitizeSentryAttributes({
-		event,
-		...details
-	});
-
-	switch (level) {
-		case 'debug':
-			Sentry.logger.debug(event, sentryAttributes);
-			return;
-		case 'warn':
-			Sentry.logger.warn(event, sentryAttributes);
-			return;
-		case 'error':
-			Sentry.logger.error(event, sentryAttributes);
-			return;
-		default:
-			Sentry.logger.info(event, sentryAttributes);
-	}
 }
 
 export async function captureServerError(
 	event: string,
 	error: unknown,
-	details: Record<string, unknown> = {},
-	options: { reportToSentry?: boolean } = {}
+	details: Record<string, unknown> = {}
 ) {
 	const payload = {
 		timestamp: new Date().toISOString(),
 		level: 'error',
 		event,
-		...details,
+		...sanitizeSentryAttributes(details),
 		error: serializeError(error)
 	};
 
 	console.error(JSON.stringify(payload));
-
-	const sentryDetails = sanitizeSentryAttributes(details);
-	const sentryError =
-		error instanceof Error
-			? {
-					name: error.name,
-					message: error.message
-				}
-			: (sanitizeSentryValue(payload.error, 'error') ?? payload.error);
-
-	Sentry.logger.error(event, {
-		...sentryDetails,
-		error: sentryError
-	});
-
-	if (options.reportToSentry !== false) {
-		Sentry.withScope((scope) => {
-			scope.setLevel('error');
-			scope.setTag('observability.event', event);
-			scope.setContext('observability', {
-				event,
-				...sentryDetails,
-				error: sentryError
-			});
-
-			if (error instanceof Error) {
-				Sentry.captureException(error);
-				return;
-			}
-
-			Sentry.captureMessage(
-				typeof payload.error.message === 'string'
-					? `${event}: ${payload.error.message}`
-					: `${event}: unknown error`,
-				'error'
-			);
-		});
-	}
 
 	await sendErrorWebhook(payload);
 }

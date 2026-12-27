@@ -27,11 +27,8 @@ jobs:
       SMTP_HOST: 127.0.0.1
       SMTP_PORT: 1025
       SMTP_FROM: '"Knowledge Basket" <noreply@example.com>'
-      MEILISEARCH_HOST: http://127.0.0.1:7700
-      MEILISEARCH_API_KEY: kbdev
-      PUBLIC_ASSET_BASE_URL: https://assets.example.com/kb-uploads
-      REINDEX_SECRET: ci-reindex-secret-1234567890123456
-      SOURCE_OPS_SECRET: ci-source-ops-secret-1234567890
+      EMAIL_FROM: noreply@example.com
+      PUBLIC_ASSET_BASE_URL: https://kb.example.com/uploads
     services: &services
       postgres:
         image: postgres:16
@@ -46,17 +43,6 @@ jobs:
           --health-interval 1s
           --health-timeout 5s
           --health-retries 50
-      meilisearch:
-        image: getmeili/meilisearch:v1.15
-        env:
-          MEILI_MASTER_KEY: kbdev
-        ports:
-          - 7700:7700
-        options: >-
-          --health-cmd "curl -fsS http://127.0.0.1:7700/health || exit 1"
-          --health-interval 1s
-          --health-timeout 5s
-          --health-retries 100
 
     steps:
       - &checkout
@@ -101,17 +87,6 @@ jobs:
             });
 
           await waitForPort(5432);
-          const started = Date.now();
-          while (true) {
-            try {
-              const response = await fetch('http://127.0.0.1:7700/health');
-              if (response.ok) break;
-            } catch {}
-            if (Date.now() - started > 60000) {
-              throw new Error('Timed out waiting for Meilisearch');
-            }
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-          }
           EOF
 
       - name: Check migrations match schema
@@ -145,15 +120,6 @@ jobs:
         name: Seed database
         run: pnpm db:seed:ci
 
-      - name: Search contract (indexed)
-        run: pnpm test:search:indexed
-
-      - name: Search contract (degraded)
-        env:
-          MEILISEARCH_HOST: ''
-          MEILISEARCH_API_KEY: ''
-        run: pnpm test:search:degraded
-
   typecheck:
     runs-on: ubuntu-24.04
     env: *env
@@ -183,13 +149,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The two slowest files share a runner. Every other file, new ones included, runs in `rest`.
+        # `http` files start the app through the dev-server helper; every other file is `unit`.
         include:
-          - name: slow
-            args: tests/better-auth-flows.test.ts tests/smoke.test.ts
-          - name: rest
-            args: --exclude tests/better-auth-flows.test.ts --exclude tests/smoke.test.ts
-    name: test (${{ matrix.name }})
+          - { suite: unit, shard: 1/2 }
+          - { suite: unit, shard: 2/2 }
+          - { suite: http, shard: 1/2 }
+          - { suite: http, shard: 2/2 }
+    name: test (${{ matrix.suite }} ${{ matrix.shard }})
     env: *env
     services: *services
     steps:
@@ -202,7 +168,15 @@ jobs:
       - *seed
 
       - name: Test
-        run: pnpm test ${{ matrix.args }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          flag=-L
+          if [[ "$SUITE" == http ]]; then flag=-l; fi
+          mapfile -t files < <(git grep "$flag" 'helpers/dev-server' -- 'tests/*.test.ts')
+          test "${#files[@]}" -gt 0
+          pnpm test --shard="$SHARD" "${files[@]}"
 
   build:
     runs-on: ubuntu-24.04
@@ -213,8 +187,8 @@ jobs:
       - *node
       - *install
 
-      - name: Build
-        run: pnpm build
+      - name: Build and package both Workers
+        run: pnpm check:deploy
 
   e2e:
     runs-on: ubuntu-24.04

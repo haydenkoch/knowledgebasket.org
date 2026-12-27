@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { CalendarDays, LayoutGrid, List } from '@lucide/svelte';
+	import CalendarDays from '@lucide/svelte/icons/calendar-days';
+	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
+	import List from '@lucide/svelte/icons/list';
 	import { Tabs, TabsList, TabsTrigger } from '$lib/components/ui/tabs/index.js';
 
 	type EventView = 'cards' | 'list' | 'calendar';

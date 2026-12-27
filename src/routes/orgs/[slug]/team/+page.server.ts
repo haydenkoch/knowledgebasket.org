@@ -1,14 +1,37 @@
-import { error, fail } from '@sveltejs/kit';
+import { error, fail, type RequestEvent } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
+import { isUuid } from '$lib/server/uuid';
 import {
+	cancelOrganizationInvite,
 	canManageOrganizationTeam,
 	getOrganizationWorkspaceContext,
+	InviteError,
+	inviteConflict,
 	inviteOrganizationMember,
 	listOrganizationClaimRequests,
 	listOrganizationInvites,
 	listOrganizationMembers,
+	renewOrganizationInvite,
 	revokeOrganizationMembership
 } from '$lib/server/organization-access';
+
+type TeamEvent = Pick<RequestEvent, 'locals' | 'params' | 'request'>;
+
+/** The open invite an owner acts on. */
+async function ownersInvite({ locals, params, request }: TeamEvent) {
+	const context = await getOrganizationWorkspaceContext(params.slug!, locals.user?.id);
+	if (!canManageOrganizationTeam(context.membership.role)) {
+		return { failed: fail(403, { error: 'Only organization owners can change invites.' }) };
+	}
+	const inviteId = (await request.formData()).get('inviteId')?.toString() ?? '';
+	if (!isUuid(inviteId)) return { failed: fail(400, { error: 'Invite is required.' }) };
+	return { invite: { organizationId: context.organization.id, inviteId } };
+}
+
+function inviteProblem(cause: unknown) {
+	if (cause instanceof InviteError) return fail(409, { error: `${cause.message}.` });
+	throw cause;
+}
 
 export const load: PageServerLoad = async ({ locals, params }) => {
 	const context = await getOrganizationWorkspaceContext(params.slug, locals.user?.id);
@@ -36,18 +59,59 @@ export const actions: Actions = {
 		const email = formData.get('email')?.toString().trim() ?? '';
 		const role = formData.get('role')?.toString().trim() ?? 'editor';
 		if (!email) return fail(400, { error: 'Invite email is required.' });
+		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+			return fail(400, { error: 'Enter a full email address, like name@example.org.' });
+		}
+		const conflict = await inviteConflict(context.organization.id, email, locals.user!.id);
+		if (conflict === 'self') return fail(400, { error: 'You are already on this team.' });
+		if (conflict === 'member') {
+			return fail(400, { error: 'That person is already on this team.' });
+		}
 
-		const invite = await inviteOrganizationMember({
-			organizationId: context.organization.id,
-			email,
-			role: role === 'admin' || role === 'owner' ? role : 'editor',
-			invitedById: locals.user!.id
-		});
+		let invite;
+		try {
+			invite = await inviteOrganizationMember({
+				organizationId: context.organization.id,
+				email,
+				role: role === 'admin' || role === 'owner' ? role : 'editor',
+				invitedById: locals.user!.id
+			});
+		} catch (cause) {
+			return inviteProblem(cause);
+		}
 
 		return {
 			success: true,
+			inviteEmail: invite.email,
 			inviteLink: `${url.origin}/org-invites/${invite.token}`
 		};
+	},
+	renewInvite: async (event) => {
+		const { failed, invite } = await ownersInvite(event);
+		if (failed) return failed;
+		try {
+			const renewed = await renewOrganizationInvite({
+				...invite,
+				invitedById: event.locals.user!.id
+			});
+			return {
+				success: true,
+				inviteEmail: renewed.email,
+				inviteLink: `${event.url.origin}/org-invites/${renewed.token}`
+			};
+		} catch (cause) {
+			return inviteProblem(cause);
+		}
+	},
+	cancelInvite: async (event) => {
+		const { failed, invite } = await ownersInvite(event);
+		if (failed) return failed;
+		try {
+			await cancelOrganizationInvite({ ...invite, cancelledById: event.locals.user!.id });
+		} catch (cause) {
+			return inviteProblem(cause);
+		}
+		return { success: true, inviteCancelled: true };
 	},
 	revoke: async ({ locals, params, request }) => {
 		const context = await getOrganizationWorkspaceContext(params.slug, locals.user?.id);

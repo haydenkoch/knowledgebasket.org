@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { resolveAbsoluteUrl } from '$lib/config/public-assets';
-	import type { RedPagesItem } from '$lib/data/kb';
-	import { stripHtml } from '$lib/utils/format';
+	import type { ListingCard } from '$lib/server/listing-cards';
+	import { excerptText } from '$lib/utils/format';
 
-	let { vendor, index = 0 }: { vendor: RedPagesItem; index?: number } = $props();
+	let { vendor }: { vendor: ListingCard<'redpages'> } = $props();
 
 	const href = $derived(`/red-pages/${vendor.slug ?? vendor.id}`);
-	const plainDesc = $derived(vendor.description ? stripHtml(String(vendor.description)) : '');
+	const plainDesc = $derived(vendor.description ? excerptText(String(vendor.description)) : '');
 	const logoUrl = $derived(resolveAbsoluteUrl(vendor.logoUrl) ?? vendor.logoUrl ?? null);
 	const avatarShellClass =
-		'flex h-16 w-16 flex-none items-center justify-center overflow-hidden rounded-full border border-[var(--rule)] shadow-sm';
+		'flex size-11 sm:size-14 flex-none items-center justify-center overflow-hidden rounded-full border border-[var(--rule)] ';
 
 	function initials(title: string): string {
 		return (
@@ -35,49 +35,33 @@
 	const tags = $derived(serviceTags(vendor.serviceType));
 </script>
 
-<a
-	{href}
-	class="flex items-start gap-4 rounded-lg border border-[var(--rule)] bg-white p-4 text-inherit no-underline shadow-[var(--sh)] transition-[box-shadow,transform] duration-150 hover:translate-x-[3px] hover:no-underline hover:shadow-[var(--shh)]"
-	style="animation-delay: {index * 30}ms"
->
+<a {href} class="kb-listing flex items-start gap-4 p-4 sm:p-5">
 	{#if logoUrl}
 		<div class={`${avatarShellClass} bg-white p-0.5`}>
-			<img src={logoUrl} alt="" class="h-full w-full scale-[1.12] object-cover" loading="lazy" />
+			<img src={logoUrl} alt="" class="h-full w-full object-contain" loading="lazy" />
 		</div>
 	{:else}
 		<div class={`${avatarShellClass} bg-[var(--red)]`}>
-			<span class="font-sans text-xl font-bold text-white">
+			<span class="font-sans text-base leading-none font-bold text-white sm:text-lg">
 				{initials(vendor.title)}
 			</span>
 		</div>
 	{/if}
-	<div class="flex min-w-0 flex-1 flex-col gap-1">
-		<h3 class="font-serif text-base font-semibold text-[var(--dark)]">{vendor.title}</h3>
+	<div class="min-w-0 flex-1">
+		<h3 class="kb-listing__title">{vendor.title}</h3>
 		{#if vendor.tribalAffiliation}
-			<p class="text-sm text-[var(--muted-foreground)]">{vendor.tribalAffiliation}</p>
+			<p class="kb-listing__meta mt-1">{vendor.tribalAffiliation}</p>
 		{/if}
 		{#if tags.length || vendor.region}
-			<div class="flex flex-wrap gap-1.5">
-				<span
-					class="rounded bg-[var(--muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--muted-foreground)]"
-					>Native-owned</span
-				>
-				{#if vendor.region}
-					<span
-						class="rounded bg-[var(--muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--muted-foreground)]"
-						>{vendor.region}</span
-					>
-				{/if}
-				{#each tags.slice(0, 3) as tag}
-					<span
-						class="rounded bg-[var(--muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--muted-foreground)]"
-						>{tag}</span
-					>
+			<div class="kb-listing__facts mt-1.5">
+				{#each tags.slice(0, 3) as tag (tag)}
+					<span class="text-[var(--foreground)] first-letter:uppercase">{tag}</span>
 				{/each}
+				{#if vendor.region}<span>{vendor.region}</span>{/if}
 			</div>
 		{/if}
 		{#if plainDesc}
-			<p class="mt-1 line-clamp-2 text-[13px] leading-[1.5] text-[var(--mid)]">{plainDesc}</p>
+			<p class="kb-listing__excerpt kb-listing__excerpt--short mt-2">{plainDesc}</p>
 		{/if}
 	</div>
 </a>

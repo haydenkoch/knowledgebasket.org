@@ -1,18 +1,32 @@
 <script lang="ts">
+	import SeoHead from '$lib/components/SeoHead.svelte';
 	import LegalPage from '$lib/components/organisms/LegalPage.svelte';
 	import { legalConfig } from '$lib/legal/config';
+	import { buildOgImagePath } from '$lib/seo/metadata';
+
+	let { data } = $props();
+	const origin = $derived((data.seoOrigin ?? '') as string);
 </script>
 
-<svelte:head>
-	<title>Privacy Policy | Knowledge Basket</title>
-	<meta
-		name="description"
-		content="Learn what personal data Knowledge Basket collects, how it is used, which vendors help run the product, and how to exercise your privacy rights."
-	/>
-</svelte:head>
+<SeoHead
+	{origin}
+	pathname="/privacy"
+	title="Privacy Policy | Knowledge Basket"
+	description="Learn what personal data Knowledge Basket collects, how it is used, which vendors help run the product, and how to exercise your privacy rights."
+	ogImage={buildOgImagePath({
+		title: 'Privacy Policy',
+		eyebrow: 'Knowledge Basket',
+		theme: 'neutral',
+		meta: 'How Knowledge Basket handles personal data'
+	})}
+	ogImageAlt="Knowledge Basket privacy policy social preview"
+	breadcrumbItems={[
+		{ name: 'Knowledge Basket', pathname: '/' },
+		{ name: 'Privacy Policy', pathname: '/privacy' }
+	]}
+/>
 
 <LegalPage
-	eyebrow="Privacy"
 	title="Privacy Policy"
 	description="This policy explains what Knowledge Basket collects, why we collect it, how long we keep it, and how you can exercise account, correction, deletion, and marketing-choice rights."
 >
@@ -103,7 +117,7 @@
 	</ul>
 	<p>
 		You can use the self-serve controls at <a href="/account/privacy">Privacy &amp; data</a> when
-		signed in, or visit <a href="/privacy/requests">Privacy Requests</a> for additional guidance.
+		signed in, or visit <a href="/privacy/requests">Privacy requests</a> for additional guidance.
 	</p>
 
 	<h2>Contact</h2>

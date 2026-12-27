@@ -5,6 +5,7 @@
 	let {
 		ref = $bindable(null),
 		class: className,
+		children,
 		...restProps
 	}: CommandPrimitive.ListProps = $props();
 </script>
@@ -14,4 +15,6 @@
 	data-slot="command-list"
 	class={cn('max-h-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto', className)}
 	{...restProps}
-/>
+>
+	<CommandPrimitive.Viewport>{@render children?.()}</CommandPrimitive.Viewport>
+</CommandPrimitive.List>

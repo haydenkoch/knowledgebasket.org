@@ -2,20 +2,14 @@
 
 import 'dotenv/config';
 import postgres from 'postgres';
-import {
-	CreateBucketCommand,
-	HeadBucketCommand,
-	PutBucketPolicyCommand,
-	PutObjectCommand,
-	S3Client
-} from '@aws-sdk/client-s3';
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 const {
 	DATABASE_URL,
-	MINIO_ENDPOINT,
-	MINIO_ACCESS_KEY,
-	MINIO_SECRET_KEY,
-	MINIO_BUCKET,
+	R2_ENDPOINT,
+	R2_ACCESS_KEY_ID,
+	R2_SECRET_ACCESS_KEY,
+	R2_BUCKET,
 	PUBLIC_ASSET_BASE_URL
 } = process.env;
 
@@ -25,26 +19,26 @@ if (!DATABASE_URL) {
 }
 
 if (
-	!MINIO_ENDPOINT ||
-	!MINIO_ACCESS_KEY ||
-	!MINIO_SECRET_KEY ||
-	!MINIO_BUCKET ||
+	!R2_ENDPOINT ||
+	!R2_ACCESS_KEY_ID ||
+	!R2_SECRET_ACCESS_KEY ||
+	!R2_BUCKET ||
 	!PUBLIC_ASSET_BASE_URL
 ) {
 	console.error(
-		'MinIO env vars not set. Need: MINIO_ENDPOINT, MINIO_ACCESS_KEY, MINIO_SECRET_KEY, MINIO_BUCKET, PUBLIC_ASSET_BASE_URL'
+		'R2 env vars not set. Need: R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, PUBLIC_ASSET_BASE_URL'
 	);
 	process.exit(1);
 }
 
 const db = postgres(DATABASE_URL);
 const s3 = new S3Client({
-	region: 'us-east-1',
-	endpoint: MINIO_ENDPOINT,
+	region: 'auto',
+	endpoint: R2_ENDPOINT,
 	forcePathStyle: true,
 	credentials: {
-		accessKeyId: MINIO_ACCESS_KEY,
-		secretAccessKey: MINIO_SECRET_KEY
+		accessKeyId: R2_ACCESS_KEY_ID,
+		secretAccessKey: R2_SECRET_ACCESS_KEY
 	}
 });
 
@@ -98,7 +92,7 @@ const updates = [
 	{
 		slug: 'comic-creation',
 		eventUrl:
-			'https://www.roseville.ca.us/government/departments/library/maidu_museum_historic_site/events_exhibits',
+			'https://www.roseville.ca.gov/maidu_museum_historic_site/programs_and_events/index.php',
 		registrationUrl:
 			'https://anc.apm.activecommunities.com/cityofroseville/activity/search/detail/14274?onlineSiteId=0&from_original_cui=true&locale=en-US',
 		description:
@@ -199,8 +193,7 @@ const updates = [
 		region: 'Southern California',
 		type: 'Powwow',
 		eventFormat: 'in_person',
-		imageSourceUrl:
-			'https://scontent-lax3-2.cdninstagram.com/v/t51.82787-15/618749038_17994856973871820_9216273019264257832_n.jpg?stp=c288.0.864.864a_dst-jpg_e35_s640x640_tt6&_nc_cat=106&ccb=7-5&_nc_sid=18de74&efg=eyJlZmdfdGFnIjoiRkVFRC5iZXN0X2ltYWdlX3VybGdlbi5DMyJ9&_nc_ohc=3RyguZmCL90Q7kNvwEGtfon&_nc_oc=Adolkads-zZNy0miFWH8QzCvR_ywx1LaqZT7kBC04bML-DPkL1bEostShoMTwsjKtg4&_nc_zt=23&_nc_ht=scontent-lax3-2.cdninstagram.com&_nc_gid=FxlWYQnaI8hW4dWE26oCkg&_nc_ss=7a389&oh=00_Af3NesJA6JPRcD4EBc2scHTMlM9ujVl9p0S-Mpmv6wL_kw&oe=69DA793F',
+		imageSourceUrl: null,
 		cost: null
 	},
 	{
@@ -230,8 +223,7 @@ const updates = [
 		region: 'North Coast',
 		type: 'MMIP',
 		eventFormat: 'in_person',
-		imageSourceUrl:
-			'https://scontent-lax7-1.xx.fbcdn.net/v/t39.30808-6/629871410_1371207615040376_8530751080837575226_n.jpg?stp=dst-jpg_p206x206_tt6&_nc_cat=111&ccb=1-7&_nc_sid=8f211c&_nc_ohc=gwl1kVhWSpEQ7kNvwEbwJAX&_nc_oc=AdrNrGAUBkiVLtEVln2RnX_j3cN4ugeCHaSYlBmh6s3KB5awPj6MJCTO4q8cQq5y9d0&_nc_zt=23&_nc_ht=scontent-lax7-1.xx&_nc_gid=RJcDdJuOklmCY3tSVTXxSg&_nc_ss=7a389&oh=00_Af2iMKhVM7Rb7oBLOrRW7oTSSJir3yJPBIdARQWpA75l9A&oe=69DA6C83',
+		imageSourceUrl: null,
 		cost: null
 	},
 	{
@@ -282,7 +274,7 @@ const updates = [
 	{
 		slug: 'elderberry-clapper-stick-workshop',
 		eventUrl:
-			'https://www.roseville.ca.us/government/departments/library/maidu_museum_historic_site/events_exhibits',
+			'https://www.roseville.ca.gov/maidu_museum_historic_site/programs_and_events/index.php',
 		registrationUrl:
 			'https://anc.apm.activecommunities.com/cityofroseville/activity/search/detail/14309?onlineSiteId=0&from_original_cui=true&locale=en-US',
 		description:
@@ -308,8 +300,7 @@ const updates = [
 		region: 'Southern California',
 		type: 'Powwow',
 		eventFormat: 'in_person',
-		imageSourceUrl:
-			'https://scontent-lax7-1.cdninstagram.com/v/t51.82787-15/640438212_18181176394374493_3919481866242744176_n.jpg?stp=c288.0.864.864a_dst-jpg_e35_s640x640_tt6&_nc_cat=111&ccb=7-5&_nc_sid=18de74&efg=eyJlZmdfdGFnIjoiRkVFRC5iZXN0X2ltYWdlX3VybGdlbi5DMyJ9&_nc_ohc=M5FTmvc9I1YQ7kNvwF8VyPd&_nc_oc=Adp4QXBswU9jPUAor6GU4RnXZ34HpIDqtSTN343jEJkqNx981Oc01K82E5YScLHrCDc&_nc_zt=23&_nc_ht=scontent-lax7-1.cdninstagram.com&_nc_gid=--Nqe9Te689_qOihYSvVAQ&_nc_ss=7a389&oh=00_Af3RGk1gak_1dD6jMyATZzTZ3JAxyr8Xn5qeAyuEHK-S3g&oe=69DA79BE',
+		imageSourceUrl: null,
 		cost: null
 	},
 	{
@@ -404,37 +395,6 @@ const updates = [
 	}
 ];
 
-function buildPublicBucketPolicy(bucket) {
-	return JSON.stringify({
-		Version: '2012-10-17',
-		Statement: [
-			{
-				Sid: 'PublicReadGetObject',
-				Effect: 'Allow',
-				Principal: '*',
-				Action: ['s3:GetObject'],
-				Resource: [`arn:aws:s3:::${bucket}/*`]
-			}
-		]
-	});
-}
-
-async function ensureBucket() {
-	try {
-		await s3.send(new HeadBucketCommand({ Bucket: MINIO_BUCKET }));
-	} catch {
-		await s3.send(new CreateBucketCommand({ Bucket: MINIO_BUCKET }));
-		console.log(`Created bucket: ${MINIO_BUCKET}`);
-	}
-
-	await s3.send(
-		new PutBucketPolicyCommand({
-			Bucket: MINIO_BUCKET,
-			Policy: buildPublicBucketPolicy(MINIO_BUCKET)
-		})
-	);
-}
-
 function extensionFrom(contentType, url) {
 	if (contentType?.includes('png')) return '.png';
 	if (contentType?.includes('jpeg') || contentType?.includes('jpg')) return '.jpg';
@@ -496,7 +456,7 @@ async function uploadRemoteImage(slug, sourceUrl) {
 
 	await s3.send(
 		new PutObjectCommand({
-			Bucket: MINIO_BUCKET,
+			Bucket: R2_BUCKET,
 			Key: objectKey,
 			Body: body,
 			ContentType: contentType,
@@ -548,8 +508,6 @@ async function applyUpdate(update) {
 }
 
 async function main() {
-	await ensureBucket();
-
 	for (const update of updates) {
 		await applyUpdate(update);
 	}

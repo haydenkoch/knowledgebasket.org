@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
 import type { AdapterConfig, ConfigValidationResult, IngestionAdapter, ParsedItem } from '../types';
-import type { NormalizeResult, ParseResult, FetchResult, Coil, NormalizedEvent } from '../types';
+import type { NormalizeResult, ParseResult, FetchResult, NormalizedEvent } from '../types';
 import { normalizeUrl } from '../dedupe';
-import { parseIcalEvents } from './ical-shared';
+import { parseIcalEvents, type ParsedIcalEvent } from './ical-shared';
+import { fetchText, selectSourceUrl } from '../shared';
 
 type ICalAdapterConfig = AdapterConfig & {
 	startDateFilter?: string;
@@ -11,60 +11,16 @@ type ICalAdapterConfig = AdapterConfig & {
 	defaultTimezone?: string;
 };
 
-const USER_AGENT = 'KnowledgeBasket-SourceOps/1.0 (+https://knowledgebasket.org)';
-
 export const icalGenericAdapter: IngestionAdapter = {
 	adapterType: 'ical_generic',
 	displayName: 'Generic iCal Feed',
 	supportedCoils: ['events'],
 
 	async fetch(source): Promise<FetchResult> {
-		const url = source.fetchUrl ?? source.sourceUrl;
-		const startedAt = Date.now();
-
-		try {
-			const response = await fetch(url, {
-				headers: {
-					'User-Agent': USER_AGENT,
-					Accept: 'text/calendar, text/plain;q=0.9, */*;q=0.5'
-				},
-				signal: AbortSignal.timeout(15000)
-			});
-
-			const rawContent = await response.text();
-			const responseTimeMs = Date.now() - startedAt;
-			const headers = Object.fromEntries(response.headers.entries());
-			const contentHash = createHash('sha256').update(rawContent).digest('hex');
-			const status = response.ok ? 'success' : mapHttpStatusToFetchStatus(response.status);
-
-			return {
-				success: response.ok,
-				status,
-				httpStatusCode: response.status,
-				responseTimeMs,
-				rawContent: response.ok ? rawContent : null,
-				contentHash: response.ok ? contentHash : null,
-				contentSizeBytes: Buffer.byteLength(rawContent, 'utf8'),
-				errorMessage: response.ok ? null : `HTTP ${response.status} while fetching iCal feed`,
-				errorCategory: response.ok ? null : mapHttpStatusToErrorCategory(response.status),
-				headers
-			};
-		} catch (error) {
-			return {
-				success: false,
-				status:
-					error instanceof DOMException && error.name === 'TimeoutError' ? 'timeout' : 'failure',
-				httpStatusCode: null,
-				responseTimeMs: Date.now() - startedAt,
-				rawContent: null,
-				contentHash: null,
-				contentSizeBytes: 0,
-				errorMessage: error instanceof Error ? error.message : 'Unknown fetch error',
-				errorCategory:
-					error instanceof DOMException && error.name === 'TimeoutError' ? 'timeout' : 'network',
-				headers: {}
-			};
-		}
+		return fetchText(selectSourceUrl(source, source.adapterConfig as ICalAdapterConfig), {
+			accept: 'text/calendar, text/plain;q=0.9, */*;q=0.5',
+			timeoutMs: 15000
+		});
 	},
 
 	async parse(rawContent, config): Promise<ParseResult> {
@@ -77,8 +33,7 @@ export const icalGenericAdapter: IngestionAdapter = {
 					location: event.location,
 					url: event.url,
 					attachments: event.attachments,
-					dtstart: event.start.toISOString(),
-					dtend: event.end?.toISOString() ?? null,
+					...eventDates(event),
 					timezone: event.timezone,
 					categories: event.categories,
 					recurrenceRule: event.recurrenceRule,
@@ -218,6 +173,7 @@ function normalizeEventItem(item: ParsedItem, config: ICalAdapterConfig): Normal
 		end_date: endDate,
 		start_time: startDate,
 		end_time: endDate,
+		is_all_day: item.fields.allDay === true,
 		timezone,
 		location_name: location,
 		location_address: location,
@@ -231,6 +187,28 @@ function normalizeEventItem(item: ParsedItem, config: ICalAdapterConfig): Normal
 		event_type: categories[0] ?? null,
 		registration_url: null,
 		cost: null
+	};
+}
+
+// A date-only event is stored as its calendar day at UTC midnight with an
+// inclusive last day, the form the events table uses for all-day events.
+// node-ical builds date-only values at the process's local midnight, so the
+// instant itself depends on the host's time zone.
+function eventDates(event: ParsedIcalEvent) {
+	if (!event.allDay) {
+		return {
+			dtstart: event.start.toISOString(),
+			dtend: event.end?.toISOString() ?? null,
+			allDay: false
+		};
+	}
+	const utcDay = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+	const start = utcDay(event.start);
+	const lastDay = event.end ? Math.max(start, utcDay(event.end) - 86_400_000) : start;
+	return {
+		dtstart: new Date(start).toISOString(),
+		dtend: new Date(lastDay).toISOString(),
+		allDay: true
 	};
 }
 
@@ -280,53 +258,59 @@ function asStringArray(value: unknown): string[] {
 	return [];
 }
 
+const US_STATES =
+	'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR GU'.split(
+		' '
+	);
+
+/** Reads the city, state and zip from the end of an address, where US addresses put them. */
 function parseLocation(location: string | null): {
 	city: string | null;
 	state: string | null;
 	zip: string | null;
 } {
-	if (!location) return { city: null, state: null, zip: null };
-	const normalized = location.replace(/\n+/g, ', ').replace(/\s+/g, ' ').trim();
-	const zipMatch = normalized.match(/\b\d{5}(?:-\d{4})?\b/);
-	const stateMatch = normalized.match(/\b([A-Z]{2})\b(?:\s+\d{5}(?:-\d{4})?)?$/);
-	const parts = normalized
+	const address = (location ?? '')
+		.replace(/\n+/g, ', ')
+		.replace(/\s+/g, ' ')
+		.replace(/,\s*(?:USA?|U\.S\.(?:A\.)?|United States(?: of America)?)\s*$/i, '')
+		.replace(/,\s*California(?=,?\s*(?:\d{5}(?:-\d{4})?)?\s*$)/i, ', CA')
+		.trim();
+	const zip = address.match(/(?:^|\s)(\d{5}(?:-\d{4})?)$/)?.[1] ?? null;
+	const beforeZip = (zip ? address.slice(0, -zip.length) : address).replace(/[,\s]+$/, '');
+	const state = beforeZip.match(/\b[A-Z]{2}$/)?.[0] ?? null;
+	if (!state || !US_STATES.includes(state)) return { city: null, state: null, zip };
+
+	const beforeState = beforeZip.slice(0, -2);
+	const city = beforeState
 		.split(',')
 		.map((part) => part.trim())
-		.filter(Boolean);
-
-	return {
-		city: parts.length >= 2 ? parts[parts.length - 2] : null,
-		state: stateMatch?.[1] ?? null,
-		zip: zipMatch?.[0] ?? null
-	};
+		.filter(Boolean)
+		.at(-1);
+	// Without a comma, or after a street number, the city cannot be told from the street.
+	const known = city && beforeState.includes(',') && !/^\d/.test(city);
+	return { city: known ? city : null, state, zip };
 }
+
+const ONLINE_LINK =
+	/\bzoom\.us\b|\bteams\.(?:microsoft|live)\.com\b|\bmeet\.google\b|\bwebex\.com\b/;
+const ONLINE_PLACE = /\b(?:virtual|virtually|online|zoom|webinar|microsoft teams|teams meeting)\b/;
 
 function detectVirtualEvent(
 	location: string | null,
 	url: string | null,
 	description: string | null
 ): boolean {
-	const haystack = `${location ?? ''} ${url ?? ''} ${description ?? ''}`.toLowerCase();
-	return ['virtual', 'online', 'zoom', 'teams', 'meet.google'].some((needle) =>
-		haystack.includes(needle)
+	// A stated place decides: "register online" or "youth teams" in the text says nothing about it.
+	if (location) {
+		const place = location.toLowerCase();
+		return ONLINE_LINK.test(place) || ONLINE_PLACE.test(place);
+	}
+	const text = `${url ?? ''} ${description ?? ''}`.toLowerCase();
+	return (
+		ONLINE_LINK.test(text) ||
+		/\b(?:virtual|online) (?:event|meeting|session|workshop|webinar|class|training|gathering|conference)\b/.test(
+			text
+		) ||
+		/\b(?:via|on|over) zoom\b/.test(text)
 	);
-}
-
-function mapHttpStatusToFetchStatus(status: number): FetchResult['status'] {
-	if (status === 408 || status === 504) return 'timeout';
-	if (status >= 200 && status < 300) return 'success';
-	return 'failure';
-}
-
-function mapHttpStatusToErrorCategory(status: number): FetchResult['errorCategory'] {
-	if (status === 401 || status === 403) return 'auth';
-	if (status === 404) return 'not_found';
-	if (status === 408 || status === 504) return 'timeout';
-	if (status === 429) return 'rate_limit';
-	if (status >= 500) return 'server_error';
-	return 'unknown';
-}
-
-export function adapterSupportsCoil(adapter: IngestionAdapter, coil: Coil): boolean {
-	return adapter.supportedCoils.includes(coil);
 }

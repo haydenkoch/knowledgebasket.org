@@ -1,7 +1,11 @@
-import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { pageTotal } from '$lib/server/page-total';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { matchesWords } from '$lib/server/search-fold';
+import { settingsText } from '$lib/admin/source-settings';
 import { db } from '$lib/server/db';
 import { sourceTags, sources, user as userTable } from '$lib/server/db/schema';
 import { normalizePublicHttpUrl } from '$lib/server/url-safety';
+import { computeNextCheckAt } from '$lib/server/ingestion/status';
 
 export type SourceRow = typeof sources.$inferSelect;
 export type SourceInsert = typeof sources.$inferInsert;
@@ -65,7 +69,10 @@ function requireSafeSourceUrl(value: string | null | undefined, field: string): 
 	return normalized;
 }
 
-function optionalSafeSourceUrl(value: string | null | undefined, field: string): string | null {
+export function optionalSafeSourceUrl(
+	value: string | null | undefined,
+	field: string
+): string | null {
 	if (!value?.trim()) return null;
 	return requireSafeSourceUrl(value, field);
 }
@@ -75,6 +82,7 @@ export async function getSourcesForAdmin(opts?: {
 	healthStatus?: string;
 	enabled?: string | boolean;
 	quarantined?: string | boolean;
+	reviewRequired?: boolean;
 	coil?: string;
 	search?: string;
 	page?: number;
@@ -104,6 +112,8 @@ export async function getSourcesForAdmin(opts?: {
 		conditions.push(eq(sources.enabled, false));
 	}
 
+	if (opts?.reviewRequired) conditions.push(eq(sources.reviewRequired, true));
+
 	if (typeof opts?.quarantined === 'boolean') {
 		conditions.push(eq(sources.quarantined, opts.quarantined));
 	} else if (opts?.quarantined === 'true') {
@@ -118,23 +128,17 @@ export async function getSourcesForAdmin(opts?: {
 
 	if (opts?.search) {
 		conditions.push(
-			or(
-				ilike(sources.name, `%${opts.search}%`),
-				ilike(sources.slug, `%${opts.search}%`),
-				ilike(sources.sourceUrl, `%${opts.search}%`),
-				ilike(sources.fetchUrl, `%${opts.search}%`),
-				ilike(sources.homepageUrl, `%${opts.search}%`)
-			)!
+			matchesWords(opts.search, [
+				sources.name,
+				sources.slug,
+				sources.sourceUrl,
+				sources.fetchUrl,
+				sources.homepageUrl
+			])!
 		);
 	}
 
 	const where = conditions.length > 0 ? and(...conditions) : undefined;
-
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(sources)
-		.where(where);
-	const total = countResult?.count ?? 0;
 
 	const orderColumn =
 		opts?.sort === 'name'
@@ -144,7 +148,7 @@ export async function getSourcesForAdmin(opts?: {
 				: opts?.sort === 'checked'
 					? sources.lastCheckedAt
 					: sources.updatedAt;
-	const orderByClause = (opts?.order ?? 'desc') === 'asc' ? asc(orderColumn) : desc(orderColumn);
+	const direction = (opts?.order ?? 'desc') === 'asc' ? asc : desc;
 
 	const rows = await db
 		.select({
@@ -155,9 +159,10 @@ export async function getSourcesForAdmin(opts?: {
 		.from(sources)
 		.leftJoin(userTable, eq(sources.ownerUserId, userTable.id))
 		.where(where)
-		.orderBy(orderByClause)
+		.orderBy(direction(orderColumn), direction(sources.id))
 		.limit(limit)
 		.offset(offset);
+	const total = await pageTotal(rows.length, limit, offset, () => db.$count(sources, where));
 
 	return {
 		items: rows.map((row) => ({
@@ -167,6 +172,15 @@ export async function getSourcesForAdmin(opts?: {
 		})),
 		total
 	};
+}
+
+/** Source names for a filter, A to Z. */
+export function getSourceChoices() {
+	return db
+		.select({ id: sources.id, name: sources.name })
+		.from(sources)
+		.orderBy(asc(sources.name), asc(sources.id))
+		.limit(200);
 }
 
 export async function getSourceById(id: string): Promise<SourceDetail | null> {
@@ -231,9 +245,11 @@ export async function updateSource(
 	id: string,
 	data: Partial<Omit<SourceInsert, 'id' | 'createdAt'>> & {
 		tags?: SourceTagInput[];
+		/** The `settingsText` the editor loaded. The save applies only while it still holds. */
+		loadedSettings?: string;
 	}
 ): Promise<SourceDetail | null> {
-	const { tags, ...sourceData } = data;
+	const { tags, loadedSettings, ...sourceData } = data;
 	const normalizedSourceData = { ...sourceData };
 
 	if ('sourceUrl' in normalizedSourceData) {
@@ -258,6 +274,43 @@ export async function updateSource(
 	}
 
 	return db.transaction(async (tx) => {
+		if (loadedSettings !== undefined) {
+			const [now] = await tx.select().from(sources).where(eq(sources.id, id)).for('update');
+			const nowTags = await tx
+				.select()
+				.from(sourceTags)
+				.where(eq(sourceTags.sourceId, id))
+				.orderBy(asc(sourceTags.tagKey), asc(sourceTags.tagValue));
+			if (!now || settingsText(now, nowTags) !== loadedSettings) return null;
+		}
+		const cadence = normalizedSourceData.fetchCadence;
+		if (cadence) {
+			const [current] = await tx
+				.select({
+					fetchCadence: sources.fetchCadence,
+					nextCheckAt: sources.nextCheckAt,
+					lastCheckedAt: sources.lastCheckedAt
+				})
+				.from(sources)
+				.where(eq(sources.id, id))
+				.for('update');
+			// The edit form posts back the next check it was shown, to the minute.
+			// Only a time staff changed themselves outranks the new cadence.
+			const posted = normalizedSourceData.nextCheckAt;
+			const stored = current?.nextCheckAt ?? null;
+			const untouched =
+				posted === undefined ||
+				(posted && stored
+					? Math.abs(posted.getTime() - stored.getTime()) < 60_000
+					: posted === stored);
+			if (current && current.fetchCadence !== cadence && untouched) {
+				normalizedSourceData.nextCheckAt = computeNextCheckAt(
+					cadence,
+					current.lastCheckedAt ?? new Date()
+				);
+			}
+		}
+
 		const [source] = await tx
 			.update(sources)
 			.set(normalizedSourceData)
@@ -289,17 +342,6 @@ export async function updateSource(
 	});
 }
 
-export async function getSourceStatusCounts(): Promise<Record<string, number>> {
-	const rows = await db
-		.select({ status: sources.status, count: sql<number>`count(*)::int` })
-		.from(sources)
-		.groupBy(sources.status);
-
-	const counts: Record<string, number> = {};
-	for (const row of rows) counts[row.status] = row.count;
-	return counts;
-}
-
 export async function getSourceHealthSummary(): Promise<{
 	total: number;
 	enabled: number;
@@ -324,6 +366,8 @@ export async function getSourceHealthSummary(): Promise<{
 			count: sql<number>`count(*)::int`
 		})
 		.from(sources)
+		// A source staff switched off or retired is not a problem to act on.
+		.where(and(eq(sources.enabled, true), eq(sources.status, 'active')))
 		.groupBy(sources.healthStatus);
 
 	const healthCounts: Record<string, number> = {};

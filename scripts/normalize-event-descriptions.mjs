@@ -162,16 +162,7 @@ const updates = [
 					title: 'Event details',
 					items: [
 						'This annual gathering is held each year on the first Saturday of the month',
-						'Hosted by Cal Poly Humboldt ITEPP at the Forbes Complex West Gym, 1 Harpst Street in Arcata',
-						[
-							'Vendor applications are available through the official ',
-							{
-								type: 'link',
-								label: 'vendor application form',
-								href: 'https://docs.google.com/forms/d/e/1FAIpQLSe0xgl7S7v-vRKfIbKlI9F3ZdEfmgx5xxi-nJ7n5G2KO8SXGg/viewform?usp=publish-editor'
-							},
-							'.'
-						]
+						'Hosted by Cal Poly Humboldt ITEPP at the Forbes Complex West Gym, 1 Harpst Street in Arcata'
 					]
 				}
 			]

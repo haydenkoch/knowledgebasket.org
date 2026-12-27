@@ -1,10 +1,7 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { sourceRunStages, sourceRuns, sources } from '$lib/server/db/schema';
-import type { IngestionStage, IngestionStageStatus } from './types';
-
-export type SourceRunRow = typeof sourceRuns.$inferSelect;
-export type SourceRunStageRow = typeof sourceRunStages.$inferSelect;
+import type { StageDiagnostic } from './types';
 
 export async function createSourceRun(input: {
 	sourceId: string;
@@ -44,52 +41,24 @@ export async function updateSourceRun(
 	return row ?? null;
 }
 
-export async function recordSourceRunStage(
-	sourceRunId: string,
-	stage: IngestionStage,
-	input: {
-		status: IngestionStageStatus;
-		startedAt?: Date;
-		completedAt?: Date | null;
-		durationMs?: number | null;
-		itemCount?: number | null;
-		warnings?: string[];
-		errors?: string[];
-		metrics?: Record<string, unknown>;
-		details?: Record<string, unknown>;
-	}
-) {
-	const values = {
-		sourceRunId,
-		stage,
-		status: input.status,
-		startedAt: input.startedAt ?? new Date(),
-		completedAt: input.completedAt ?? null,
-		durationMs: input.durationMs ?? null,
-		itemCount: input.itemCount ?? null,
-		warnings: input.warnings ?? [],
-		errors: input.errors ?? [],
-		metrics: input.metrics ?? {},
-		details: input.details ?? {}
-	};
-
-	const [existing] = await db
-		.select({ id: sourceRunStages.id })
-		.from(sourceRunStages)
-		.where(and(eq(sourceRunStages.sourceRunId, sourceRunId), eq(sourceRunStages.stage, stage)))
-		.limit(1);
-
-	if (existing) {
-		const [updated] = await db
-			.update(sourceRunStages)
-			.set(values)
-			.where(eq(sourceRunStages.id, existing.id))
-			.returning();
-		return updated ?? null;
-	}
-
-	const [created] = await db.insert(sourceRunStages).values(values).returning();
-	return created ?? null;
+/** Saves every stage of a new run at once. */
+export async function recordSourceRunStages(sourceRunId: string, stages: StageDiagnostic[]) {
+	if (stages.length === 0) return;
+	await db.insert(sourceRunStages).values(
+		stages.map((stage) => ({
+			sourceRunId,
+			stage: stage.stage,
+			status: stage.status,
+			startedAt: new Date(stage.startedAt),
+			completedAt: stage.completedAt ? new Date(stage.completedAt) : null,
+			durationMs: stage.durationMs,
+			itemCount: stage.itemCount ?? null,
+			warnings: stage.warnings,
+			errors: stage.errors,
+			metrics: stage.metrics,
+			details: stage.details
+		}))
+	);
 }
 
 export async function getRecentSourceRuns(sourceId: string, limit = 10) {
@@ -101,12 +70,16 @@ export async function getRecentSourceRuns(sourceId: string, limit = 10) {
 		.limit(limit);
 }
 
-export async function getRunStages(sourceRunId: string) {
-	return db
-		.select()
-		.from(sourceRunStages)
-		.where(eq(sourceRunStages.sourceRunId, sourceRunId))
-		.orderBy(sourceRunStages.startedAt);
+/** The stages of each run, in the order they started. */
+export async function getStagesByRun(sourceRunIds: string[]) {
+	const stages = sourceRunIds.length
+		? await db
+				.select()
+				.from(sourceRunStages)
+				.where(inArray(sourceRunStages.sourceRunId, sourceRunIds))
+				.orderBy(sourceRunStages.startedAt)
+		: [];
+	return Map.groupBy(stages, (stage) => stage.sourceRunId);
 }
 
 export async function getSourceRunHealthMetrics(limit = 50) {

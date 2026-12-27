@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Buffer } from 'node:buffer';
 import { load } from 'cheerio';
+import { SITE_TIME_ZONE, zonedTime } from '$lib/utils/deadline';
 import { stripHtml } from '$lib/utils/format';
+import { fetchSafeOutboundResource, readBodyWithLimit } from '$lib/server/url-safety';
 import type {
 	AdapterConfig,
 	FetchErrorCategory,
@@ -12,6 +13,7 @@ import type {
 
 export const INGESTION_USER_AGENT = 'KnowledgeBasket-SourceOps/1.0 (+https://knowledgebasket.org)';
 const DEFAULT_TIMEOUT_MS = 20000;
+const MAX_FETCH_BYTES = 25 * 1024 * 1024;
 
 type RequestOptions = {
 	method?: 'GET' | 'POST';
@@ -20,6 +22,8 @@ type RequestOptions = {
 	body?: string;
 	accept?: string;
 	timeoutMs?: number;
+	/** Keep ZIP-based downloads (XLSX) as a byte-for-byte latin1 string instead of decoding UTF-8. */
+	binary?: boolean;
 };
 
 export function randomRunId() {
@@ -41,7 +45,8 @@ export function buildFetchUrl(
 export async function fetchText(url: string, options?: RequestOptions): Promise<FetchResult> {
 	const startedAt = Date.now();
 	try {
-		const response = await fetch(buildFetchUrl(url, options?.query), {
+		// Rejects private, loopback and link-local hosts on the first URL and every redirect.
+		const response = await fetchSafeOutboundResource(fetch, buildFetchUrl(url, options?.query), {
 			method: options?.method ?? 'GET',
 			headers: {
 				'User-Agent': INGESTION_USER_AGENT,
@@ -52,7 +57,10 @@ export async function fetchText(url: string, options?: RequestOptions): Promise<
 			signal: AbortSignal.timeout(options?.timeoutMs ?? DEFAULT_TIMEOUT_MS)
 		});
 
-		const rawContent = await response.text();
+		const bytes = await readBodyWithLimit(response, MAX_FETCH_BYTES);
+		const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b;
+		const rawContent =
+			options?.binary && isZip ? bytes.toString('latin1') : new TextDecoder().decode(bytes);
 		const responseTimeMs = Date.now() - startedAt;
 		const headers = Object.fromEntries(response.headers.entries());
 		const success = response.ok;
@@ -64,7 +72,7 @@ export async function fetchText(url: string, options?: RequestOptions): Promise<
 			responseTimeMs,
 			rawContent: success ? rawContent : null,
 			contentHash: success ? sha256(rawContent) : null,
-			contentSizeBytes: Buffer.byteLength(rawContent, 'utf8'),
+			contentSizeBytes: bytes.byteLength,
 			errorMessage: success ? null : `HTTP ${response.status} while fetching ${url}`,
 			errorCategory: success ? null : mapHttpStatusToErrorCategory(response.status),
 			headers
@@ -142,15 +150,46 @@ export function extractPath(data: unknown, path: string | null | undefined): unk
 	return current;
 }
 
+/**
+ * The only server secrets a source's adapter config may name as `ENV:<NAME>`, each bound to the
+ * one https origin and the one header it may be sent in. Moderators edit adapter config, so any
+ * other name, header or destination is refused rather than sent.
+ */
+const ADAPTER_CREDENTIALS: Record<string, { origin: string; header: string }> = {
+	USAJOBS_API_KEY: { origin: 'https://data.usajobs.gov', header: 'Authorization-Key' },
+	USAJOBS_USER_AGENT: { origin: 'https://data.usajobs.gov', header: 'User-Agent' }
+};
+
+/** Throws when a header names an `ENV:` credential that may not be sent that way to targetUrl. */
 export function resolveAdapterHeaders(
-	headers: Record<string, unknown> | undefined
+	headers: Record<string, unknown> | undefined,
+	targetUrl: string
 ): Record<string, string> {
 	const resolved: Record<string, string> = {};
 	for (const [key, value] of Object.entries(headers ?? {})) {
 		if (typeof value !== 'string') continue;
 		const envMatch = value.match(/^ENV:(.+)$/);
 		if (envMatch) {
-			const envValue = process.env[envMatch[1]?.trim() ?? ''];
+			const name = envMatch[1].trim();
+			const binding = Object.hasOwn(ADAPTER_CREDENTIALS, name) ? ADAPTER_CREDENTIALS[name] : null;
+			if (!binding) {
+				throw new Error(
+					`Header ${key} names ENV:${name}, which is not an approved source credential.`
+				);
+			}
+			if (key.toLowerCase() !== binding.header.toLowerCase()) {
+				throw new Error(`ENV:${name} may be sent only in the ${binding.header} header.`);
+			}
+			let origin: string | null = null;
+			try {
+				origin = new URL(targetUrl).origin;
+			} catch {
+				// An unparseable URL is refused below.
+			}
+			if (origin !== binding.origin) {
+				throw new Error(`ENV:${name} may only be sent to ${binding.origin}.`);
+			}
+			const envValue = process.env[name];
 			if (envValue) resolved[key] = envValue;
 			continue;
 		}
@@ -190,13 +229,96 @@ export function splitTags(value: unknown): string[] {
 	return [];
 }
 
-export function parseDateLike(value: unknown): string | null {
-	if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
+// A time followed by Z or a numeric offset, or a zone name JavaScript understands.
+const EXPLICIT_ZONE =
+	/(?:\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[ap]\.?m\.?)?\s*(?:Z|[+-]\d{2}:?\d{2})|\b(?:GMT|UTC?|[ECMP][SD]T))$/i;
+const WRITTEN_YEAR = /\d{4}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2}\b|'\d{2}\b/;
+const HAS_TIME = /\d{1,2}:\d{2}|\d\s*[ap]\.?m\b|\dT\d{2}/i;
+
+/**
+ * Rewrites the spellings JavaScript cannot read: "5th", "at 7:00 PM", "7pm",
+ * "7:00pm", "p.m." and a trailing "PT", which is the site's own zone.
+ */
+function plainDateText(text: string) {
+	return text
+		.replace(/(\d)(?:st|nd|rd|th)\b/gi, '$1')
+		.replace(/\b([ap])\.m\.?/gi, '$1m')
+		.replace(/,?\s+(?:at|@|\|)\s+(?=\d)/gi, ' ')
+		.replace(/(\d),\s+(?=\d{1,2}(?::\d{2})?\s*[ap]m\b)/gi, '$1 ')
+		.replace(/(?<![:\d])(\d{1,2})\s*([ap]m)\b/gi, '$1:00 $2')
+		.replace(/(:\d{2})([ap]m)\b/gi, '$1 $2')
+		.replace(/\s+(?:PT|Pacific(?:\s+Time)?)$/i, '');
+}
+
+/**
+ * A range is read from its start. Left alone, JavaScript takes the "-7" in
+ * "Jan 5-7, 2027" for the year 2007 and cannot read "7:00 PM - 9:00 PM" at all.
+ */
+function startOfRange(text: string) {
+	return text
+		.replace(/([a-z]{3,9}\.?\s+\d{1,2})\s*[-–—]\s*\d{1,2}(?=\s*,|\s+\d{4}|$)/i, '$1')
+		.replace(
+			/(\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?)\s*(?:[-–—]|to)\s*\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?/i,
+			'$1'
+		);
+}
+
+/**
+ * Reads a source date the same way on every host. JavaScript reads text with
+ * no zone in the process's own zone (UTC on Workers, Pacific on a laptop), so:
+ * - a day with no time becomes that calendar day at UTC midnight (`dateOnly`);
+ * - a time with no zone is a wall-clock time in the site's zone;
+ * - a time with a zone is that instant.
+ */
+export function parseDateDetail(value: unknown): { iso: string; dateOnly: boolean } | null {
+	if (value instanceof Date) {
+		return Number.isNaN(value.getTime()) ? null : { iso: value.toISOString(), dateOnly: false };
+	}
+	// A JSON API may give seconds or milliseconds since 1970. Anything smaller
+	// than a 2001 timestamp is a year or a count, not a date.
+	if (typeof value === 'number' && Number.isFinite(value) && value >= 1e9) {
+		return parseDateDetail(new Date(value < 1e11 ? value * 1000 : value));
+	}
 	if (typeof value !== 'string') return null;
-	const trimmed = value.trim();
+	const trimmed = startOfRange(plainDateText(value.trim()));
 	if (!trimmed) return null;
 	const parsed = new Date(trimmed);
-	return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+	if (Number.isNaN(parsed.getTime())) return null;
+	// JavaScript fills in 2001 when the text names no year. A listing that says
+	// "January 5" means the nearest such day.
+	if (parsed.getFullYear() === 2001 && !WRITTEN_YEAR.test(trimmed)) {
+		const now = Date.now();
+		const thisYear = new Date(now).getFullYear();
+		const inYear = (year: number) => new Date(parsed).setFullYear(year);
+		const distance = (year: number) => Math.abs(inYear(year) - now);
+		const nearest = [thisYear - 1, thisYear, thisYear + 1].sort(
+			(left, right) => distance(left) - distance(right)
+		)[0]!;
+		parsed.setFullYear(nearest);
+	}
+	// JavaScript reads YYYY-MM-DD as UTC midnight already.
+	if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return { iso: parsed.toISOString(), dateOnly: true };
+	if (EXPLICIT_ZONE.test(trimmed)) return { iso: parsed.toISOString(), dateOnly: false };
+	// The local parts are the wall clock as written.
+	const [year, month, day] = [parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate()];
+	if (!HAS_TIME.test(trimmed)) {
+		return { iso: new Date(Date.UTC(year, month - 1, day)).toISOString(), dateOnly: true };
+	}
+	const instant =
+		zonedTime(year, month, day, parsed.getHours(), SITE_TIME_ZONE).getTime() +
+		parsed.getMinutes() * 60_000 +
+		parsed.getSeconds() * 1000;
+	return { iso: new Date(instant).toISOString(), dateOnly: false };
+}
+
+export function parseDateLike(value: unknown): string | null {
+	return parseDateDetail(value)?.iso ?? null;
+}
+
+/** As parseDateLike, but a day with no time stays YYYY-MM-DD so a later read still knows that. */
+export function parseDateField(value: unknown): string | null {
+	const detail = parseDateDetail(value);
+	return detail && (detail.dateOnly ? detail.iso.slice(0, 10) : detail.iso);
 }
 
 export function parseNumberLike(value: unknown): number | null {
@@ -205,7 +327,16 @@ export function parseNumberLike(value: unknown): number | null {
 	const normalized = value.replace(/[^\d.-]/g, '');
 	if (!normalized) return null;
 	const parsed = Number(normalized);
-	return Number.isFinite(parsed) ? parsed : null;
+	if (!Number.isFinite(parsed)) return null;
+	// "$10k" and "2.5 million" carry their size in a word right after the digits.
+	const scale = /\d\s*(k|thousand)\b/i.test(value)
+		? 1e3
+		: /\d\s*(m|mm|million)\b/i.test(value)
+			? 1e6
+			: /\d\s*(b|billion)\b/i.test(value)
+				? 1e9
+				: 1;
+	return parsed * scale;
 }
 
 export function inferFeedUrlFromHtml(html: string, baseUrl: string) {
@@ -269,4 +400,19 @@ export function mapHttpStatusToErrorCategory(status: number): FetchErrorCategory
 	if (status === 429) return 'rate_limit';
 	if (status >= 500) return 'server_error';
 	return 'unknown';
+}
+
+export const UNDATED_EVENT_MESSAGE = 'The source lists no date for this event';
+
+/**
+ * Rejects an event the source gave no date for: inventing one would publish it
+ * on the wrong day. When detail-page enrichment is on, the date may still come
+ * from the detail page, so the event is kept with an empty start_date and the
+ * pipeline drops it after enrichment if none turned up.
+ */
+export function requireEventDate(startDate: string | null, config: AdapterConfig | undefined) {
+	if (startDate) return startDate;
+	const detail = config?.detailEnrichment as { enabled?: boolean } | null | undefined;
+	if (detail?.enabled) return '';
+	throw new Error(UNDATED_EVENT_MESSAGE);
 }

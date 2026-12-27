@@ -1,48 +1,76 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import { resolve } from '$app/paths';
 
 	let { data, children } = $props();
+	let navElement = $state<HTMLElement>();
 	const organization = $derived(data.organization);
 
-	const links = $derived([
-		{ href: `/orgs/${organization.slug}`, label: 'Overview' },
-		{ href: `/orgs/${organization.slug}/settings`, label: 'Settings' },
-		{ href: `/orgs/${organization.slug}/team`, label: 'Team' },
-		{ href: `/orgs/${organization.slug}/events`, label: 'Events' },
-		{ href: `/orgs/${organization.slug}/jobs`, label: 'Jobs' },
-		{ href: `/orgs/${organization.slug}/resources`, label: 'Resources' }
-	]);
+	const links = $derived(
+		(
+			[
+				{ href: `/orgs/${organization.slug}`, label: 'Overview', show: true },
+				{ href: `/orgs/${organization.slug}/settings`, label: 'Settings', show: data.can.settings },
+				{ href: `/orgs/${organization.slug}/team`, label: 'Team', show: data.can.team },
+				{ href: `/orgs/${organization.slug}/events`, label: 'Events', show: true },
+				{ href: `/orgs/${organization.slug}/jobs`, label: 'Jobs', show: true },
+				{ href: `/orgs/${organization.slug}/resources`, label: 'Resources', show: true }
+			] as const
+		).filter((link) => link.show)
+	);
+	const intro = $derived.by(() => {
+		const abilities = [
+			'submit listings',
+			data.can.team ? 'manage your team' : '',
+			data.can.settings ? 'edit your public profile' : ''
+		].filter(Boolean);
+		return `You are an ${data.membership.role} here. You can ${new Intl.ListFormat('en-US').format(abilities)}.`;
+	});
+	const currentLink = $derived(links.find((link) => isActive(link.href)) ?? links[0]);
 
 	function isActive(href: string) {
 		if (href === `/orgs/${organization.slug}`) return $page.url.pathname === href;
 		return $page.url.pathname === href || $page.url.pathname.startsWith(href + '/');
 	}
+
+	// On a phone the links scroll sideways: keep the current one in view.
+	$effect(() => {
+		void $page.url.pathname;
+		const active = navElement?.querySelector<HTMLElement>('[aria-current="page"]');
+		if (navElement && active) {
+			navElement.scrollLeft = active.offsetLeft - (navElement.clientWidth - active.clientWidth) / 2;
+		}
+	});
 </script>
 
 <svelte:head>
+	<title>{currentLink.label} | {organization.name} | Knowledge Basket</title>
 	<meta name="robots" content="noindex,nofollow" />
 </svelte:head>
 
-<section class="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+<section class="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6 lg:py-12">
 	<div class="space-y-3">
-		<p class="text-sm font-semibold tracking-[0.18em] text-muted-foreground uppercase">
-			Organization workspace
-		</p>
-		<h1 class="text-4xl font-semibold tracking-tight sm:text-5xl">{organization.name}</h1>
-		<p class="text-lg leading-8 text-muted-foreground">
-			Role: {data.membership.role}. Submit and manage organization-linked content without needing
-			site-wide admin access.
+		<h1 class="font-serif text-3xl leading-tight font-semibold text-[var(--navy)] sm:text-4xl">
+			{organization.name}
+		</h1>
+		<p class="max-w-prose text-base text-[var(--mid)]">
+			{intro}
 		</p>
 	</div>
 
-	<nav class="flex flex-wrap gap-2">
-		{#each links as link}
+	<nav
+		bind:this={navElement}
+		class="-mx-4 flex gap-1 overflow-x-auto border-b border-[var(--rule)] px-4 pb-3 sm:mx-0 sm:px-0"
+		aria-label="Organization workspace"
+	>
+		{#each links as link (link.href)}
 			<a
-				href={link.href}
-				class={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${
+				href={resolve(link.href)}
+				aria-current={isActive(link.href) ? 'page' : undefined}
+				class={`flex min-h-9 shrink-0 items-center rounded-md px-3 text-[15px] leading-none text-[var(--navy)] no-underline transition-colors hover:no-underline ${
 					isActive(link.href)
-						? 'bg-foreground text-background'
-						: 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground'
+						? 'bg-[var(--color-alpine-snow-200)] font-semibold'
+						: 'hover:bg-[var(--color-alpine-snow-100)]'
 				}`}
 			>
 				{link.label}

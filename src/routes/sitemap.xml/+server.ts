@@ -28,16 +28,18 @@ function asIsoDate(value: string | undefined): string | undefined {
 	return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
 }
 
-async function safeLoad<T>(load: () => Promise<T>, fallback: T): Promise<T> {
-	try {
-		return await load();
-	} catch {
-		return fallback;
-	}
-}
-
 export const GET: RequestHandler = async ({ url }) => {
 	const origin = resolveSeoOrigin(url);
+	let complete = true;
+	async function safeLoad<T>(load: () => Promise<T>, fallback: T): Promise<T> {
+		try {
+			return await load();
+		} catch {
+			complete = false;
+			return fallback;
+		}
+	}
+
 	const staticEntries: SitemapEntry[] = [
 		{ loc: `${origin}/` },
 		{ loc: `${origin}/about` },
@@ -51,7 +53,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	];
 
 	const [events, funding, redPages, jobs, toolbox, organizations, venues] = await Promise.all([
-		safeLoad(() => getEvents({ includeIcal: false }), []),
+		safeLoad(() => getEvents({ includeIcal: false, futureOnly: true }), []),
 		safeLoad(() => getPublishedFunding(), []),
 		safeLoad(() => getPublishedBusinesses(), []),
 		safeLoad(() => getPublishedJobs(), []),
@@ -103,7 +105,9 @@ export const GET: RequestHandler = async ({ url }) => {
 
 	return new Response(xml, {
 		headers: {
-			'Content-Type': 'application/xml; charset=utf-8'
+			'Content-Type': 'application/xml; charset=utf-8',
+			// A sitemap with a missing part is never kept, so the next request can repair it.
+			...(complete && { 'Cache-Control': 'public, max-age=3600' })
 		}
 	});
 };

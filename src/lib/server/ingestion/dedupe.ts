@@ -27,8 +27,21 @@ const VOLATILE_FIELDS = new Set([
 	'link_healthy'
 ]);
 
+/**
+ * The record as imports wrote it when an unstated job type was stored as full
+ * time and a missing deadline as rolling. Matching against it keeps listings
+ * imported then from looking new or changed.
+ */
+function asFirstImported(record: NormalizedRecord): NormalizedRecord {
+	if (record.coil === 'jobs' && !record.job_type) return { ...record, job_type: 'full_time' };
+	if (record.coil === 'funding' && !record.deadline) return { ...record, is_rolling: true };
+	return record;
+}
+
 export function contentFingerprint(record: NormalizedRecord): string {
-	const cleaned = stripVolatileFields(record as unknown as Record<string, unknown>);
+	const cleaned = stripVolatileFields(
+		asFirstImported(record) as unknown as Record<string, unknown>
+	);
 	const canonical = stableStringify(cleaned);
 	return createHash('sha256').update(canonical).digest('hex');
 }
@@ -63,6 +76,10 @@ export function sourceChangeHash(record: NormalizedRecord): string {
 		}
 	}
 	return createHash('sha256').update(stableStringify(kept)).digest('hex');
+}
+
+export function legacySourceChangeHash(record: NormalizedRecord): string {
+	return sourceChangeHash(asFirstImported(record));
 }
 
 export function compositeKey(record: NormalizedRecord): { raw: string; hash: string } {
@@ -104,6 +121,7 @@ export async function runDedupeStrategies(
 		externalId?: string | null;
 		sourceItemUrl?: string | null;
 		sourceContentHash?: string | null;
+		legacyContentHash?: string | null;
 	}
 ): Promise<DedupeCheckResult> {
 	// An item this source already published is identified by its own link, so
@@ -117,7 +135,8 @@ export async function runDedupeStrategies(
 			const changed = Boolean(
 				link.contentHash &&
 				options?.sourceContentHash &&
-				link.contentHash !== options.sourceContentHash
+				link.contentHash !== options.sourceContentHash &&
+				link.contentHash !== options.legacyContentHash
 			);
 			return {
 				result: changed ? 'update' : 'duplicate',
@@ -448,7 +467,8 @@ function eventCompositeKey(record: NormalizedEvent): string[] {
 function fundingCompositeKey(record: NormalizedFunding): string[] {
 	return [
 		normalize(record.title),
-		record.is_rolling ? 'rolling' : (record.deadline ?? ''),
+		// No deadline keys as it did when that was always stored as rolling.
+		record.is_rolling || !record.deadline ? 'rolling' : record.deadline,
 		normalize(record.funder_name ?? '')
 	];
 }

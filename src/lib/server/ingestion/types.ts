@@ -317,7 +317,15 @@ export interface NormalizedFunding extends NormalizedRecordBase {
 
 export interface NormalizedJob extends NormalizedRecordBase {
 	coil: 'jobs';
-	job_type: 'full_time' | 'part_time' | 'contract' | 'internship' | 'fellowship' | 'temporary';
+	/** Null when the source does not say. */
+	job_type:
+		| 'full_time'
+		| 'part_time'
+		| 'contract'
+		| 'internship'
+		| 'fellowship'
+		| 'temporary'
+		| null;
 	salary_min: number | null;
 	salary_max: number | null;
 	salary_period: 'hourly' | 'annual' | 'monthly' | null;
@@ -452,6 +460,8 @@ export interface PreviewCandidate {
 	contentFingerprint: string;
 	/** Fingerprint before AI enrichment; see importedCandidates.sourceContentHash. */
 	sourceContentHash: string;
+	/** sourceContentHash as written before unknown values were left unknown. */
+	legacyContentHash?: string;
 	compositeKeyRaw: string;
 	compositeKeyHash: string;
 	dedupe: DedupeCheckResult;

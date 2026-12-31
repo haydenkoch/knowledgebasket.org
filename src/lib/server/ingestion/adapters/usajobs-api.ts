@@ -5,7 +5,8 @@ import {
 	parseNumberLike,
 	resolveAdapterHeaders,
 	selectSourceUrl,
-	splitTags
+	splitTags,
+	statedJobType
 } from '../shared';
 import { extractPath, sha256 } from '../shared';
 import type {
@@ -143,7 +144,7 @@ export const usaJobsApiAdapter: IngestionAdapter = {
 					tags: splitTags(fields.JobCategory),
 					region: readString(firstLocation.LocationName),
 					image_url: null,
-					job_type: mapJobType(readNames(fields.PositionSchedule)),
+					job_type: statedJobType(readNames(fields.PositionSchedule)),
 					salary_min: parseNumberLike(firstSalary.MinimumRange),
 					salary_max: parseNumberLike(firstSalary.MaximumRange),
 					salary_period: mapSalaryPeriod(readString(firstSalary.RateIntervalCode)),
@@ -215,15 +216,6 @@ function readNames(value: unknown): string | null {
 			.filter(Boolean)
 			.join(' ') || null
 	);
-}
-
-function mapJobType(value: string | null): NormalizedJob['job_type'] {
-	const normalized = value?.toLowerCase() ?? '';
-	if (normalized.includes('part')) return 'part_time';
-	if (normalized.includes('intern')) return 'internship';
-	if (normalized.includes('temp')) return 'temporary';
-	if (normalized.includes('contract')) return 'contract';
-	return 'full_time';
 }
 
 function mapSalaryPeriod(value: string | null): NormalizedJob['salary_period'] {

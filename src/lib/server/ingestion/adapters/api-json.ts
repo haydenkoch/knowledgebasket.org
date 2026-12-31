@@ -4,7 +4,8 @@ import {
 	parseNumberLike,
 	resolveAdapterHeaders,
 	selectSourceUrl,
-	splitTags
+	splitTags,
+	statesRolling
 } from '../shared';
 import { extractPath, sha256 } from '../shared';
 import { normalizeUrl } from '../dedupe';
@@ -273,7 +274,12 @@ export function normalizeFunding(fields: Record<string, unknown>): NormalizedFun
 		amount_max: parseNumberLike(fields.amount_max),
 		amount_description: readString(fields.amount_description),
 		deadline: parseDateLike(fields.deadline),
-		is_rolling: !parseDateLike(fields.deadline) && !status?.startsWith('forecast'),
+		is_rolling:
+			!parseDateLike(fields.deadline) &&
+			statesRolling(
+				[fields.deadline, ...splitTags(fields.tags)],
+				[fields.title, fields.description]
+			),
 		eligibility: readString(fields.eligibility),
 		funder_name: readString(fields.funder_name) ?? readString(fields.organization),
 		funder_url: normalizeUrl(readString(fields.funder_url)),

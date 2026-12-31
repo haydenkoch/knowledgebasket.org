@@ -258,6 +258,7 @@
 		"adapterConfig": {
 			"itemSelector": "div.jlOuter",
 			"fieldRules": {
+				"job_type": { "selector": ".jobType", "extract": "text", "transform": "trim" },
 				"title": {
 					"selector": ".jobHeading h3",
 					"extract": "text",
@@ -363,6 +364,11 @@
 		"adapterConfig": {
 			"itemSelector": ".listing-item__jobs",
 			"fieldRules": {
+				"job_type": {
+					"selector": ".listing-item__employment-type",
+					"extract": "text",
+					"transform": "trim"
+				},
 				"title": {
 					"selector": ".listing-item__title a",
 					"extract": "text",

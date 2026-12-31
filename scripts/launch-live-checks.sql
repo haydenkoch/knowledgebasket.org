@@ -34,29 +34,37 @@ ORDER BY listing_type, title, id;
 -- URL credentials are omitted from the report.
 WITH media AS (
     SELECT 'events' AS record_type, id::text AS id, title,
-           jsonb_build_array(image_url) AS urls, image_urls AS extras FROM events
-    UNION ALL SELECT 'funding', id::text, title, jsonb_build_array(image_url), image_urls FROM funding
-    UNION ALL SELECT 'jobs', id::text, title, jsonb_build_array(image_url), image_urls FROM jobs
-    UNION ALL SELECT 'toolbox', id::text, title, jsonb_build_array(image_url, file_url), image_urls FROM toolbox_resources
-    UNION ALL SELECT 'red_pages', id::text, name, jsonb_build_array(image_url, logo_url), image_urls FROM red_pages_businesses
-    UNION ALL SELECT 'organizations', id::text, name, jsonb_build_array(logo_url), NULL FROM organizations
-    UNION ALL SELECT 'venues', id::text, name, jsonb_build_array(image_url), NULL FROM venues
-    UNION ALL SELECT 'avatar', id, NULL, jsonb_build_array(image), NULL FROM "user"
-    UNION ALL SELECT 'branding', key, NULL, jsonb_build_array(value), NULL FROM site_settings
+           jsonb_build_array(image_url) AS urls, image_urls AS extras, description AS html FROM events
+    UNION ALL SELECT 'funding', id::text, title, jsonb_build_array(image_url), image_urls, description FROM funding
+    UNION ALL SELECT 'jobs', id::text, title, jsonb_build_array(image_url), image_urls,
+        concat_ws(' ', description, qualifications, application_instructions, benefits) FROM jobs
+    UNION ALL SELECT 'toolbox', id::text, title, jsonb_build_array(image_url, file_url), image_urls,
+        concat_ws(' ', description, body) FROM toolbox_resources
+    UNION ALL SELECT 'red_pages', id::text, name, jsonb_build_array(image_url, logo_url), image_urls, description FROM red_pages_businesses
+    UNION ALL SELECT 'organizations', id::text, name, jsonb_build_array(logo_url), NULL, description FROM organizations
+    UNION ALL SELECT 'venues', id::text, name, jsonb_build_array(image_url), NULL, description FROM venues
+    UNION ALL SELECT 'avatar', id, NULL, jsonb_build_array(image), NULL, NULL FROM "user"
+    UNION ALL SELECT 'branding', key, NULL, jsonb_build_array(value), NULL, NULL FROM site_settings
         WHERE key IN ('brand_logo_url', 'brand_favicon_url')
     UNION ALL SELECT 'homepage', key, NULL,
         jsonb_path_query_array(
             CASE WHEN pg_input_is_valid(value, 'jsonb') THEN value::jsonb ELSE 'null'::jsonb END,
             '$.**.imageUrl'
-        ), NULL FROM site_settings WHERE key IN ('homepage_config', 'homepage_config_draft')
-    UNION ALL SELECT 'record_images', id::text, NULL, jsonb_build_array(image_url), NULL FROM record_images
-    UNION ALL SELECT 'record_links', id::text, NULL, jsonb_build_array(url), NULL FROM record_links
+        ), NULL, NULL FROM site_settings WHERE key IN ('homepage_config', 'homepage_config_draft')
+    UNION ALL SELECT 'record_images', id::text, NULL, jsonb_build_array(image_url), NULL, NULL FROM record_images
+    UNION ALL SELECT 'record_links', id::text, NULL, jsonb_build_array(url), NULL, NULL FROM record_links
         WHERE role IN ('image_source', 'attachment')
 ), parsed AS (
     SELECT record_type, id, title, parts
     FROM media
-    CROSS JOIN LATERAL jsonb_array_elements_text(
-        urls || CASE WHEN jsonb_typeof(extras) = 'array' THEN extras ELSE '[]'::jsonb END
+    CROSS JOIN LATERAL (
+        SELECT address FROM jsonb_array_elements_text(
+            urls || CASE WHEN jsonb_typeof(extras) = 'array' THEN extras ELSE '[]'::jsonb END
+        ) AS typed(address)
+        UNION ALL
+        SELECT coalesce(src[1], src[2], src[3]) FROM regexp_matches(
+            html, $image$<img\y[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))$image$, 'gi'
+        ) AS inline(src)
     ) AS addresses(address)
     CROSS JOIN LATERAL regexp_match(
         btrim(address), '^((?:https?:)?//)(?:[^/?#]*@)?([^:/?#]+)(:[0-9]+)?([^?#]*)', 'i'

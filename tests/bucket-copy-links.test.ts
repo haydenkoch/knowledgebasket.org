@@ -84,7 +84,8 @@ describe('stored URL to bucket key', () => {
 							'https://kb.example.org/uploads/valid.png',
 							'https://external.example/old/logo.png'
 						],
-						description: 'https://kb.example.org/about'
+						description:
+							'<a href="https://kb.example.org/about">About</a><img src="https://kb.example.org/old/inline.png">'
 					},
 					{ value: JSON.stringify({ sections: [{ imageUrl: 'https://kb.example.org/hero.png' }] }) }
 				]
@@ -97,6 +98,7 @@ describe('stored URL to bucket key', () => {
 		expect([...unsupported]).toEqual([
 			'https://old.example.com/old/poster.png',
 			'https://kb.example.org/other/report.pdf',
+			'https://kb.example.org/old/inline.png',
 			'https://kb.example.org/hero.png'
 		]);
 	});

@@ -474,6 +474,7 @@ export function unexplainedMissing(missing, known = '') {
 
 // Typed media can point at files outside the folders the new site knows how to serve.
 const MEDIA_COLUMN = /^(image|image_url|image_urls|logo_url|file_url|value)$/;
+const INLINE_IMAGE = /<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/gi;
 
 /**
  * @param {unknown} value
@@ -516,8 +517,15 @@ export async function readStoredKeys(
 			for (const [column, raw] of Object.entries(row)) {
 				const value = settingValue(raw);
 				collectStoredKeys(value, keys, isStorageHost);
-				if (unsupportedAddresses && MEDIA_COLUMN.test(column))
+				if (!unsupportedAddresses) continue;
+				if (MEDIA_COLUMN.test(column)) {
 					collectUnsupportedAddresses(value, isStorageHost, unsupportedAddresses);
+				} else if (typeof value === 'string') {
+					for (const match of value.matchAll(INLINE_IMAGE)) {
+						const link = decodeAttributeValue(match[1] ?? match[2] ?? match[3]);
+						collectUnsupportedAddresses(link, isStorageHost, unsupportedAddresses);
+					}
+				}
 			}
 		}
 	}

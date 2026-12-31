@@ -3,6 +3,7 @@ import {
 	collectStoredKeys,
 	objectKeyFromStoredUrl,
 	partitionInventory,
+	readStoredKeys,
 	storageHostMatcher
 } from '../scripts/lib/bucket-copy-plan.mjs';
 
@@ -68,6 +69,35 @@ describe('stored URL to bucket key', () => {
 			'resources/guides/intro.pdf',
 			'system/hero.jpg',
 			'toolbox/c.png'
+		]);
+	});
+
+	it('reports saved media paths outside the copyable folders', async () => {
+		const unsupported = new Set<string>();
+		const keys = await readStoredKeys(
+			{
+				unsafe: async () => [
+					{
+						image_urls: [
+							'https://old.example.com/old/poster.png?version=1',
+							'//kb.example.org/other/report.pdf#page=1',
+							'https://kb.example.org/uploads/valid.png',
+							'https://external.example/old/logo.png'
+						],
+						description: 'https://kb.example.org/about'
+					},
+					{ value: JSON.stringify({ sections: [{ imageUrl: 'https://kb.example.org/hero.png' }] }) }
+				]
+			},
+			ourHosts,
+			{ sample: 'select 1' },
+			unsupported
+		);
+		expect([...keys]).toEqual(['valid.png']);
+		expect([...unsupported]).toEqual([
+			'https://old.example.com/old/poster.png',
+			'https://kb.example.org/other/report.pdf',
+			'https://kb.example.org/hero.png'
 		]);
 	});
 

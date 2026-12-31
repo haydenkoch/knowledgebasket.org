@@ -65,16 +65,22 @@ function formatUsd(value: number): string {
 
 /** Ticket prices as pages can show them, or null when the value is anything else. */
 export function readPricingTiers(value: unknown): PricingTier[] | null {
-	const readable = (tier: unknown) => {
-		if (!tier || typeof tier !== 'object') return false;
-		const { label, price } = tier as Partial<Record<keyof PricingTier, unknown>>;
-		return (
-			(label == null || typeof label === 'string') &&
-			(price == null || isFiniteNumber(price)) &&
-			(label != null || price != null)
-		);
-	};
-	return Array.isArray(value) && value.every(readable) ? value : null;
+	if (!Array.isArray(value)) return null;
+	const tiers: PricingTier[] = [];
+	for (const tier of value) {
+		if (!tier || typeof tier !== 'object') return null;
+		const { label, price } = tier;
+		const number =
+			typeof price === 'string' &&
+			/^\$?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(price.trim())
+				? Number(price.replace(/[$,]/g, ''))
+				: price;
+		if (label != null && typeof label !== 'string') return null;
+		if (number != null && !isFiniteNumber(number)) return null;
+		if (label == null && number == null) return null;
+		tiers.push(number === price ? tier : { ...tier, price: number });
+	}
+	return tiers;
 }
 
 function sortPricingTiers(tiers?: PricingTier[]): PricingTier[] {

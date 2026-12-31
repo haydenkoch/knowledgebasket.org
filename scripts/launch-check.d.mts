@@ -3,12 +3,11 @@
 
 export interface LaunchCheckOptions {
 	baseUrl: string;
-	insecure: boolean;
 	expectPlatform: string;
 	maxPages: number;
 	concurrency: number;
 	timeoutMs: number;
-	forbid: RegExp[];
+	forbid: string[];
 	hidden: string[];
 	search: string[];
 	pdf: string | null;
@@ -20,7 +19,7 @@ export interface LaunchCheckOptions {
 export interface PrivacyPattern {
 	name: string;
 	key?: string;
-	regex?: RegExp;
+	literal?: string;
 	exemptCoils?: string[];
 	onlyCoil?: string;
 }
@@ -52,7 +51,7 @@ export function sitemapUrls(
 ): { pages: string[]; sitemaps: string[]; foreignOrigins: string[] };
 export function dataUrlFor(pageUrl: string): string;
 export function maskSample(value: unknown): string;
-export function defaultPrivacyPatterns(forbid?: RegExp[]): PrivacyPattern[];
+export function defaultPrivacyPatterns(forbid?: string[]): PrivacyPattern[];
 export function scanPrivacy(body: string, url: string, patterns: PrivacyPattern[]): PrivacyHit[];
 export function summarize(results: { status: string }[]): {
 	passed: number;

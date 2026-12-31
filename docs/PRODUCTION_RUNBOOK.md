@@ -24,7 +24,7 @@ Store secrets separately for each Worker in Cloudflare. Use the dashboard or `wr
 
 Use the Neon hostname, database and role for the intended branch. Use `sslmode=require` and avoid driver-incompatible connection options. The application uses request-scoped postgres.js clients. The site never needs R2 API credentials. The Worker bindings provide storage, service calls and email.
 
-Optional web integrations include paired Google OAuth credentials and analytics. Give optional source API credentials only to ingestion. Leave `CONTENT_EXPIRY_SWEEP` and `REVIEW_DIGEST` off until the affected listings and recipients have been reviewed. See [source operations](SOURCE_OPS_HANDOFF.md).
+Optional web integrations include paired Google OAuth credentials and analytics. Give optional source API credentials only to ingestion. Leave `CONTENT_EXPIRY_SWEEP` and `REVIEW_DIGEST` off until the affected listings and recipients have been reviewed. The expiry flag controls writes that mark listings closed. Browse pages, search and the sitemap apply expiry on read even with the sweep off. Jobs and grants without a deadline drop out after 60 days from the latest of creation, publication and source confirmation. Open-until-filled jobs and rolling or ongoing grants are exempt from the 60-day rule. Review the affected listings with the [read-only launch audit](../scripts/launch-live-checks.sql). See [source operations](SOURCE_OPS_HANDOFF.md).
 
 ## Release and cutover
 
@@ -39,7 +39,7 @@ pnpm exec wrangler deploy --config wrangler.ingestion.jsonc
 pnpm exec wrangler deploy --config wrangler.jsonc
 ```
 
-6. Verify the new origin, then switch traffic and release the write freeze. Run `pnpm launch:check <origin>` (read-only; add `--forbid`, `--hidden` and `--search` for known private values, hidden pages and search terms): it must end with `0 failed`. `/api/health` alone is not enough: it stays `ok` with a wrong `ORIGIN`, a missing email binding, a stopped ingestion Worker or a locked table. Test a password reset, an authenticated admin page, an image upload, a ranged PDF download and a search before and after hiding a test record. Check `/api/health` for database, schema, storage and configuration readiness. Test an admin source preview and confirm a scheduled pass in Workers logs and `/admin/sources/health`. Check actual email delivery separately.
+6. Verify the new origin, then switch traffic and release the write freeze. Run `pnpm launch:check <origin>` (read-only; add `--forbid`, `--hidden` and `--search` for known private values, hidden pages and search terms): it must end with `0 failed`. `/api/health` alone is not enough: it stays `ok` with a wrong `ORIGIN`, a missing email binding, a stopped ingestion Worker or a locked table. Test a password reset, an authenticated admin page, an image upload, a ranged PDF download and a search before and after hiding a test record. Check `/api/health` for database, schema, storage and configuration readiness. Test an admin source preview and a manual due pass in `/admin/sources/health`. After enabling a schedule, confirm the first scheduled pass in Workers logs and on that page. Check actual email delivery separately.
 7. Retire the old web, search, scheduler and storage services only after the verification and rollback window. Search needs no import or rebuild.
 
 For local image collections, `pnpm images:sync` writes files from `static/uploads`, processed landscapes and an optional default logo. Use a temporary bucket-scoped token via `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET`. This can overwrite matching keys. It does not copy a remote bucket or grant public access.
@@ -50,7 +50,7 @@ For local image collections, `pnpm images:sync` writes files from `static/upload
 
 `/uploads/<key>` serves a key to everyone only when it is under `system/`, `placeholders/`, `brand/`, `organizations/` or `venues/`, or when a typed media field of a record a signed-out visitor can see links to exactly that key: image, logo, file and avatar columns, image lists, and `<img src>` / `<a href>` in rich text the site renders (event, job, funding, Toolbox and Red Pages descriptions, Toolbox bodies, homepage sections), and only from the record type that owns the key's folder. Plain text, such as an organization's About or a venue description, never makes a file public. The list is `PUBLISHING_SOURCES` in `scripts/lib/media-policy.mjs`. Files of anything else, such as a pending submission or a listing taken down, go to moderators and admins only, and everyone else gets a 404. Because that route decides who sees a file, the script copies every object linked from any record, whatever its status, so a pending or hidden record keeps its image when it is approved; plus the always-public prefixes `system/` and `placeholders/` (shipped site imagery; replace the list with repeated `--public-prefix <prefix>`). It reads the links from `DATABASE_URL` with read-only queries: image, file and logo columns plus `/uploads/`, `/kb-uploads/` and `/resources/` links inside descriptions and toolbox bodies, on every event, funding, job, toolbox resource and Red Pages business; every organization logo and venue image; every avatar; and the brand logo, favicon, `homepage_config` and its draft. An absolute link counts only on a storage host: the hosts of `PUBLIC_ASSET_BASE_URL` and `ORIGIN`, those in `LEGACY_ASSET_HOSTS`, any named with `--storage-host <host>`, and local hosts; an `/uploads/` path on another site is not ours. Without `DATABASE_URL` it refuses to run unless `--include-unlinked` is given, which copies every object as before.
 
-Each left-out object is printed as `not linked from any record, left out: <key> (<size> bytes)` with a count and byte total, and is not copied or compared; before retiring the old bucket, copy them with `--include-unlinked` or accept losing them. A linked key that neither bucket has is printed as `error: linked from a record but missing in the source and the destination: <key>` and makes the run exit non-zero, dry runs and `--check-only` included. Find the file, or, once it is accepted as lost, list its key in a file (one per line, `#` comments allowed) and pass `--known-missing <file>`; listed keys print as `known:` and no longer fail the run. Objects already in R2 that are not linked (from an earlier full copy) are listed as `in destination but not linked: <key>`; the script never deletes, so remove them by hand if needed, for example `npx wrangler r2 object delete <bucket>/<key> --remote` for each listed key.
+Each left-out object is printed as `not linked from any record, left out: <key> (<size> bytes)` with a count and byte total, and is not copied or compared; before retiring the old bucket, copy them with `--include-unlinked` or accept losing them. The copy also warns about saved media URLs on storage hosts outside the three recognized paths. Review those addresses before retiring the old host. A linked key that neither bucket has is printed as `error: linked from a record but missing in the source and the destination: <key>` and makes the run exit non-zero, dry runs and `--check-only` included. Find the file, or, once it is accepted as lost, list its key in a file (one per line, `#` comments allowed) and pass `--known-missing <file>`; listed keys print as `known:` and no longer fail the run. Objects already in R2 that are not linked (from an earlier full copy) are listed as `in destination but not linked: <key>`; the script never deletes, so remove them by hand if needed, for example `npx wrangler r2 object delete <bucket>/<key> --remote` for each listed key.
 
 ```sh
 pnpm assets:copy-bucket --dry-run --resources-dir /path/to/resources   # list what would be copied
@@ -81,7 +81,7 @@ Incoming requests for `/kb-uploads/<key>` redirect to `/uploads/<key>`.
 
 ## Scheduled work
 
-Cloudflare calls the private Worker every 15 minutes. It selects up to ten due, active sources, skips manual-only and quarantined entries and stops starting imports after ten minutes. A pass lock prevents duplicate work. A separate per-source lock protects manual imports and retries. The optional expiry sweep runs after a completed pass. Review digests use a database slot to prevent duplicate delivery.
+Scheduled imports start paused because the ingestion Worker ships with an empty cron configuration. After operators add a 15-minute trigger, Cloudflare calls the private Worker on that schedule. Each pass selects up to ten due, active sources, skips manual-only and quarantined entries and stops starting imports after ten minutes. A pass lock prevents duplicate work. A separate per-source lock protects manual imports and retries. The optional expiry sweep runs after a completed pass. Review digests use a database slot to prevent duplicate delivery.
 
 Run individual sources from their admin pages. Run a due pass from `/admin/sources/health`. There is no public cron URL or scheduler secret. For a local schedule check, run `pnpm dev:ingestion` with a disposable database and request `/cdn-cgi/handler/scheduled` on the local Wrangler server.
 
@@ -101,7 +101,7 @@ Recommended launch habit:
 1. Seed the starter sources.
 2. Manually test each source in `/admin/sources/[id]`.
 3. Enable only the sources that meet the activation bar.
-4. Confirm `/admin/sources/health` stays readable after the first scheduled runs.
+4. Add the cron trigger when ready to start scheduled imports. Check `/admin/sources/health` after the first runs.
 
 ## Publishing and source changes
 
@@ -157,7 +157,9 @@ Retain a tested Neon restore point and a separate object backup. Practice restor
 
 ### Going back to the old hosting stack
 
-The old site keeps working on the migrated database, and restarting it is safe. Deploying it is not: its deploy step runs `pnpm db:migrate`, and the old runner stops with "Migration ledger differs from committed history" once a migration it does not know is recorded. Before migrating, deploy the old site once from a commit whose `railway.toml` has no `preDeployCommand`, so a later redeploy or rollback there cannot fail on that step.
+Prepare and rehearse the Railway fallback before migrating production. The old migration runner rejects a ledger containing migrations it does not know, so verify the fallback service's effective deployment settings and clear the pre-deploy migration command before any redeploy of the old revision against the newer schema. Rehearse with a disposable copy of the migrated database.
+
+Railway's [Config as Code](https://docs.railway.com/config-as-code) and [Infrastructure as Code](https://docs.railway.com/infrastructure-as-code) docs give January 1, 2027 as the cutoff for reading `railway.toml`. Before that date, move the fallback deployment settings to the Railway service settings or migrate the configuration using the linked Railway guide. Check the effective build, start, health check and restart settings, and confirm that the fallback deployment has no pre-deploy migration command. Verify those settings on the service before relying on the fallback.
 
 After traffic returns to the old site:
 

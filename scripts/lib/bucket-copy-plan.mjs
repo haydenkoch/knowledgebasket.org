@@ -472,23 +472,52 @@ export function unexplainedMissing(missing, known = '') {
 	return missing.filter((key) => !accepted.has(key));
 }
 
+// Typed media can point at files outside the folders the new site knows how to serve.
+const MEDIA_COLUMN = /^(image|image_url|image_urls|logo_url|file_url|value)$/;
+
+/**
+ * @param {unknown} value
+ * @param {(url: URL) => boolean} isStorageHost
+ * @param {Set<string>} addresses
+ */
+function collectUnsupportedAddresses(value, isStorageHost, addresses) {
+	if (Array.isArray(value)) {
+		for (const entry of value) collectUnsupportedAddresses(entry, isStorageHost, addresses);
+	} else if (value && typeof value === 'object') {
+		for (const [key, entry] of Object.entries(value)) {
+			if (key === 'imageUrl' || (entry && typeof entry === 'object'))
+				collectUnsupportedAddresses(entry, isStorageHost, addresses);
+		}
+	} else if (typeof value === 'string' && /^(?:https?:)?\/\//i.test(value.trim())) {
+		const address = value.trim();
+		const url = URL.parse(address.startsWith('//') ? 'https:' + address : address);
+		if (url && isStorageHost(url) && !STORED_PATH.test(url.pathname))
+			addresses.add(url.origin + url.pathname);
+	}
+}
+
 /**
  * Every bucket key the queries return, read with `sql` (a postgres.js client or transaction).
  *
  * @param {{ unsafe(query: string): Promise<Record<string, unknown>[]> }} sql
  * @param {(url: URL) => boolean} [isStorageHost]
  * @param {Record<string, string>} [queries]
+ * @param {Set<string>} [unsupportedAddresses]
  */
 export async function readStoredKeys(
 	sql,
 	isStorageHost = storageHostMatcher(),
-	queries = REFERENCED_URL_QUERIES
+	queries = REFERENCED_URL_QUERIES,
+	unsupportedAddresses
 ) {
 	const keys = new Set();
 	for (const query of Object.values(queries)) {
 		for (const row of await sql.unsafe(query)) {
-			for (const value of Object.values(row)) {
-				collectStoredKeys(settingValue(value), keys, isStorageHost);
+			for (const [column, raw] of Object.entries(row)) {
+				const value = settingValue(raw);
+				collectStoredKeys(value, keys, isStorageHost);
+				if (unsupportedAddresses && MEDIA_COLUMN.test(column))
+					collectUnsupportedAddresses(value, isStorageHost, unsupportedAddresses);
 			}
 		}
 	}

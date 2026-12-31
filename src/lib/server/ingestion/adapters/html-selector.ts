@@ -4,13 +4,18 @@ import { normalizeUrl } from '../dedupe';
 import {
 	absoluteUrl,
 	cleanText,
+	extractPath,
 	fetchText,
+	jobLocation,
 	parseDateDetail,
 	parseDateField,
 	parseDateLike,
+	pause,
 	requireEventDate,
 	selectSourceUrl,
-	splitTags
+	sha256,
+	splitTags,
+	stateCode
 } from '../shared';
 import type {
 	AdapterConfig,
@@ -31,7 +36,13 @@ type FieldRule = {
 	selector: string;
 	extract?: 'text' | 'href' | 'src' | 'attribute' | 'html';
 	attribute?: string;
-	transform?: 'trim' | 'lowercase' | 'parse_date' | 'strip_html';
+	transform?:
+		| 'trim'
+		| 'lowercase'
+		| 'parse_date'
+		| 'strip_html'
+		/** The state a link's last part starts with: /job-posting/nm-hr-manager/ gives NM. */
+		| 'state_from_url';
 };
 
 type HtmlSelectorConfig = AdapterConfig & {
@@ -40,10 +51,27 @@ type HtmlSelectorConfig = AdapterConfig & {
 	fieldRules?: Record<string, FieldRule>;
 	baseUrl?: string;
 	maxItems?: number;
+	/** For a page that lists one employer's own jobs. */
+	defaultEmployer?: string;
+	defaultState?: string;
+	/** Reads the pages after the first. Reading stops at an empty or repeated page. */
+	pagination?: {
+		/** The address of page 2 onwards, with {page} where the number goes. */
+		url_template: string;
+		max_pages: number;
+		delay_ms?: number;
+	};
+	/** Values the page holds only in a JSON script: field name to path within each row. */
+	pageData?: { selector: string; items_path: string; fields: Record<string, string> };
 	__sourceSlug?: string;
 	__sourceUrl?: string;
 	__fetchUrl?: string | null;
 };
+
+// The most one source can read in a run, whatever its settings say.
+const MAX_PAGES = 10;
+const MIN_PAGE_DELAY_MS = 1000;
+const PAGE_BREAK = '\n<!-- next page -->\n';
 
 type HtmlNode = Parameters<CheerioAPI>[0];
 type ExtractTarget = {
@@ -58,29 +86,55 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 	supportedCoils: ['events', 'funding', 'jobs', 'red_pages'],
 
 	async fetch(source): Promise<FetchResult> {
-		return fetchText(selectSourceUrl(source, source.adapterConfig as AdapterConfig), {
-			accept: 'text/html, application/xhtml+xml;q=0.9, */*;q=0.8'
-		});
+		const config = source.adapterConfig as HtmlSelectorConfig;
+		const read = (url: string) =>
+			fetchText(url, { accept: 'text/html, application/xhtml+xml;q=0.9, */*;q=0.8' });
+		const first = await read(selectSourceUrl(source, config));
+		const pagination = config.pagination;
+		if (!first.success || !first.rawContent || !pagination) return first;
+
+		const pages = [first.rawContent];
+		const seen = new Set(extractPageItems(first.rawContent, config).map(itemKey));
+		const maxPages = Math.min(Number(pagination.max_pages) || 1, MAX_PAGES);
+		const delay = Math.max(Number(pagination.delay_ms) || 0, MIN_PAGE_DELAY_MS);
+		for (let page = 2; page <= maxPages && seen.size > 0; page += 1) {
+			await pause(delay);
+			const next = await read(pagination.url_template.replace('{page}', String(page)));
+			// Some sites answer 404 past their last page. Any other failure fails the run, so a
+			// partial list is never taken for the whole one.
+			if (next.httpStatusCode === 404) break;
+			if (!next.success || !next.rawContent) return next;
+			const fresh = extractPageItems(next.rawContent, config)
+				.map(itemKey)
+				.filter((key) => !seen.has(key));
+			if (fresh.length === 0) break;
+			for (const key of fresh) seen.add(key);
+			pages.push(next.rawContent);
+		}
+		const rawContent = pages.join(PAGE_BREAK);
+		return {
+			...first,
+			rawContent,
+			contentHash: sha256(rawContent),
+			contentSizeBytes: Buffer.byteLength(rawContent, 'utf8')
+		};
 	},
 
 	async parse(rawContent, config): Promise<ParseResult> {
 		try {
 			const cfg = config as HtmlSelectorConfig;
-			const $ = load(rawContent);
-			// Relative links belong to the page that was fetched (see selectSourceUrl).
-			const baseUrl =
-				cfg.baseUrl ?? (readString(cfg.fetchUrl) || cfg.__fetchUrl || cfg.__sourceUrl || '');
-			const items = (
-				cfg.itemSelector
-					? $(cfg.itemSelector)
-					: $('article, .post, .event, .job, .listing, .card, li')
-			)
-				.toArray()
-				.map((element) => extractItem($, element, { ...cfg, baseUrl }))
-				.filter(
-					(entry) => entry.sourceItemId || entry.sourceItemUrl || readString(entry.fields.title)
-				)
-				.slice(0, Number(cfg.maxItems ?? 100));
+			const listed = cfg.pagination
+				? // A featured item can be repeated on every page.
+					[
+						...new Map(
+							rawContent
+								.split(PAGE_BREAK)
+								.flatMap((page) => extractPageItems(page, cfg))
+								.map((item) => [itemKey(item), item])
+						).values()
+					]
+				: extractPageItems(rawContent, cfg);
+			const items = listed.slice(0, Number(cfg.maxItems ?? 100));
 
 			return {
 				success: true,
@@ -114,7 +168,7 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 			try {
 				if (coil === 'events') records.push(normalizeEvent(item, config));
 				else if (coil === 'funding') records.push(normalizeFunding(item));
-				else if (coil === 'jobs') records.push(normalizeJob(item));
+				else if (coil === 'jobs') records.push(normalizeJob(item, config as HtmlSelectorConfig));
 				else if (coil === 'red_pages') records.push(normalizeRedPages(item));
 				else throw new Error(`HTML adapter does not support ${coil}`);
 			} catch (error) {
@@ -145,9 +199,54 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 		if (!htmlConfig.fieldRules || Object.keys(htmlConfig.fieldRules).length === 0) {
 			warnings.push('No field rules configured; generic field extraction fallback will be used.');
 		}
+		const nextPages = htmlConfig.pagination?.url_template;
+		if (htmlConfig.pagination && !(nextPages?.includes('{page}') && URL.canParse(nextPages)))
+			errors.push('Paging needs a full web address with {page} in it.');
 		return { valid: errors.length === 0, errors, warnings };
 	}
 };
+
+/** The items on one page, with any values the page keeps in its own data script. */
+function extractPageItems(html: string, config: HtmlSelectorConfig): ParsedItem[] {
+	const $ = load(html);
+	// Relative links belong to the page that was fetched (see selectSourceUrl).
+	const baseUrl =
+		config.baseUrl ??
+		(readString(config.fetchUrl) || config.__fetchUrl || config.__sourceUrl || '');
+	const items = $(config.itemSelector || 'article, .post, .event, .job, .listing, .card, li')
+		.toArray()
+		.map((element) => extractItem($, element, { ...config, baseUrl }));
+
+	const data = config.pageData;
+	if (data) {
+		const rows = readPageData($, data);
+		items.forEach((item, index) => {
+			// The rows follow the order on the page. The title proves each pair.
+			const row = rows.length === items.length ? rows[index] : null;
+			const title = cleanText(readString(extractPath(row, 'title')));
+			if (!title || title !== cleanText(readString(item.fields.title))) return;
+			for (const [field, path] of Object.entries(data.fields)) {
+				item.fields[field] = extractPath(row, path) ?? item.fields[field];
+			}
+		});
+	}
+	return items.filter(
+		(entry) => entry.sourceItemId || entry.sourceItemUrl || readString(entry.fields.title)
+	);
+}
+
+function readPageData($: CheerioAPI, data: NonNullable<HtmlSelectorConfig['pageData']>) {
+	try {
+		const rows = extractPath(JSON.parse($(data.selector).first().text()), data.items_path);
+		return Array.isArray(rows) ? rows : [];
+	} catch {
+		return [];
+	}
+}
+
+function itemKey(item: ParsedItem) {
+	return item.sourceItemId ?? item.sourceItemUrl ?? readString(item.fields.title) ?? '';
+}
 
 function extractItem($: CheerioAPI, element: HtmlNode, config: HtmlSelectorConfig): ParsedItem {
 	const root = $(element);
@@ -162,7 +261,7 @@ function extractItem($: CheerioAPI, element: HtmlNode, config: HtmlSelectorConfi
 			fields[key] = applyTransform(raw, rule.transform);
 		}
 		// Pages often link items with relative hrefs; resolve them so stored links work.
-		for (const key of ['url', 'link']) {
+		for (const key of ['url', 'link', 'funder_url', 'application_url']) {
 			const value = readString(fields[key]);
 			if (value) fields[key] = absoluteUrl(value, config.baseUrl ?? '');
 		}
@@ -229,6 +328,8 @@ function applyTransform(value: unknown, transform: FieldRule['transform']) {
 			return parseDateField(value);
 		case 'strip_html':
 			return cleanText(value);
+		case 'state_from_url':
+			return stateCode(value.match(/\/([a-z]{2})-[^/]*\/?$/i)?.[1]);
 		case 'trim':
 		default:
 			return value.trim();
@@ -274,12 +375,14 @@ function normalizeEvent(item: ParsedItem, config?: AdapterConfig): NormalizedEve
 
 function normalizeFunding(item: ParsedItem): NormalizedFunding {
 	const deadline = parseDateLike(item.fields.deadline ?? item.fields.date);
+	const funder = cleanText(readString(item.fields.funder));
+	const url = normalizeUrl(readString(item.fields.url));
 	return {
 		coil: 'funding',
 		title: readString(item.fields.title) ?? 'Untitled funding',
 		description: cleanText(readString(item.fields.description)),
-		url: normalizeUrl(readString(item.fields.url)),
-		organization_name: null,
+		url,
+		organization_name: funder,
 		organization_id: null,
 		tags: splitTags(item.fields.category),
 		region: null,
@@ -291,22 +394,23 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 		deadline,
 		is_rolling: deadline === null,
 		eligibility: null,
-		funder_name: null,
-		funder_url: null,
-		application_url: normalizeUrl(readString(item.fields.url)),
+		funder_name: funder,
+		funder_url: normalizeUrl(readString(item.fields.funder_url)),
+		application_url: normalizeUrl(readString(item.fields.application_url)) ?? url,
 		opportunity_number: item.sourceItemId,
 		cfda_number: null,
 		status: isDeadlinePast(deadline) ? 'closed' : 'open'
 	};
 }
 
-function normalizeJob(item: ParsedItem): NormalizedJob {
+function normalizeJob(item: ParsedItem, config: HtmlSelectorConfig): NormalizedJob {
 	return {
 		coil: 'jobs',
 		title: readString(item.fields.title) ?? 'Untitled job',
 		description: cleanText(readString(item.fields.description)),
 		url: normalizeUrl(readString(item.fields.url)),
-		organization_name: null,
+		organization_name:
+			cleanText(readString(item.fields.employer)) ?? readString(config.defaultEmployer),
 		organization_id: null,
 		tags: splitTags(item.fields.category),
 		region: null,
@@ -316,9 +420,7 @@ function normalizeJob(item: ParsedItem): NormalizedJob {
 		salary_max: null,
 		salary_period: null,
 		salary_description: null,
-		location_city: null,
-		location_state: null,
-		is_remote: false,
+		...jobLocation(item.fields.location, config.defaultState),
 		is_hybrid: false,
 		// The page's date is when the job was posted, never when it closes.
 		closing_date: parseDateLike(item.fields.deadline),

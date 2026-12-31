@@ -26,7 +26,14 @@ type GrantsGovConfig = AdapterConfig & {
 		page_size: number;
 		max_pages: number;
 	};
+	/** Agency codes, by prefix, that another source already covers. */
+	exclude_agencies?: string[];
+	/** Agency codes, by prefix, whose grants are kept only when the title names Native people. */
+	native_title_agencies?: string[];
 };
+
+const NATIVE_TITLE =
+	/\b(?:tribes?|tribal|native[ -](?:americans?|hawaiians?|peoples?|communit(?:y|ies)|nations?)|american indians?|alaska natives?|indigenous|AI\/AN)\b/i;
 
 export const grantsGovApiAdapter: IngestionAdapter = {
 	adapterType: 'grants_gov_api',
@@ -77,13 +84,21 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 		};
 	},
 
-	async parse(rawContent): Promise<ParseResult> {
+	async parse(rawContent, config): Promise<ParseResult> {
 		try {
+			const { exclude_agencies = [], native_title_agencies = [] } = config as GrantsGovConfig;
 			const payload = JSON.parse(rawContent) as { items?: unknown[] };
 			const items = (payload.items ?? [])
 				.filter(
 					(entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object'
 				)
+				.filter((entry) => {
+					const from = (codes: string[]) =>
+						codes.some((code) => readString(entry.agencyCode)?.startsWith(code));
+					if (from(exclude_agencies)) return false;
+					const title = readString(entry.opportunityTitle) ?? readString(entry.title) ?? '';
+					return !from(native_title_agencies) || NATIVE_TITLE.test(title);
+				})
 				.map((entry) => ({
 					fields: entry,
 					sourceItemId: readString(entry.opportunityNumber) ?? readId(entry.id),

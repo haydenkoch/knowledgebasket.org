@@ -256,7 +256,8 @@ async function fetchArcGisFeatures(serviceUrl: string, maxPages: number, pageSiz
 	};
 }
 
-function normalizeFunding(fields: Record<string, unknown>): NormalizedFunding {
+export function normalizeFunding(fields: Record<string, unknown>): NormalizedFunding {
+	const status = readString(fields.portal_status)?.toLowerCase();
 	return {
 		coil: 'funding',
 		title: readString(fields.title) ?? readString(fields.name) ?? 'Untitled funding',
@@ -272,14 +273,15 @@ function normalizeFunding(fields: Record<string, unknown>): NormalizedFunding {
 		amount_max: parseNumberLike(fields.amount_max),
 		amount_description: readString(fields.amount_description),
 		deadline: parseDateLike(fields.deadline),
-		is_rolling: !parseDateLike(fields.deadline),
+		is_rolling: !parseDateLike(fields.deadline) && !status?.startsWith('forecast'),
 		eligibility: readString(fields.eligibility),
 		funder_name: readString(fields.funder_name) ?? readString(fields.organization),
 		funder_url: normalizeUrl(readString(fields.funder_url)),
 		application_url: normalizeUrl(readString(fields.application_url) ?? readString(fields.url)),
 		opportunity_number: readString(fields.opportunity_number),
 		cfda_number: readString(fields.cfda_number),
-		status: 'open'
+		// Announced, but not taking applications yet.
+		status: status?.startsWith('forecast') ? 'upcoming' : status === 'closed' ? 'closed' : 'open'
 	};
 }
 

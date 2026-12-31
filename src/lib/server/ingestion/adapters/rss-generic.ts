@@ -6,6 +6,7 @@ import {
 	extractPath,
 	fetchText,
 	inferFeedUrlFromHtml,
+	jobLocation,
 	parseDateDetail,
 	parseDateField,
 	parseDateLike,
@@ -21,6 +22,7 @@ import type {
 	NormalizeResult,
 	NormalizedEvent,
 	NormalizedFunding,
+	NormalizedJob,
 	NormalizedToolboxItem,
 	ParseResult,
 	ParsedItem,
@@ -33,6 +35,9 @@ type RssAdapterConfig = AdapterConfig & {
 	itemsPath?: string;
 	fieldMap?: Record<string, string | string[]>;
 	sourceItemIdPath?: string | string[];
+	/** For a feed that lists one employer's own jobs. */
+	defaultEmployer?: string;
+	defaultState?: string;
 };
 
 const parser = new XMLParser({
@@ -47,7 +52,7 @@ const parser = new XMLParser({
 export const rssGenericAdapter: IngestionAdapter = {
 	adapterType: 'rss_generic',
 	displayName: 'Generic RSS/Atom Feed',
-	supportedCoils: ['events', 'funding', 'toolbox'],
+	supportedCoils: ['events', 'funding', 'jobs', 'toolbox'],
 
 	async fetch(source): Promise<FetchResult> {
 		const config = source.adapterConfig as RssAdapterConfig;
@@ -122,7 +127,9 @@ export const rssGenericAdapter: IngestionAdapter = {
 	},
 
 	async normalize(items, coil, config): Promise<NormalizeResult> {
-		const records: Array<NormalizedEvent | NormalizedFunding | NormalizedToolboxItem> = [];
+		const records: Array<
+			NormalizedEvent | NormalizedFunding | NormalizedJob | NormalizedToolboxItem
+		> = [];
 		const errors: NormalizeResult['errors'] = [];
 
 		items.forEach((item, index) => {
@@ -133,6 +140,10 @@ export const rssGenericAdapter: IngestionAdapter = {
 				}
 				if (coil === 'funding') {
 					records.push(normalizeFunding(item));
+					return;
+				}
+				if (coil === 'jobs') {
+					records.push(normalizeJob(item, config as RssAdapterConfig));
 					return;
 				}
 				if (coil === 'toolbox') {
@@ -223,6 +234,7 @@ function toParsedItem(
 			start_date: parseDateField(readMapped('start_date')),
 			event_date: parseDateField(readMapped('event_date')),
 			location: cleanText(readString(readMapped('location'))),
+			employer: cleanText(readString(readMapped('employer'))),
 			categories: extractCategories(readMapped('categories') ?? item.category),
 			author:
 				cleanText(readString(readMapped('author'))) ??
@@ -334,6 +346,34 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 		opportunity_number: readString(item.fields.guid),
 		cfda_number: null,
 		status: isDeadlinePast(deadline) ? 'closed' : 'open'
+	};
+}
+
+function normalizeJob(item: ParsedItem, config: RssAdapterConfig): NormalizedJob {
+	const url = normalizeUrl(readString(item.fields.url));
+	return {
+		coil: 'jobs',
+		title: readString(item.fields.title) ?? 'Untitled job',
+		description: cleanText(readString(item.fields.description)),
+		url,
+		organization_name: readString(item.fields.employer) ?? readString(config.defaultEmployer),
+		organization_id: null,
+		tags: splitTags(item.fields.categories),
+		region: null,
+		image_url: null,
+		job_type: 'full_time',
+		salary_min: null,
+		salary_max: null,
+		salary_period: null,
+		salary_description: null,
+		...jobLocation(item.fields.location, config.defaultState),
+		is_hybrid: false,
+		closing_date: parseDateLike(item.fields.deadline),
+		posted_date: parseDateLike(item.fields.published_at),
+		indian_preference: false,
+		department: null,
+		application_url: url,
+		contact_email: null
 	};
 }
 

@@ -42,7 +42,28 @@ export function buildFetchUrl(
 	return url.toString();
 }
 
+// The Crawl-delay each site asks for in its robots.txt.
+const CRAWL_DELAY_MS: Record<string, number> = {
+	'nafoa.org': 20_000,
+	'www.toiyabe.us': 10_000
+};
+const nextRequestAt = new Map<string, number>();
+
+export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Several sources can read one host in the same pass, so its delay is kept here, not per source. */
+async function waitForCrawlDelay(url: string) {
+	const host = URL.parse(url)?.host ?? '';
+	const delay = Object.hasOwn(CRAWL_DELAY_MS, host) ? CRAWL_DELAY_MS[host] : 0;
+	if (!delay) return;
+	const now = Date.now();
+	const start = Math.max(now, nextRequestAt.get(host) ?? 0);
+	nextRequestAt.set(host, start + delay);
+	if (start > now) await pause(start - now);
+}
+
 export async function fetchText(url: string, options?: RequestOptions): Promise<FetchResult> {
+	await waitForCrawlDelay(url);
 	const startedAt = Date.now();
 	try {
 		// Rejects private, loopback and link-local hosts on the first URL and every redirect.
@@ -211,6 +232,47 @@ export function cleanText(value: string | null | undefined) {
 	if (!value) return null;
 	const normalized = stripHtml(value).replace(/\s+/g, ' ').trim();
 	return normalized || null;
+}
+
+const US_STATES: Record<string, string> = Object.fromEntries(
+	(
+		'AL Alabama|AK Alaska|AZ Arizona|AR Arkansas|CA California|CO Colorado|CT Connecticut|' +
+		'DE Delaware|DC District of Columbia|FL Florida|GA Georgia|HI Hawaii|ID Idaho|IL Illinois|' +
+		'IN Indiana|IA Iowa|KS Kansas|KY Kentucky|LA Louisiana|ME Maine|MD Maryland|' +
+		'MA Massachusetts|MI Michigan|MN Minnesota|MS Mississippi|MO Missouri|MT Montana|' +
+		'NE Nebraska|NV Nevada|NH New Hampshire|NJ New Jersey|NM New Mexico|NY New York|' +
+		'NC North Carolina|ND North Dakota|OH Ohio|OK Oklahoma|OR Oregon|PA Pennsylvania|' +
+		'RI Rhode Island|SC South Carolina|SD South Dakota|TN Tennessee|TX Texas|UT Utah|' +
+		'VT Vermont|VA Virginia|WA Washington|WV West Virginia|WI Wisconsin|WY Wyoming'
+	)
+		.split('|')
+		.map((entry) => [entry.slice(3).toLowerCase(), entry.slice(0, 2)])
+);
+
+/** "CA" or "California" as "CA"; null for anything else. */
+export function stateCode(value: string | null | undefined): string | null {
+	const text = value?.trim() ?? '';
+	if (/^[a-z]{2}$/i.test(text) && Object.values(US_STATES).includes(text.toUpperCase()))
+		return text.toUpperCase();
+	return Object.hasOwn(US_STATES, text.toLowerCase()) ? US_STATES[text.toLowerCase()] : null;
+}
+
+/**
+ * Splits a job's location as the source writes it ("Cloquet, MN 55720", "Arizona") into the city and
+ * state a listing stores. Text that is not one city and state stays whole in the city.
+ */
+export function jobLocation(value: unknown, defaultState?: unknown) {
+	const text = typeof value === 'string' ? cleanText(value) : null;
+	const fallback = typeof defaultState === 'string' ? stateCode(defaultState) : null;
+	const [, before, last] = (text ?? '')
+		.replace(/\s+\d{5}(-\d{4})?$/, '')
+		.match(/^(?:(.*),)?\s*([^,]+)$/) ?? [null, undefined, ''];
+	const state = stateCode(last);
+	return {
+		location_city: state ? (before?.trim() ?? null) : text,
+		location_state: state ?? fallback,
+		is_remote: /^remote\b/i.test(text ?? '')
+	};
 }
 
 export function splitTags(value: unknown): string[] {

@@ -189,11 +189,16 @@ export const rssGenericAdapter: IngestionAdapter = {
 	}
 };
 
+function cleanFeedText(value: string | null) {
+	// Unescape markup before cleanText strips tags and decodes the remaining text.
+	return cleanText(value?.replace(/&lt;\/?[a-z][\s\S]*?&gt;/gi, decodeHtmlEntities));
+}
+
 function getItemsFromFeed(feed: Record<string, unknown>) {
 	const rss = feed.rss as { channel?: Record<string, unknown> } | undefined;
 	if (rss?.channel) {
 		return {
-			feedTitle: cleanText(readString(rss.channel.title)),
+			feedTitle: cleanFeedText(readString(rss.channel.title)),
 			items: asArray(rss.channel.item)
 		};
 	}
@@ -201,7 +206,7 @@ function getItemsFromFeed(feed: Record<string, unknown>) {
 	const atom = feed.feed as Record<string, unknown> | undefined;
 	if (atom) {
 		return {
-			feedTitle: cleanText(readString(atom.title)),
+			feedTitle: cleanFeedText(readString(atom.title)),
 			items: asArray(atom.entry)
 		};
 	}
@@ -231,15 +236,15 @@ function toParsedItem(
 		readString(item.description)
 	]
 		.map((value) =>
-			cleanText(
-				// Some feeds put escaped HTML in XML text instead of a CDATA section.
-				value?.replace(/&lt;\/?[a-z][\s\S]*?&gt;/gi, decodeHtmlEntities)
-			)?.replace(/(?:^|\s+)The post (?:(?!\bThe post ).)+? appeared first on .+\.\s*$/i, '')
+			cleanFeedText(value)?.replace(
+				/(?:^|\s+)The post (?:(?!\bThe post ).)+? appeared first on .+\.\s*$/i,
+				''
+			)
 		)
 		.find(Boolean);
 	return {
 		fields: {
-			title: cleanText(readString(readMapped('title')) ?? readString(item.title)),
+			title: cleanFeedText(readString(readMapped('title')) ?? readString(item.title)),
 			description: description || null,
 			url: link,
 			published_at:
@@ -249,20 +254,20 @@ function toParsedItem(
 				parseDateLike(item.updated) ??
 				null,
 			deadline: parseDateLike(readMapped('deadline')),
-			deadline_text: cleanText(readString(readMapped('deadline'))),
+			deadline_text: cleanFeedText(readString(readMapped('deadline'))),
 			start_date: parseDateField(readMapped('start_date')),
 			event_date: parseDateField(readMapped('event_date')),
-			location: cleanText(readString(readMapped('location'))),
-			employer: cleanText(readString(readMapped('employer'))),
+			location: cleanFeedText(readString(readMapped('location'))),
+			employer: cleanFeedText(readString(readMapped('employer'))),
 			categories: extractCategories(readMapped('categories') ?? item.category),
 			// <job_listing:job_type>: the parser drops the prefix.
 			job_type: extractCategories(readMapped('job_type') ?? item.job_type).join(', '),
 			author:
-				cleanText(readString(readMapped('author'))) ??
-				cleanText(readString(item.creator)) ??
-				cleanText(readString(item.author)) ??
-				cleanText(readNestedString(item.author, 'name')),
-			feed_title: cleanText(readString(readMapped('feed_title'))) ?? feedTitle,
+				cleanFeedText(readString(readMapped('author'))) ??
+				cleanFeedText(readString(item.creator)) ??
+				cleanFeedText(readString(item.author)) ??
+				cleanFeedText(readNestedString(item.author, 'name')),
+			feed_title: cleanFeedText(readString(readMapped('feed_title'))) ?? feedTitle,
 			guid
 		},
 		sourceItemId: mappedId ? decodeHtmlEntities(mappedId) : (guid ?? link),

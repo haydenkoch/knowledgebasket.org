@@ -192,3 +192,15 @@ it('accepts an empty calendar and rejects non-calendar text', async () => {
 		}
 	);
 });
+
+it('removes escaped markup from titles and mapped text fields', async () => {
+	const result = await rssGenericAdapter.parse(
+		'<feed><entry><title type="html">&lt;b&gt;Tribal grant&lt;/b&gt;</title>' +
+			'<venue>&lt;i&gt;Arts &amp;#038; Crafts&lt;/i&gt;</venue></entry></feed>',
+		{ fieldMap: { location: 'venue' } }
+	);
+	expect(result.items[0]?.fields).toMatchObject({
+		title: 'Tribal grant',
+		location: 'Arts &#038; Crafts'
+	});
+});

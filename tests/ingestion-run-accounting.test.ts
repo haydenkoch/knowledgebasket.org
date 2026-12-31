@@ -54,7 +54,10 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('ingestion run accounting (dat
 		}
 	});
 
-	async function insertSource(suffix: string) {
+	async function insertSource(
+		suffix: string,
+		settings: Partial<typeof import('../src/lib/server/db/schema').sources.$inferInsert> = {}
+	) {
 		const fetchUrl = `https://feed.example.invalid/${tag}/${suffix}`;
 		const [row] = await database
 			.insert(schema.sources)
@@ -69,7 +72,8 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('ingestion run accounting (dat
 				status: 'active',
 				enabled: true,
 				fetchCadence: 'daily',
-				nextCheckAt: new Date('2000-01-01T00:00:00Z')
+				nextCheckAt: new Date('2000-01-01T00:00:00Z'),
+				...settings
 			})
 			.returning({ id: schema.sources.id });
 		sourceIds.push(row!.id);
@@ -211,5 +215,120 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('ingestion run accounting (dat
 		} finally {
 			await database.delete(schema.user).where(eq(schema.user.id, reviewer));
 		}
+	});
+
+	it('leaves a new event that is over out of the queue and counts it, but keeps a queued one', async () => {
+		const source = await insertSource('ended', {
+			adapterType: 'ical_generic',
+			adapterConfig: {},
+			coils: ['events']
+		});
+		const event = (uid: string, start: string, end: string, extra = '') =>
+			`BEGIN:VEVENT\nUID:${uid}\nSUMMARY:${tag} ${uid}\nDTSTART;VALUE=DATE:${start}\nDTEND;VALUE=DATE:${end}\n${extra}END:VEVENT\n`;
+		const calendar = (...events: string[]) =>
+			`BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:test\n${events.join('')}END:VCALENDAR\n`;
+		const queue = async () =>
+			(
+				await database
+					.select({
+						uid: schema.importedCandidates.sourceItemId,
+						status: schema.importedCandidates.status
+					})
+					.from(schema.importedCandidates)
+					.where(eq(schema.importedCandidates.sourceId, source.id))
+			)
+				.map(({ uid, status }) => `${uid} ${status}`)
+				.sort();
+		const skipped = async () => {
+			const [run] = await database
+				.select({ metrics: schema.sourceRuns.metrics })
+				.from(schema.sourceRuns)
+				.where(eq(schema.sourceRuns.sourceId, source.id))
+				.orderBy(desc(schema.sourceRuns.startedAt))
+				.limit(1);
+			return (run!.metrics as { endedEventsSkipped?: number }).endedEventsSkipped;
+		};
+
+		bodies.set(
+			source.fetchUrl,
+			calendar(
+				event('over', '20200101', '20200103'),
+				event('repeats', '20200101', '20200102', 'RRULE:FREQ=YEARLY\n'),
+				event('running', '20200101', '20990101'),
+				event('coming', '20990101', '20990102')
+			)
+		);
+		const result = await pipeline.ingestSource(source.id);
+		expect(result.success).toBe(true);
+		expect(result.candidatesCreated).toBe(3);
+		const queued = ['coming pending_review', 'repeats pending_review', 'running pending_review'];
+		expect(await queue()).toEqual(queued);
+		expect(await skipped()).toBe(1);
+
+		// A queued event that the source now dates in the past stays with the reviewer.
+		bodies.set(source.fetchUrl, calendar(event('coming', '20200201', '20200202')));
+		await pipeline.ingestSource(source.id);
+		expect(await queue()).toEqual(queued);
+		expect(await skipped()).toBe(0);
+	});
+
+	it('keeps a feed event whose only date is when it was posted', async () => {
+		const source = await insertSource('posted', {
+			adapterType: 'rss_generic',
+			adapterConfig: { fieldMap: { event_date: 'event_date' } },
+			coils: ['events']
+		});
+		const event = (id: string, date = '') =>
+			`<item><title>${tag} ${id}</title><guid>${id}</guid><link>https://funder.example.invalid/${tag}/${id}</link><pubDate>Wed, 01 Jan 2020 10:00:00 GMT</pubDate>${date}</item>`;
+		bodies.set(
+			source.fetchUrl,
+			`<rss version="2.0"><channel><title>Example</title>${event('posted')}${event('dated', '<event_date>2020-02-01</event_date>')}</channel></rss>`
+		);
+		await pipeline.ingestSource(source.id);
+		const saved = await database
+			.select({ sourceItemId: schema.importedCandidates.sourceItemId })
+			.from(schema.importedCandidates)
+			.where(eq(schema.importedCandidates.sourceId, source.id));
+		expect(saved.map((row) => row.sourceItemId)).toEqual(['posted']);
+		const [run] = await database
+			.select({ metrics: schema.sourceRuns.metrics })
+			.from(schema.sourceRuns)
+			.where(eq(schema.sourceRuns.sourceId, source.id));
+		expect(run!.metrics).toMatchObject({ endedEventsSkipped: 1 });
+	});
+
+	it('spends no AI allowance on an event that will be skipped', async () => {
+		const source = await insertSource('ended-ai', {
+			adapterType: 'ical_generic',
+			adapterConfig: {
+				aiEnrichment: { enabled: true, maxRecordsPerRun: 1, minDescriptionLength: 10 }
+			},
+			coils: ['events']
+		});
+		const event = (title: string, day: string) =>
+			`BEGIN:VEVENT\nUID:${title}\nSUMMARY:${title} gathering\nDTSTART;VALUE=DATE:${day}\nDESCRIPTION:An example event\nEND:VEVENT\n`;
+		// Calendars are read oldest first, so the past event is the first in line.
+		bodies.set(
+			source.fetchUrl,
+			`BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:test\n${event('Bygone', '20200101')}${event('Upcoming', '20990101')}END:VCALENDAR\n`
+		);
+		const asked: string[] = [];
+		const stubbed = globalThis.fetch;
+		vi.stubEnv('LLM_PROVIDER', 'openai');
+		vi.stubEnv('OPENAI_API_KEY', 'example');
+		vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+			if (!String(input).startsWith('https://api.openai.com/')) return stubbed(input, init);
+			asked.push(String(init?.body));
+			return new Response('{}', { status: 400 });
+		});
+		try {
+			await pipeline.ingestSource(source.id);
+		} finally {
+			vi.stubGlobal('fetch', stubbed);
+			vi.stubEnv('LLM_PROVIDER', 'none');
+			vi.stubEnv('OPENAI_API_KEY', '');
+		}
+		expect(asked).toHaveLength(1);
+		expect(asked[0]).toContain('Upcoming');
 	});
 });

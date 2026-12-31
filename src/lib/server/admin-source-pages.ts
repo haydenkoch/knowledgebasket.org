@@ -120,7 +120,7 @@ const waiting = inArray(importedCandidates.status, ['pending_review', 'needs_inf
 /** Every matching source with its one state, problems first. */
 export async function listSources(filters: Parameters<typeof getSourcesForAdmin>[0] = {}) {
 	const [{ items }, waitingCounts, failures] = await Promise.all([
-		// The state is worked out from five columns, so sorting and paging happen after loading.
+		// The state is worked out from six columns, so sorting and paging happen after loading.
 		getSourcesForAdmin({ ...filters, limit: 5000 }),
 		db
 			.select({ sourceId: importedCandidates.sourceId, count: sql<number>`count(*)::int` })

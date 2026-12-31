@@ -2,9 +2,9 @@
 
 ## Review and publish
 
-All five submission forms create pending records. Open Inbox and select a submission to read it beside the list. Publish it, reject it, or use Edit first to change it. When something must be corrected before it can be published, the button says Fix listing. Filters narrows the list to one kind. Show all opens the full queue for that kind.
+All five submission forms create pending records. Open Inbox and select a submission to read it beside the list. Publish it, reject it, or use Edit first to change it. When something must be corrected before it can be published, the button says Fix listing. Filters narrows the list to one kind. The list has pages, and Show all opens only that kind.
 
-Imports are decided in the inbox too. Each one says why it needs a look and shows what would change on an existing listing. Use Hold for info in the More menu when something has to be asked first. The same review is at Sources, Import review, where several imports can be published or rejected together. Its search finds an import by its title, its source or its web address. Site administrators decide ownership claims on the organization record and answer privacy requests on Privacy requests. Closing a privacy request only shows the reply in the person's account; make the change to the listing first.
+Imports are decided in the inbox too, after everything people sent in. A new event that is already over is not imported. Each one says why it needs a look and shows what would change on an existing listing. Use Hold for info in the More menu when something has to be asked first. The same review is at Sources, Import review, where several imports can be published or rejected together. Its search finds an import by its title, its source or its web address. Site administrators decide ownership claims on the organization record and answer privacy requests on Privacy requests. Closing a privacy request only shows the reply in the person's account; make the change to the listing first.
 
 ## Sources
 

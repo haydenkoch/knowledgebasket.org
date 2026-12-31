@@ -97,6 +97,26 @@ it('words facts and amounts for people', () => {
 	expect(jobPay({ compensationType: 'Salary' })).toBeNull();
 });
 
+it('shows the amounts of an import as money', () => {
+	const facts = (coil: string, normalizedData: object) =>
+		importEntry(item({ coil, normalizedData: { title: 'A', ...normalizedData } }))
+			.facts.filter(({ label }) => /amount|pay/i.test(label))
+			.map(({ label, value }) => `${label}: ${value}`);
+	expect(facts('funding', { amount_min: 5000, amount_max: 15000 })).toEqual([
+		'Amount: $5,000 to $15,000'
+	]);
+	expect(facts('funding', { amount_min: 15000, amount_max: 15000 })).toEqual(['Amount: $15,000']);
+	expect(facts('funding', { amount_max: 15000 })).toEqual(['Amount: Up to $15,000']);
+	expect(facts('funding', { amount_min: 0, amount_max: 0 })).toEqual([]);
+	// The source's own words stay as they are, beside its numbers.
+	expect(
+		facts('funding', { amount_description: 'About 15000 each', amount_min: 0, amount_max: 15000 })
+	).toEqual(['Amount: About 15000 each', 'Highest amount: $15,000']);
+	expect(facts('jobs', { salary_min: 52000, salary_max: 68000 })).toEqual([
+		'Pay: $52,000 to $68,000'
+	]);
+});
+
 it('says before Publish is tried that an import cannot be published as it is', () => {
 	const undated = item({ normalizedData: { title: 'A' }, bulkEligible: true });
 	// It can still be rejected together with others.

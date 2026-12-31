@@ -478,12 +478,14 @@ export async function getEventsForAdmin(opts: {
 	search?: string;
 	page?: number;
 	limit?: number;
+	/** Where to start, when that is not at the top of a page. */
+	offset?: number;
 	sort?: 'updated' | 'start' | 'title';
 	order?: 'asc' | 'desc';
 }): Promise<{ events: AdminEventListItem[]; total: number }> {
 	const page = opts.page ?? 1;
 	const limit = opts.limit ?? 25;
-	const offset = (page - 1) * limit;
+	const offset = opts.offset ?? (page - 1) * limit;
 	const sort = opts.sort ?? 'updated';
 	const order = opts.order ?? 'desc';
 

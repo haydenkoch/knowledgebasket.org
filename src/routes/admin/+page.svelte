@@ -149,12 +149,12 @@
 	name="Inbox"
 	groups={data.sections.map((section) => ({
 		...section,
-		title: data.sections.length > 1 ? section.title : undefined,
+		title: data.total > section.count ? section.title : undefined,
 		href: resolve(section.href)
 	}))}
-	offset={data.pageSize ? (data.page - 1) * data.pageSize : 0}
+	offset={data.sections[0]?.offset}
 	before={data.privacyCount || showSources ? notices : undefined}
-	footer={data.pageSize && data.total > data.pageSize ? pager : undefined}
+	footer={data.total > data.pageSize ? pager : undefined}
 >
 	{#snippet header()}
 		<ListToolbar
@@ -289,7 +289,7 @@
 </ReviewSplit>
 
 {#snippet pager()}
-	<Pager total={data.total} current={data.page} pageSize={data.pageSize ?? 25} />
+	<Pager total={data.total} current={data.page} pageSize={data.pageSize} />
 {/snippet}
 
 {#snippet kinds()}

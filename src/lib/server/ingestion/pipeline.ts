@@ -12,6 +12,7 @@ import { suggestOrganizationMatches } from '$lib/server/organizations';
 import { suggestVenueMatches } from '$lib/server/venues';
 import { approveCandidate } from '$lib/server/import-candidates';
 import { markListingsConfirmed } from '$lib/server/content-expiry';
+import { SITE_TIME_ZONE, zonedParts, zonedTime } from '$lib/utils/deadline';
 import {
 	applyBestImage,
 	computeConfidence,
@@ -338,6 +339,7 @@ async function runIngestion(
 
 	let candidatesCreated = 0;
 	let updatesQueued = 0;
+	let endedEventsSkipped = 0;
 	if (batchId) {
 		await options.assertLockHeld?.();
 		await touchSourceLinks(preview.candidates, now);
@@ -360,6 +362,7 @@ async function runIngestion(
 			// every later one; it is reported on the run instead.
 			try {
 				const written = await upsertImportedCandidate(source, batchId, candidate);
+				if (written.outcome === 'ended') endedEventsSkipped += 1;
 				const queued = written.outcome === 'created' || written.outcome === 'refreshed';
 				// An unchanged item still waiting gets another chance at automatic
 				// approval: an earlier attempt may have failed, or automatic
@@ -430,7 +433,7 @@ async function runIngestion(
 		autoApprovedCount,
 		warnings: preview.stages.flatMap((stage) => stage.warnings),
 		errors,
-		metrics: buildRunMetrics(preview)
+		metrics: { ...buildRunMetrics(preview), endedEventsSkipped }
 	});
 
 	return {
@@ -656,6 +659,12 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 				if (row.enriched) previous.set(key, row.facts as AiExtractedFacts);
 				else if (row.status !== 'pending_review' || row.reviewedAt) previous.set(key, null);
 			}
+			// Skipped events are not saved, so they would use up the allowance on every run.
+			imaged.records.forEach((record, index) => {
+				const key = enrichmentKey(sourceItems[index]!, sourceContentHashes[index]!);
+				if (isPastEvent(record, sourceItems[index]!.fields) && !previous.has(key))
+					previous.set(key, null);
+			});
 			const enriched = await applyAiEnrichment(
 				source,
 				sourceItems,
@@ -783,6 +792,45 @@ export function dropUndatedEvents(
 }
 
 /**
+ * True only for an event that is clearly over. A day with no time, or a start with no end, runs to
+ * the end of that day in the event's time zone. A repeating event may still have dates to come.
+ */
+export function eventHasEnded(record: NormalizedRecord, now = new Date()): boolean {
+	if (record.coil !== 'events' || record.is_recurring || record.recurrence_rule) return false;
+	const start = new Date(record.start_date);
+	const end = new Date(record.end_date || record.start_date);
+	if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return false;
+	const dateOnly = record.is_all_day ?? end.getTime() % 86_400_000 === 0;
+	if (!dateOnly && end > start) return end <= now;
+
+	let timeZone = record.timezone || SITE_TIME_ZONE;
+	try {
+		zonedParts(now, timeZone);
+	} catch {
+		// Calendars also use names of their own, such as "Pacific Standard Time".
+		timeZone = SITE_TIME_ZONE;
+	}
+	const last = end > start ? end : start;
+	const { year, month, day } = zonedParts(last, dateOnly ? 'UTC' : timeZone);
+	return zonedTime(year, month, day + 1, 0, timeZone) <= now;
+}
+
+/**
+ * An ended event to leave out of the queue. A feed item with no event date takes the day it was
+ * posted, which is always past and says nothing about when the event is. A date from the detail
+ * page is an all-day one, so it counts even when it is the same day.
+ */
+function isPastEvent(record: NormalizedRecord, fields: Record<string, unknown>) {
+	if (record.coil !== 'events') return false;
+	const onlyPostDate =
+		!fields.start_date &&
+		!fields.event_date &&
+		record.start_date === fields.published_at &&
+		!record.is_all_day;
+	return !onlyPostDate && eventHasEnded(record);
+}
+
+/**
  * Normalize one item at a time so each record stays paired with the item it
  * came from. Adapters drop items they cannot normalize, which would otherwise
  * shift every later record onto the wrong source id and URL.
@@ -888,9 +936,9 @@ type CandidateWrite = {
 	 * created: a new open review item. refreshed: an open item replaced by a
 	 * changed version. unchanged: the open item already has this version.
 	 * skipped: a reviewer rejected this version, or another source's open item
-	 * has the same content.
+	 * has the same content. ended: a new event that is already over.
 	 */
-	outcome: 'created' | 'refreshed' | 'unchanged' | 'skipped';
+	outcome: 'created' | 'refreshed' | 'unchanged' | 'skipped' | 'ended';
 	/** The open item's review state, when the outcome is unchanged. */
 	status?: (typeof importedCandidates.$inferSelect)['status'];
 	/** The open item as saved, when the outcome is unchanged. */
@@ -1034,6 +1082,13 @@ async function upsertImportedCandidate(
 	// makes a "new" result stale. Leave it for the next run to classify.
 	if (candidate.dedupe.result === 'new' && (await hasSourceLink(source.id, candidate))) {
 		return { id: null, outcome: 'skipped' };
+	}
+
+	if (
+		candidate.dedupe.result === 'new' &&
+		isPastEvent(candidate.normalizedData, candidate.rawData)
+	) {
+		return { id: null, outcome: 'ended' };
 	}
 
 	// The open-item unique indexes turn a same-content item already queued by

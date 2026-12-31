@@ -15,6 +15,8 @@ import {
 	selectSourceUrl,
 	sha256,
 	splitTags,
+	statedJobType,
+	statesRolling,
 	stateCode
 } from '../shared';
 import type {
@@ -259,6 +261,8 @@ function extractItem($: CheerioAPI, element: HtmlNode, config: HtmlSelectorConfi
 					: root.find(rule.selector).first();
 			const raw = extractRuleValue(target, rule);
 			fields[key] = applyTransform(raw, rule.transform);
+			// Keep words such as "Ongoing" that are not a date.
+			if (key === 'deadline' && typeof raw === 'string') fields.deadline_text = raw.trim();
 		}
 		// Pages often link items with relative hrefs; resolve them so stored links work.
 		for (const key of ['url', 'link', 'funder_url', 'application_url']) {
@@ -392,7 +396,12 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 		amount_max: null,
 		amount_description: null,
 		deadline,
-		is_rolling: deadline === null,
+		is_rolling:
+			deadline === null &&
+			statesRolling(
+				[item.fields.deadline_text ?? item.fields.deadline, ...splitTags(item.fields.category)],
+				[item.fields.title, item.fields.description]
+			),
 		eligibility: null,
 		funder_name: funder,
 		funder_url: normalizeUrl(readString(item.fields.funder_url)),
@@ -415,7 +424,7 @@ function normalizeJob(item: ParsedItem, config: HtmlSelectorConfig): NormalizedJ
 		tags: splitTags(item.fields.category),
 		region: null,
 		image_url: null,
-		job_type: 'full_time',
+		job_type: statedJobType(item.fields.job_type, splitTags(item.fields.category)),
 		salary_min: null,
 		salary_max: null,
 		salary_period: null,

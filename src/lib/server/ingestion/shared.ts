@@ -8,7 +8,8 @@ import type {
 	FetchErrorCategory,
 	FetchResult,
 	FetchStatus,
-	SourceRecord
+	SourceRecord,
+	NormalizedJob
 } from './types';
 
 export const INGESTION_USER_AGENT = 'KnowledgeBasket-SourceOps/1.0 (+https://knowledgebasket.org)';
@@ -477,4 +478,50 @@ export function requireEventDate(startDate: string | null, config: AdapterConfig
 	const detail = config?.detailEnrichment as { enabled?: boolean } | null | undefined;
 	if (detail?.enabled) return '';
 	throw new Error(UNDATED_EVENT_MESSAGE);
+}
+
+const JOB_TYPES: Array<[NonNullable<NormalizedJob['job_type']>, string]> = [
+	['internship', 'intern|internship'],
+	['fellowship', 'fellow|fellowship'],
+	['temporary', 'temp|temporary|seasonal'],
+	['contract', 'contract|contractor'],
+	['full_time', 'full[ -]?time'],
+	['part_time', 'part[ -]?time']
+];
+
+/**
+ * The job type the source states, or null. A label is the value of an employment
+ * type field. A category counts only when it is a type and nothing else, since
+ * one such as "Contract Management" names the work.
+ */
+export function statedJobType(
+	label: unknown,
+	categories: string[] = []
+): NormalizedJob['job_type'] {
+	const read = (texts: string[], wrap: (words: string) => string) =>
+		JOB_TYPES.filter(([, words]) =>
+			texts.some((text) => new RegExp(wrap(words), 'i').test(text.trim()))
+		).map(([type]) => type);
+	const labelled = typeof label === 'string' ? read([label], (words) => `\\b(?:${words})\\b`) : [];
+	const found = labelled.length ? labelled : read(categories, (words) => `^(?:${words})$`);
+	// "Temporary, full-time" is a temporary job. "Full or part time" is neither.
+	const kinds = found.filter((type) => type !== 'full_time' && type !== 'part_time');
+	if (kinds.length) return kinds.length === 1 ? kinds[0]! : null;
+	const bothHours = typeof label === 'string' && /\bfull\b/i.test(label) && /\bpart\b/i.test(label);
+	return found.length === 1 && !bothHours ? found[0]! : null;
+}
+
+const ROLLING_LABEL = /\b(?:rolling|ongoing|continuous(?:ly)?|open until)\b/i;
+const ROLLING_PROSE =
+	/\b(?:(?:rolling|ongoing|continuous) (?:basis|deadlines?|applications?|submissions?)|(?:applications?|proposals?|submissions?|requests?) (?:are |will be )?(?:accepted|reviewed|received) (?:continuously|on a rolling|on an ongoing)|(?:deadline|due date)s?\s*:\s*(?:rolling|ongoing|continuous)|open until (?:all )?(?:funds|funding))/i;
+
+/**
+ * Whether the source says applications have no closing date. `labels` are its
+ * deadline field and categories, where one word is enough. In a title or
+ * description, "ongoing support" says nothing about applying, so it takes a phrase.
+ */
+export function statesRolling(labels: unknown[], prose: unknown[] = []): boolean {
+	const has = (values: unknown[], pattern: RegExp) =>
+		values.some((value) => typeof value === 'string' && pattern.test(value));
+	return has(labels, ROLLING_LABEL) || has(prose, ROLLING_PROSE);
 }

@@ -12,7 +12,9 @@ import {
 	parseDateLike,
 	requireEventDate,
 	selectSourceUrl,
-	splitTags
+	splitTags,
+	statedJobType,
+	statesRolling
 } from '../shared';
 import type {
 	AdapterConfig,
@@ -231,11 +233,14 @@ function toParsedItem(
 				parseDateLike(item.updated) ??
 				null,
 			deadline: parseDateLike(readMapped('deadline')),
+			deadline_text: cleanText(readString(readMapped('deadline'))),
 			start_date: parseDateField(readMapped('start_date')),
 			event_date: parseDateField(readMapped('event_date')),
 			location: cleanText(readString(readMapped('location'))),
 			employer: cleanText(readString(readMapped('employer'))),
 			categories: extractCategories(readMapped('categories') ?? item.category),
+			// <job_listing:job_type>: the parser drops the prefix.
+			job_type: extractCategories(readMapped('job_type') ?? item.job_type).join(', '),
 			author:
 				cleanText(readString(readMapped('author'))) ??
 				cleanText(readString(item.creator)) ??
@@ -338,7 +343,12 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 		amount_max: null,
 		amount_description: null,
 		deadline,
-		is_rolling: deadline === null,
+		is_rolling:
+			deadline === null &&
+			statesRolling(
+				[item.fields.deadline_text, ...splitTags(item.fields.categories)],
+				[title, description]
+			),
 		eligibility: null,
 		funder_name: readString(item.fields.feed_title),
 		funder_url: null,
@@ -361,7 +371,7 @@ function normalizeJob(item: ParsedItem, config: RssAdapterConfig): NormalizedJob
 		tags: splitTags(item.fields.categories),
 		region: null,
 		image_url: null,
-		job_type: 'full_time',
+		job_type: statedJobType(item.fields.job_type, splitTags(item.fields.categories)),
 		salary_min: null,
 		salary_max: null,
 		salary_period: null,

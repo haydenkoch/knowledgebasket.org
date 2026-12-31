@@ -30,6 +30,7 @@ import {
 	readSourceLinks,
 	runDedupeStrategies,
 	sourceChangeHash,
+	legacySourceChangeHash,
 	sourceItemKey
 } from './dedupe';
 import { adapterRegistry } from './registry';
@@ -611,6 +612,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	// Fingerprint each item as the source listed it, before AI enrichment, whose
 	// output varies between runs. Change detection compares these.
 	const sourceContentHashes = imaged.records.map((record) => sourceChangeHash(record));
+	const legacyContentHashes = imaged.records.map((record) => legacySourceChangeHash(record));
 
 	const aiEnriched = await executeStage(
 		stages,
@@ -715,6 +717,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		'dedupe',
 		async () =>
 			buildPreviewCandidates(source, sourceItems, flagged.records, sourceContentHashes, {
+				legacyContentHashes,
 				fieldProvenance: flagged.fieldProvenance,
 				urlRoles: flagged.urlRoles,
 				imageCandidates: flagged.imageCandidates,
@@ -817,7 +820,7 @@ async function buildPreviewCandidates(
 	parsedItems: ParsedItem[],
 	normalizedRecords: NormalizedRecord[],
 	sourceContentHashes: string[],
-	artifacts: Omit<CandidateArtifacts, 'records'>
+	artifacts: Omit<CandidateArtifacts, 'records'> & { legacyContentHashes: string[] }
 ): Promise<PreviewCandidate[]> {
 	const sourceLinks = await readSourceLinks(source.id, parsedItems);
 	const dedupeLookup: DedupeLookup = {
@@ -831,6 +834,7 @@ async function buildPreviewCandidates(
 		const parsedItem = parsedItems[index]!;
 		const fingerprint = contentFingerprint(normalizedData);
 		const sourceContentHash = sourceContentHashes[index] ?? fingerprint;
+		const legacyContentHash = artifacts.legacyContentHashes[index];
 		const key = compositeKey(normalizedData);
 		const dedupe = await runDedupeStrategies(
 			source.dedupeStrategies,
@@ -840,7 +844,8 @@ async function buildPreviewCandidates(
 			{
 				externalId: parsedItem.sourceItemId,
 				sourceItemUrl: parsedItem.sourceItemUrl,
-				sourceContentHash
+				sourceContentHash,
+				legacyContentHash
 			}
 		);
 
@@ -853,6 +858,7 @@ async function buildPreviewCandidates(
 			positionalId: parsedItem.positionalId,
 			contentFingerprint: fingerprint,
 			sourceContentHash,
+			legacyContentHash,
 			compositeKeyRaw: key.raw,
 			compositeKeyHash: key.hash,
 			dedupe,
@@ -923,7 +929,12 @@ async function upsertImportedCandidate(
 	candidate: PreviewCandidate
 ): Promise<CandidateWrite> {
 	const existing = await findOpenCandidate(source.id, candidate);
-	const sameVersion = existing?.sourceContentHash === candidate.sourceContentHash;
+	// A reviewer's question stands when only the reading of unknown values changed.
+	// A pending item is refreshed, so it drops the values the source never gave.
+	const sameVersion =
+		existing?.sourceContentHash === candidate.sourceContentHash ||
+		(existing?.status === 'needs_info' &&
+			existing.sourceContentHash === candidate.legacyContentHash);
 	const fillMissingFacts =
 		sameVersion &&
 		existing?.status === 'pending_review' &&
@@ -1101,7 +1112,10 @@ async function wasRejectedUnchanged(sourceId: string, candidate: PreviewCandidat
 	// Rows rejected before change detection have no source hash; their
 	// fingerprint still matches when the source has no AI enrichment.
 	const sameVersion = or(
-		eq(importedCandidates.sourceContentHash, candidate.sourceContentHash),
+		inArray(importedCandidates.sourceContentHash, [
+			candidate.sourceContentHash,
+			candidate.legacyContentHash ?? candidate.sourceContentHash
+		]),
 		and(
 			isNull(importedCandidates.sourceContentHash),
 			eq(importedCandidates.contentFingerprint, candidate.contentFingerprint)

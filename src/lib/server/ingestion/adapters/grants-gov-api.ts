@@ -5,7 +5,8 @@ import {
 	parseNumberLike,
 	selectSourceUrl,
 	sha256,
-	splitTags
+	splitTags,
+	statesRolling
 } from '../shared';
 import type {
 	AdapterConfig,
@@ -151,7 +152,14 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 					amount_max: parseNumberLike(fields.awardCeiling),
 					amount_description: readString(fields.estimatedFunding),
 					deadline: closeDate,
-					is_rolling: !closeDate,
+					// search2 has no rolling field, and a blank close date (usual on a
+					// forecast) means only that none is given.
+					is_rolling:
+						!closeDate &&
+						statesRolling(
+							[fields.closeDate, fields.closeDateExplanation],
+							[fields.synopsis, fields.description]
+						),
 					eligibility: readString(fields.eligibleApplicants),
 					funder_name: agency,
 					funder_url: normalizeUrl(readString(fields.agencyUrl)),

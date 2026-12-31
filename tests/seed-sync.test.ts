@@ -117,7 +117,7 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('syncSeedSources (database)', 
 			const before = await read(tx);
 			const dryRun = await syncSeedSources(tx, seed, history);
 			expect(await read(tx)).toEqual(before);
-			expect(dryRun.updates).toHaveLength(history.length);
+			expect(dryRun.updates).toHaveLength(new Set(history.map(({ slug }) => slug)).size);
 
 			const applied = await syncSeedSources(tx, seed, history, { apply: true });
 			expect(applied).toEqual(dryRun);
@@ -135,6 +135,22 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('syncSeedSources (database)', 
 			expect(again.updates).toEqual([]);
 			expect(again.unchanged).toHaveLength(seed.length);
 			expect(formatSeedSync(again, true)).toContain('Nothing to change.');
+		});
+	});
+
+	it('updates sources still on the settings from before the job type rules', async () => {
+		const changed = ['jobs-native-americans-in-philanthropy', 'jobs-tribal-college-journal'];
+		const seed = readSeed('coil-sources.json').filter(({ slug }) => changed.includes(slug!));
+		const previous = structuredClone(seed);
+		for (const { adapterConfig } of previous)
+			delete (adapterConfig as { fieldRules: Record<string, unknown> }).fieldRules.job_type;
+		await withNoSources(async (tx) => {
+			await upsertSeedSources(tx, previous);
+			const report = await syncSeedSources(tx, seed, readSeed('coil-sources.history.json'), {
+				apply: true
+			});
+			expect(report.handEdited).toEqual([]);
+			expect(slugs(report.updates)).toEqual(changed);
 		});
 	});
 

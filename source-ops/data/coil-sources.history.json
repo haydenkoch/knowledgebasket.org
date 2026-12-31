@@ -500,5 +500,114 @@
 		"enabled": false,
 		"autoApprove": false,
 		"reviewRequired": true
+	},
+	{
+		"name": "Native Americans in Philanthropy job board",
+		"slug": "jobs-native-americans-in-philanthropy",
+		"description": "Job board run by Native Americans in Philanthropy, with roles at Native-led nonprofits, foundations, tribal health centers and philanthropy organizations.",
+		"sourceUrl": "https://nativephilanthropy.org/job-board",
+		"homepageUrl": "https://nativephilanthropy.org",
+		"fetchUrl": "https://nativephilanthropy.org/job-board",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "nonprofit",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "div.jlOuter",
+			"fieldRules": {
+				"title": {
+					"selector": ".jobHeading h3",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a[href]",
+					"extract": "href"
+				},
+				"employer": {
+					"selector": ".jobCompany",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"location": {
+					"selector": ".jobCityListing",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"date": {
+					"selector": ".listedDate",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://nativephilanthropy.org",
+			"maxItems": 80
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Native Americans in Philanthropy",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. Every job is on one page. The page gives no closing date. robots.txt disallows only HubSpot preview paths.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Tribal College Journal job board",
+		"slug": "jobs-tribal-college-journal",
+		"description": "Jobs at tribal colleges and universities and other Native-serving institutions, including faculty, administration, student services and facilities roles.",
+		"sourceUrl": "https://jobs.tribalcollegejournal.org/jobs/",
+		"homepageUrl": "https://tribalcollegejournal.org",
+		"fetchUrl": "https://jobs.tribalcollegejournal.org/jobs/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "news_media",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": ".listing-item__jobs",
+			"fieldRules": {
+				"title": {
+					"selector": ".listing-item__title a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": ".listing-item__title a",
+					"extract": "href"
+				},
+				"description": {
+					"selector": ".listing-item__desc",
+					"extract": "text",
+					"transform": "strip_html"
+				},
+				"location": {
+					"selector": ".listing-item__info--item-location",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"employer": {
+					"selector": ".listing-item__info--item-company",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"date": {
+					"selector": ".listing-item__date",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://jobs.tribalcollegejournal.org",
+			"maxItems": 120,
+			"pagination": {
+				"url_template": "https://jobs.tribalcollegejournal.org/jobs/?&page={page}",
+				"max_pages": 5
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Tribal College Journal",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. About 80 open jobs, 20 to a page. The site refuses generic browser user agents but serves this importer's. A few posts come from mainstream universities, so screen relevance. Closing dates are only on each job's own page and are not read. robots.txt disallows only /files/files/, /download/ and /application-redirect/.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
 	}
 ]

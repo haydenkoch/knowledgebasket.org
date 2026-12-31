@@ -214,6 +214,35 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (data
 		}
 	});
 
+	it('still knows a grant imported when a missing deadline was stored as rolling', async () => {
+		const source = await insertFundingSource('legacy-rolling');
+		feeds.set(source.fetchUrl, [{ ...grant('r', 'No closing date.'), deadline: null }]);
+		await pipeline.ingestSource(source.id);
+		const [created] = await candidatesOf(source.id);
+		await approveCandidate(created!.id, null);
+
+		// What the import before this one stored for the same listing.
+		const { sourceChangeHash } = await import('../src/lib/server/ingestion/dedupe');
+		const [{ data } = { data: null }] = await database
+			.select({ data: schema.importedCandidates.normalizedData })
+			.from(schema.importedCandidates)
+			.where(eq(schema.importedCandidates.id, created!.id));
+		expect(data).toMatchObject({ is_rolling: false });
+		await database
+			.update(schema.sourceRecordLinks)
+			.set({
+				contentHash: sourceChangeHash({
+					...(data as Parameters<typeof sourceChangeHash>[0]),
+					is_rolling: true
+				} as Parameters<typeof sourceChangeHash>[0])
+			})
+			.where(eq(schema.sourceRecordLinks.sourceId, source.id));
+
+		const again = await pipeline.ingestSource(source.id);
+		expect(again.candidatesCreated).toBe(0);
+		expect(await candidatesOf(source.id)).toHaveLength(1);
+	});
+
 	it('queues a changed item as an update and leaves unchanged or rejected versions alone', async () => {
 		const source = await insertFundingSource('lifecycle');
 		feeds.set(source.fetchUrl, [grant('a', 'First description.')]);

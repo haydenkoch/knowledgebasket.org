@@ -99,9 +99,10 @@ Run individual sources from their admin pages. Run a due pass from `/admin/sourc
 Recommended launch habit:
 
 1. Seed the starter sources.
-2. Manually test each source in `/admin/sources/[id]`.
-3. Enable only the sources that meet the activation bar.
-4. Add the cron trigger when ready to start scheduled imports. Check `/admin/sources/health` after the first runs.
+2. If the database was seeded before, bring its sources up to the current seed file. Seeding alone does not change them. Run `pnpm db:seed:sources --sync` and read the list. Then run `pnpm db:seed:sources --sync --apply` to write it. Review anything it skipped in the admin. See [source operations](SOURCE_OPS_HANDOFF.md#update-sources-that-are-already-seeded).
+3. Manually test each source in `/admin/sources/[id]`.
+4. Enable only the sources that meet the activation bar.
+5. Add the cron trigger when ready to start scheduled imports. Check `/admin/sources/health` after the first runs.
 
 ## Publishing and source changes
 

@@ -143,6 +143,24 @@ Sources that need setup first:
 - `jobs-usajobs-indian-country-agencies` needs `USAJOBS_API_KEY` and `USAJOBS_USER_AGENT` (the email registered with the key).
 - Two active sources cannot share a source URL or a fetch URL. When two sources query the same API endpoint, put the endpoint in `adapterConfig.fetchUrl` on the second one, as `funding-grants-gov-indian-health-service` does.
 
+### Update sources that are already seeded
+
+```bash
+pnpm db:seed:sources --sync           # list the changes, write nothing
+pnpm db:seed:sources --sync --apply   # write them
+```
+
+This brings seeded sources up to the seed file. It matches by slug and writes everything in one transaction. A second run finds nothing to change.
+
+- It changes only the ingestion method, adapter type and config, source URL, fetch URL, cadence and steward notes. A new cadence also moves the next check. Everything else stays, including the enabled switch, status, health, holds, publishing choice and run history.
+- A source the seed file marks manual becomes manual and is no longer fetched on a schedule. The list says when it is enabled.
+- Sources edited by hand are skipped. The database does not record who changed a source, so the command compares values. If any of the settings above holds a value that no version of the seed file had, the whole source is left alone and listed.
+- It also skips deprecated and disabled sources, and any source whose new URL another active source uses.
+- Slugs found only in the seed file or only in the database are listed, not changed.
+- Values that look like credentials print as `[hidden]`.
+
+Earlier versions of changed entries are in `source-ops/data/coil-sources.history.json`. Before you change an entry in `coil-sources.json`, add a copy of the current one there. Without it, databases with the old values are treated as edited by hand and skipped.
+
 ### Test a single source manually
 
 Use `/admin/sources/[id]` and run `Test source`.

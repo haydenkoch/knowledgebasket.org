@@ -3,9 +3,11 @@
 Schema changes reach deployed databases only through committed SQL migrations in `drizzle/`.
 Nothing diffs the live database against the schema code at deploy time.
 
-Production moved to Neon on 11 December 2026. Railway still hosts the web service,
-Meilisearch and MinIO. The former Railway Postgres database is reserved for rollback.
-Do not target it for routine migrations or assume it contains writes made since cutover.
+Production moved to Neon on 11 December 2026; the web service reaches it through the pooled
+`DATABASE_URL`. Railway still hosts the web service, Meilisearch and MinIO. The former Railway
+Postgres database is reserved for rollback. Do not target it for routine migrations or assume
+it contains writes made since cutover. Deploying, verifying and rolling back are covered in the
+[release and rollback runbook](RELEASE_AND_ROLLBACK.md).
 
 ## Rules
 

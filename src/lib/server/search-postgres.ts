@@ -344,7 +344,7 @@ export async function searchContent(
 	);
 	// Fold each row once, however many words are tested against it.
 	const folded = sql`folded.text`;
-	const matches = words.length
+	const textMatches = words.length
 		? sql`exists (select 1 from (${text}) folded where ${sql.join(
 				readings.map(
 					(reading) =>
@@ -363,9 +363,21 @@ export async function searchContent(
 	);
 	// Staff look for listings in any state. Only a checked moderator or admin gets this surface.
 	const staff = request.surface === 'admin';
+	// These public suggestions describe listing metadata that may never appear in the text.
+	const phrase = words.map(([word]) => word).join(' ');
+	const suggestedMatch = staff
+		? undefined
+		: scope === 'funding' && (phrase === 'grant deadline' || phrase === 'grant deadlines')
+			? and(
+					sql`concat_ws(' ', ${funding.fundingType}, ${funding.fundingTypes}, ${funding.title}) ~* '[[:<:]]grants?[[:>:]]'`,
+					sql`${deadlineCutoffSql(funding.deadline)} > now()`
+				)
+			: scope === 'jobs' && phrase === 'tribal employment'
+				? sql`concat_ws(' ', ${jobs.employerName}, ${jobs.sector}, ${jobs.sectors}) ~* '[[:<:]](tribal|tribes?|nation|pueblo|rancheria)[[:>:]]'`
+				: undefined;
 	const base = and(
 		staff ? undefined : visible,
-		matches,
+		or(textMatches, suggestedMatch),
 		request.dateFrom ? sql`${siteDay(date)} >= ${request.dateFrom}::date` : undefined,
 		request.dateTo ? sql`${siteDay(date)} <= ${request.dateTo}::date` : undefined
 	);
@@ -392,13 +404,14 @@ export async function searchContent(
 			: request.sort === 'date'
 				? scope === 'funding'
 					? sql`case when ${deadlineCutoffSql(funding.deadline)} > now() then ${funding.deadline} else null end asc nulls last`
-					: sql`${date} asc nulls last`
+					: scope === 'toolbox'
+						? sql`${date} desc nulls last`
+						: sql`${date} asc nulls last`
 				: desc(table.updatedAt);
 	// The whole query as the title, then at its start, then inside it; after that, the more
 	// of the words the title has, in any order, the higher it ranks.
-	const phrase = words.map(([word]) => word).join(' ');
 	const foldedTitle = sql`' ' || btrim(regexp_replace(${fold(title)}, ' +', ' ', 'g'))`;
-	const rank = words.length
+	const titleRank = words.length
 		? sql`case when ${foldedTitle} = ${' ' + phrase} then 0
 			when strpos(${foldedTitle}, ${' ' + phrase}) = 1 then 1
 			when strpos(${foldedTitle}, ${phrase}) > 0 then 2
@@ -407,6 +420,11 @@ export async function searchContent(
 				sql` + `
 			)}) end`
 		: sql`0`;
+
+	const rank =
+		suggestedMatch && textMatches
+			? sql`case when ${textMatches} then ${titleRank} else ${4 + words.length} end`
+			: titleRank;
 
 	const grouped = request.scope === 'all';
 	const page = pageItems(

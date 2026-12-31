@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '$lib/server/db';
-import { events, funding, jobs } from '$lib/server/db/schema';
+import { events, funding, jobs, toolboxResources } from '$lib/server/db/schema';
 import { loadBrowse } from '$lib/server/browse';
 import { queryFundingForHomepage } from '$lib/server/funding';
 import { runUnifiedSearch } from '$lib/server/search-service';
@@ -62,6 +62,128 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('PostgreSQL search', () => {
 				inArray(
 					jobs.id,
 					inserted.map((x) => x.id)
+				)
+			);
+		}
+	});
+
+	it('matches suggested searches against deadlines and employers', async () => {
+		const key = crypto.randomUUID();
+		const grant = await db
+			.insert(funding)
+			.values({
+				title: 'Community Arts Award',
+				slug: key,
+				status: 'published',
+				fundingType: 'Grant',
+				deadline: new Date('2031-03-01T12:00:00Z')
+			})
+			.returning({ id: funding.id });
+		const roles = await db
+			.insert(jobs)
+			.values([
+				{
+					title: 'Water Resources Technician',
+					slug: key + '-tribal',
+					employerName: 'Example Tribe',
+					status: 'published'
+				},
+				{
+					title: 'Water Resources Assistant',
+					slug: key + '-city',
+					employerName: 'Example City',
+					status: 'published'
+				}
+			])
+			.returning({ id: jobs.id });
+		const search = async (q: string, scope: 'all' | 'jobs' | 'funding' = 'all') =>
+			(
+				await runUnifiedSearch({
+					surface: 'global',
+					scope,
+					q,
+					page: 1,
+					limit: 20,
+					sort: 'relevance',
+					filters: {}
+				})
+			).results
+				.filter((result) => result.slug?.startsWith(key))
+				.map((result) => result.title);
+		try {
+			const titles = {
+				grants: await search('grant deadlines'),
+				fundingSuggestion: await search('grant deadline', 'funding'),
+				jobs: await search('tribal employment'),
+				exact: await search('water technician', 'jobs')
+			};
+			expect(titles).toEqual({
+				grants: ['Community Arts Award'],
+				fundingSuggestion: ['Community Arts Award'],
+				jobs: ['Water Resources Technician'],
+				exact: ['Water Resources Technician']
+			});
+			await db
+				.update(jobs)
+				.set({ title: 'Tribal Employment Handbook Editor' })
+				.where(eq(jobs.id, roles[1].id));
+			expect(await search('tribal employment')).toEqual([
+				'Tribal Employment Handbook Editor',
+				'Water Resources Technician'
+			]);
+		} finally {
+			await db.delete(funding).where(eq(funding.id, grant[0].id));
+			await db.delete(jobs).where(
+				inArray(
+					jobs.id,
+					roles.map((row) => row.id)
+				)
+			);
+		}
+	});
+
+	it('sorts Toolbox publication dates newest first', async () => {
+		const key = crypto.randomUUID();
+		const rows = await db
+			.insert(toolboxResources)
+			.values([
+				{
+					title: key + ' Older',
+					resourceType: 'resource',
+					slug: key + '-older',
+					publishDate: new Date('2024-01-01'),
+					status: 'published'
+				},
+				{
+					title: key + ' Newer',
+					resourceType: 'resource',
+					slug: key + '-newer',
+					publishedAt: new Date('2025-01-01'),
+					status: 'published'
+				},
+				{
+					title: key + ' Undated',
+					resourceType: 'resource',
+					slug: key + '-undated',
+					status: 'published'
+				}
+			])
+			.returning({ id: toolboxResources.id });
+		try {
+			const result = await loadBrowse(
+				new URL('https://kb.example.test/toolbox?q=' + key + '&sort=date'),
+				'toolbox'
+			);
+			expect(result.search.results.map((item) => item.fields.slug)).toEqual([
+				key + '-newer',
+				key + '-older',
+				key + '-undated'
+			]);
+		} finally {
+			await db.delete(toolboxResources).where(
+				inArray(
+					toolboxResources.id,
+					rows.map((row) => row.id)
 				)
 			);
 		}

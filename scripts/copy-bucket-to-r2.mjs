@@ -211,10 +211,13 @@ const SECRET_VALUES = SECRET_NAMES.filter((name) => env[name]).flatMap((name) =>
 	}
 });
 
-function describeError(error) {
-	let message = `${error?.name ?? 'Error'}: ${error?.message ?? error}`;
+function redactSecrets(message) {
 	for (const value of SECRET_VALUES) message = message.replaceAll(value, '<redacted>');
 	return message;
+}
+
+function describeError(error) {
+	return redactSecrets(`${error?.name ?? 'Error'}: ${error?.message ?? error}`);
 }
 
 function contentTypeFor(filePath) {
@@ -285,12 +288,15 @@ async function buildInventory() {
 async function readLinkedKeys() {
 	const sql = postgres(env.DATABASE_URL, { max: 1, onnotice: () => {} });
 	try {
-		return await sql.begin('read only', async (tx) => ({
-			copied: toOldSite
-				? await readPublishedKeys(tx, isPolicyHost)
-				: await readStoredKeys(tx, isStorageHost),
-			referenced: toOldSite ? await readStoredKeys(tx, isStorageHost) : null
-		}));
+		return await sql.begin('read only', async (tx) => {
+			const unsupportedAddresses = new Set();
+			const stored = await readStoredKeys(tx, isStorageHost, undefined, unsupportedAddresses);
+			return {
+				copied: toOldSite ? await readPublishedKeys(tx, isPolicyHost) : stored,
+				referenced: toOldSite ? stored : null,
+				unsupportedAddresses
+			};
+		});
 	} finally {
 		await sql.end({ timeout: 5 });
 	}
@@ -470,7 +476,12 @@ async function main() {
 	let inventory = sourceInventory;
 	let unexplained = [];
 	if (!includeUnlinked) {
-		const { copied, referenced } = await readLinkedKeys();
+		const { copied, referenced, unsupportedAddresses } = await readLinkedKeys();
+		for (const address of unsupportedAddresses) {
+			console.warn(
+				`warning: stored media outside /uploads/, /kb-uploads/ or /resources/: ${redactSecrets(address)}`
+			);
+		}
 		const { linked, unlinked, missing, destinationOnly } = partitionInventory(
 			sourceInventory,
 			copied,

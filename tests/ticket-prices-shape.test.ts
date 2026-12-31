@@ -17,6 +17,17 @@ it('ticket prices are saved only in the shape pages can show', () => {
 	expect(parse(JSON.stringify(tiers))).toEqual(tiers);
 	expect(getEventPricingSummary({ pricingTiers: tiers }).maxPrice).toBe(20);
 	expect(parse('')).toEqual([]);
-	for (const bad of ['5', '{}', '[null]', '[{}]', '["$5"]', '[{"label":"A","price":"5"}]', '[{'])
+	expect(parse('[{"label":"General","price":"1,250.50"}]')).toEqual([
+		{ label: 'General', price: 1250.5 }
+	]);
+	for (const bad of [
+		'5',
+		'{}',
+		'[null]',
+		'[{}]',
+		'["$5"]',
+		'[{"label":"A","price":"$5–$10"}]',
+		'[{'
+	])
 		expect(parse(bad), bad).toBeNull();
 });

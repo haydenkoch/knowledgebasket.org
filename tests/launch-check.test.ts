@@ -36,7 +36,7 @@ function dataJson(...items: Record<string, unknown>[]) {
 	return JSON.stringify({ type: 'data', nodes: [{ type: 'data', data: pool, uses: {} }] });
 }
 
-const patterns = defaultPrivacyPatterns([/REHEARSAL-[0-9]+/]);
+const patterns = defaultPrivacyPatterns(['REHEARSAL-[42]']);
 const failing = (hits: { severity: string; pattern: string }[]) =>
 	hits.filter((h) => h.severity === 'fail').map((h) => h.pattern);
 
@@ -49,15 +49,13 @@ describe('launch check argument parsing', () => {
 				'/events/x',
 				'--hidden=/jobs/y',
 				'--forbid',
-				'a+b',
-				'--insecure'
+				'a+b'
 			],
 			{}
 		);
 		expect(options.baseUrl).toBe(base);
 		expect(options.hidden).toEqual(['/events/x', '/jobs/y']);
-		expect(options.forbid[0].source).toBe('a+b');
-		expect(options.insecure).toBe(true);
+		expect(options.forbid).toEqual(['a+b']);
 		expect(options.search).toEqual(['grant']);
 		expect(options.maxPages).toBe(400);
 		expect(options.concurrency).toBe(4);
@@ -78,7 +76,8 @@ describe('launch check argument parsing', () => {
 		[[base, '--max-pages', '0']],
 		[[base, '--bogus']],
 		[[base, '--hidden', 'events/x']],
-		[[base, '--forbid', '(']]
+		[[base, '--forbid', '']],
+		[[base, '--insecure']]
 	])('rejects %j as a usage error', (argv) => {
 		expect(() => parseArgs(argv, {})).toThrow(UsageError);
 	});
@@ -190,13 +189,13 @@ describe('privacy scan', () => {
 		]);
 	});
 
-	it('applies --forbid patterns and reports emails as warnings', () => {
+	it('matches literal --forbid values and reports emails as warnings', () => {
 		const hits = scanPrivacy(
-			'<p>REHEARSAL-42 write to hello@site.test, see logo@2x.png</p>',
+			'<p>REHEARSAL-4 REHEARSAL-[42] write to hello@site.test, see logo@2x.png</p>',
 			`${base}/about`,
 			patterns
 		);
-		expect(failing(hits)).toEqual(['forbid:REHEARSAL-[0-9]+']);
+		expect(failing(hits)).toEqual(['forbid:1']);
 		const emails = hits.filter((h) => h.severity === 'warn');
 		expect(emails.map((h) => h.sample)).toEqual(['he***@s***.test']);
 	});

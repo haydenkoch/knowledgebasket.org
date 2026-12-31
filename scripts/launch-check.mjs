@@ -18,19 +18,20 @@ import { pathToFileURL } from 'node:url';
 
 export const USAGE = `Usage: node scripts/launch-check.mjs <base-url> [options]
 
-  --insecure                 accept a self-signed TLS certificate (local rehearsal only)
   --expect-platform <p>      cloudflare | any (default any)
   --max-pages <n>            pages to crawl (default 400)
   --concurrency <n>          parallel requests (default 4)
   --timeout-ms <n>           per-request timeout (default 15000)
-  --forbid <regex>           extra privacy pattern; repeatable
+  --forbid <text>            literal text to flag; repeatable
   --hidden <path>            path that must stay hidden (404 or login); repeatable
   --search <term>            term that must return a result; repeatable (default: grant)
   --pdf <path>               PDF to range-test (default: first PDF link found)
   --old-link <path>          legacy path that must redirect to /uploads/ and load; repeatable
   --json <file>              also write results as JSON
 
-Environment fallbacks: LAUNCH_CHECK_BASE_URL, LAUNCH_CHECK_INSECURE=1,
+For local TLS, set NODE_EXTRA_CA_CERTS to the trusted development CA file.
+
+Environment fallbacks: LAUNCH_CHECK_BASE_URL,
 LAUNCH_CHECK_EXPECT_PLATFORM, LAUNCH_CHECK_MAX_PAGES, LAUNCH_CHECK_CONCURRENCY,
 LAUNCH_CHECK_TIMEOUT_MS, LAUNCH_CHECK_JSON.`;
 
@@ -64,7 +65,6 @@ function positiveInt(value, flag) {
 export function parseArgs(argv, env = {}) {
 	const options = {
 		baseUrl: env.LAUNCH_CHECK_BASE_URL || '',
-		insecure: env.LAUNCH_CHECK_INSECURE === '1' || env.LAUNCH_CHECK_INSECURE === 'true',
 		expectPlatform: env.LAUNCH_CHECK_EXPECT_PLATFORM || 'any',
 		maxPages: env.LAUNCH_CHECK_MAX_PAGES
 			? positiveInt(env.LAUNCH_CHECK_MAX_PAGES, 'max pages')
@@ -102,9 +102,6 @@ export function parseArgs(argv, env = {}) {
 			case '-h':
 				options.help = true;
 				break;
-			case '--insecure':
-				options.insecure = true;
-				break;
 			case '--expect-platform':
 				options.expectPlatform = value();
 				break;
@@ -118,12 +115,9 @@ export function parseArgs(argv, env = {}) {
 				options.timeoutMs = positiveInt(value(), arg);
 				break;
 			case '--forbid': {
-				const source = value();
-				try {
-					options.forbid.push(new RegExp(source));
-				} catch {
-					throw new UsageError(`--forbid is not a valid regex: ${source}`);
-				}
+				const literal = value();
+				if (!literal) throw new UsageError('--forbid needs nonempty text');
+				options.forbid.push(literal);
 				break;
 			}
 			case '--hidden':
@@ -288,7 +282,7 @@ export function defaultPrivacyPatterns(forbid = []) {
 			exemptCoils: []
 		})),
 		// Rehearsal markers and other values that must not be on the site at all.
-		...forbid.map((regex) => ({ name: `forbid:${regex.source}`, regex }))
+		...forbid.map((literal, index) => ({ name: `forbid:${index + 1}`, literal }))
 	];
 }
 
@@ -424,17 +418,20 @@ export function scanPrivacy(body, url, patterns) {
 		severity: 'fail',
 		fingerprint: fingerprint(value)
 	}));
-	for (const pattern of patterns.filter((p) => p.regex)) {
-		const re = new RegExp(pattern.regex.source, pattern.regex.flags.replace('g', '') + 'g');
-		for (const match of body.matchAll(re)) {
+	for (const pattern of patterns.filter((p) => p.literal)) {
+		const literal = pattern.literal;
+		for (
+			let index = body.indexOf(literal);
+			index !== -1;
+			index = body.indexOf(literal, index + literal.length)
+		) {
 			hits.push({
 				url,
 				pattern: pattern.name,
-				sample: maskSample(match[0]),
+				sample: maskSample(literal),
 				severity: 'fail',
-				fingerprint: fingerprint(match[0])
+				fingerprint: fingerprint(literal)
 			});
-			if (!match[0]) break;
 		}
 	}
 	for (const match of body.matchAll(EMAIL)) {
@@ -662,13 +659,6 @@ async function main(argv = process.argv.slice(2)) {
 		console.log(USAGE);
 		return 0;
 	}
-	if (options.insecure) {
-		// Node's fetch exposes no per-request TLS option without the undici package, so this
-		// process alone skips certificate checks. Never use it against staging or production.
-		process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-		console.warn('WARNING: --insecure: TLS certificates are not checked in this run.');
-	}
-
 	const startedAt = performance.now();
 	const base = options.baseUrl;
 	const results = [];
@@ -918,7 +908,7 @@ async function main(argv = process.argv.slice(2)) {
 		);
 		if (options.forbid.length) {
 			report(
-				'privacy --forbid patterns',
+				'privacy --forbid values',
 				forbidden.length ? 'FAIL' : 'PASS',
 				forbidden.length ? `${forbidden.length} hits: ${show(forbidden)}` : 'none'
 			);
@@ -1263,7 +1253,6 @@ async function main(argv = process.argv.slice(2)) {
 						path,
 						method: 'GET',
 						headers: { 'user-agent': 'kb-launch-check' },
-						rejectUnauthorized: !options.insecure,
 						timeout: options.timeoutMs
 					},
 					(res) => {

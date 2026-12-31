@@ -102,4 +102,38 @@ describe('url safety helpers', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(lookup).toHaveBeenLastCalledWith('second-hop.example.org', expect.anything());
 	});
+
+	// Stripped, WordPress sends the request back to the address with the slash until the hops run out.
+	it('requests an address with its final slash, on the first request and after a redirect', async () => {
+		lookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
+		const fetchMock = vi.fn(async (url: string) =>
+			url.endsWith('/')
+				? new Response('page')
+				: new Response(null, { status: 301, headers: { location: `${url}/` } })
+		);
+		for (const [url, requests] of [
+			['https://tribe.example.org/jobs/', 1],
+			['https://tribe.example.org/jobs', 2]
+		] as const) {
+			fetchMock.mockClear();
+			const response = await fetchSafeOutboundResource(fetchMock as never, url);
+			expect(await response.text()).toBe('page');
+			expect(fetchMock).toHaveBeenCalledTimes(requests);
+		}
+		expect(normalizePublicHttpUrl('https://tribe.example.org/jobs/')).toBe(
+			'https://tribe.example.org/jobs'
+		);
+	});
+
+	it('still refuses a redirect to a private address that ends in a slash', async () => {
+		lookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(null, { status: 301, headers: { location: 'http://10.0.0.5/jobs/' } })
+		);
+		await expect(
+			fetchSafeOutboundResource(fetchMock as never, 'https://tribe.example.org/jobs/')
+		).rejects.toThrow('public http or https URL');
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
 });

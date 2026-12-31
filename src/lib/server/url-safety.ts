@@ -103,13 +103,13 @@ export function normalizePublicHttpUrl(value: string | null | undefined): string
  *   there; treat this check as best effort outside Workers.
  */
 export async function assertSafeOutboundUrl(value: string | null | undefined): Promise<string> {
-	const normalized = normalizePublicHttpUrl(value);
-	if (!normalized) {
+	const parsed = parseHttpUrl(value);
+	if (!parsed || !normalizePublicHttpUrl(value)) {
 		throw new Error('URL must be a public http or https URL.');
 	}
-
-	const parsed = new URL(normalized);
-	if (isIP(parsed.hostname.replace(/^\[(.*)\]$/, '$1'))) return normalized;
+	// Request the address as given: a site that adds the final slash would redirect a stripped one forever.
+	const requested = parsed.toString();
+	if (isIP(parsed.hostname.replace(/^\[(.*)\]$/, '$1'))) return requested;
 
 	let records: Array<{ address: string; family: number }>;
 	try {
@@ -131,7 +131,7 @@ export async function assertSafeOutboundUrl(value: string | null | undefined): P
 		throw new Error('URL must not resolve to a private or local address.');
 	}
 
-	return normalized;
+	return requested;
 }
 
 // Another origin gets only these fixed headers, never anything set for the first one: any header

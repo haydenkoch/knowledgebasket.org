@@ -272,6 +272,31 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('ingestion run accounting (dat
 		expect(await skipped()).toBe(0);
 	});
 
+	it('keeps a feed event whose only date is when it was posted', async () => {
+		const source = await insertSource('posted', {
+			adapterType: 'rss_generic',
+			adapterConfig: { fieldMap: { event_date: 'event_date' } },
+			coils: ['events']
+		});
+		const event = (id: string, date = '') =>
+			`<item><title>${tag} ${id}</title><guid>${id}</guid><link>https://funder.example.invalid/${tag}/${id}</link><pubDate>Wed, 01 Jan 2020 10:00:00 GMT</pubDate>${date}</item>`;
+		bodies.set(
+			source.fetchUrl,
+			`<rss version="2.0"><channel><title>Example</title>${event('posted')}${event('dated', '<event_date>2020-02-01</event_date>')}</channel></rss>`
+		);
+		await pipeline.ingestSource(source.id);
+		const saved = await database
+			.select({ sourceItemId: schema.importedCandidates.sourceItemId })
+			.from(schema.importedCandidates)
+			.where(eq(schema.importedCandidates.sourceId, source.id));
+		expect(saved.map((row) => row.sourceItemId)).toEqual(['posted']);
+		const [run] = await database
+			.select({ metrics: schema.sourceRuns.metrics })
+			.from(schema.sourceRuns)
+			.where(eq(schema.sourceRuns.sourceId, source.id));
+		expect(run!.metrics).toMatchObject({ endedEventsSkipped: 1 });
+	});
+
 	it('spends no AI allowance on an event that will be skipped', async () => {
 		const source = await insertSource('ended-ai', {
 			adapterType: 'ical_generic',

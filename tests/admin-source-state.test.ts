@@ -160,6 +160,28 @@ it('shows a run and its page request as one check', () => {
 	]);
 });
 
+it('counts events that were already over apart from new ones', () => {
+	const run = {
+		id: 'run',
+		status: 'completed',
+		trigger: 'scheduler',
+		startedAt: new Date('2026-12-01T10:00:00Z'),
+		durationMs: 2000,
+		itemsFetched: 40,
+		itemsNew: 40,
+		itemsUpdated: 0,
+		itemsDuplicate: 0,
+		itemsFailed: 0,
+		candidatesCreated: 28,
+		autoApprovedCount: 0,
+		warnings: [],
+		errors: []
+	};
+	const read = (metrics: object) => sourceChecks([{ ...run, metrics }], [], ['events'])[0].read;
+	expect(read({ endedEventsSkipped: 12 })).toMatch(/: 28 new, 12 already over\.$/);
+	expect(read({})).toMatch(/: 40 new\.$/);
+});
+
 describe('source settings', () => {
 	const post = (form: Record<string, string>) => {
 		const body = new FormData();

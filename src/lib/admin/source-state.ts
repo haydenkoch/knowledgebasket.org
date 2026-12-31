@@ -237,6 +237,7 @@ type Run = {
 	autoApprovedCount: number;
 	warnings: unknown;
 	errors: unknown;
+	metrics?: unknown;
 	stages?: unknown;
 };
 type FetchLog = {
@@ -274,8 +275,10 @@ export const countList = (counts: [number, string][]) =>
 
 function readText(run: Run) {
 	if (!run.itemsFetched) return;
+	const { endedEventsSkipped: over = 0 } = (run.metrics ?? {}) as { endedEventsSkipped?: number };
 	const parts = countList([
-		[run.itemsNew, 'new'],
+		[run.itemsNew - over, 'new'],
+		[over, 'already over'],
 		[run.itemsUpdated, 'changed'],
 		[run.itemsDuplicate, 'already listed'],
 		[run.itemsFailed, 'could not be read']

@@ -662,7 +662,8 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 			// Skipped events are not saved, so they would use up the allowance on every run.
 			imaged.records.forEach((record, index) => {
 				const key = enrichmentKey(sourceItems[index]!, sourceContentHashes[index]!);
-				if (eventHasEnded(record) && !previous.has(key)) previous.set(key, null);
+				if (isPastEvent(record, sourceItems[index]!.fields) && !previous.has(key))
+					previous.set(key, null);
 			});
 			const enriched = await applyAiEnrichment(
 				source,
@@ -812,6 +813,21 @@ export function eventHasEnded(record: NormalizedRecord, now = new Date()): boole
 	const last = end > start ? end : start;
 	const { year, month, day } = zonedParts(last, dateOnly ? 'UTC' : timeZone);
 	return zonedTime(year, month, day + 1, 0, timeZone) <= now;
+}
+
+/**
+ * An ended event to leave out of the queue. A feed item with no event date takes the day it was
+ * posted, which is always past and says nothing about when the event is. A date from the detail
+ * page is an all-day one, so it counts even when it is the same day.
+ */
+function isPastEvent(record: NormalizedRecord, fields: Record<string, unknown>) {
+	if (record.coil !== 'events') return false;
+	const onlyPostDate =
+		!fields.start_date &&
+		!fields.event_date &&
+		record.start_date === fields.published_at &&
+		!record.is_all_day;
+	return !onlyPostDate && eventHasEnded(record);
 }
 
 /**
@@ -1068,7 +1084,10 @@ async function upsertImportedCandidate(
 		return { id: null, outcome: 'skipped' };
 	}
 
-	if (candidate.dedupe.result === 'new' && eventHasEnded(candidate.normalizedData)) {
+	if (
+		candidate.dedupe.result === 'new' &&
+		isPastEvent(candidate.normalizedData, candidate.rawData)
+	) {
 		return { id: null, outcome: 'ended' };
 	}
 

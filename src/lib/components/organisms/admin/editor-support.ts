@@ -236,7 +236,9 @@ export function cleanPaste(html: string): string {
 	const trimmed = () => line.replace(/^(\s|<br>)+|(\s|<br>)+$/g, '');
 	const flush = (tag: string, depth = 1) => {
 		const text = trimmed();
-		if (text.replace(/<[^>]*>/g, '').trim()) blocks.push({ tag, html: text, depth });
+		// Kept only with something to read outside its tags. Text and addresses are escaped, so
+		// every ">" here closes a tag.
+		if (/(^|>)\s*[^\s<]/.test(text)) blocks.push({ tag, html: text, depth });
 		line = '';
 	};
 	const isBlock =

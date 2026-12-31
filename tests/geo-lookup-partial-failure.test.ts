@@ -17,9 +17,9 @@ async function lookup(
 	photon: (signal?: AbortSignal | null) => Promise<Response> = refused
 ) {
 	vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
-		const url = String(input);
-		if (url.startsWith('https://photon.komoot.io')) return photon(init?.signal);
-		if (url.includes('geocoding.geo.census.gov')) {
+		const { hostname } = new URL(input);
+		if (hostname === 'photon.komoot.io') return photon(init?.signal);
+		if (hostname === 'geocoding.geo.census.gov') {
 			return Response.json({
 				result: {
 					addressMatches: [

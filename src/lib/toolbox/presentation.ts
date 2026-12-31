@@ -56,18 +56,23 @@ export function formatToolboxLabel(value: string | null | undefined): string | n
 		.join('');
 }
 
+/** The domain itself or one of its subdomains, not a name that only contains it. */
+function isOn(hostname: string, domain: string): boolean {
+	return hostname === domain || hostname.endsWith(`.${domain}`);
+}
+
 export function getToolboxProvider(url: string | null | undefined): ToolboxProvider {
 	if (!url) return null;
 
 	try {
-		const hostname = new URL(url).hostname.replace(/^www\./i, '').toLowerCase();
-		if (hostname.includes('pbs.org')) return 'pbs';
-		if (hostname.includes('youtube.com') || hostname.includes('youtu.be')) return 'youtube';
-		if (hostname.includes('vimeo.com')) return 'vimeo';
-		if (hostname.includes('podcasts.apple.com')) return 'apple-podcasts';
-		if (hostname.includes('storymaps.arcgis.com') || hostname.includes('arcgis.com'))
-			return 'arcgis';
-		if (hostname.includes('stanford.edu')) return 'stanford';
+		// A full name may end in a dot: "pbs.org." is the same host.
+		const hostname = new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+		if (isOn(hostname, 'pbs.org')) return 'pbs';
+		if (isOn(hostname, 'youtube.com') || isOn(hostname, 'youtu.be')) return 'youtube';
+		if (isOn(hostname, 'vimeo.com')) return 'vimeo';
+		if (isOn(hostname, 'podcasts.apple.com')) return 'apple-podcasts';
+		if (isOn(hostname, 'arcgis.com')) return 'arcgis';
+		if (isOn(hostname, 'stanford.edu')) return 'stanford';
 		return 'generic';
 	} catch {
 		return null;

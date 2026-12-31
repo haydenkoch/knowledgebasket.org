@@ -543,13 +543,22 @@ const NEGATED_ROLLING =
  * Whether the source says applications have no closing date. `labels` are its
  * deadline field and categories, where one word is enough. In a title or
  * description, "ongoing support" says nothing about applying, so it takes a phrase.
+ * A deadline extracted from a sentence uses the same stricter reading.
  */
-export function statesRolling(labels: unknown[], prose: unknown[] = []): boolean {
+export function statesRolling(
+	labels: unknown[],
+	prose: unknown[] = [],
+	deadlineProse?: unknown
+): boolean {
 	const has = (values: unknown[], pattern: RegExp) =>
 		values.some(
 			(value) =>
 				typeof value === 'string' &&
 				value.split(/[.!?;\n]/).some((clause) => pattern.test(clause.replace(NEGATED_ROLLING, '')))
 		);
-	return has(labels, ROLLING_LABEL) || has(prose, ROLLING_PROSE);
+	return (
+		has(labels, ROLLING_LABEL) ||
+		has([...prose, deadlineProse], ROLLING_PROSE) ||
+		has([deadlineProse], /\bongoing until (?:all )?funds (?:are )?(?:expended|exhausted)\b/i)
+	);
 }

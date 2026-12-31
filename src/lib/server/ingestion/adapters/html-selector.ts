@@ -211,7 +211,10 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 
 /** The items on one page, with any values the page keeps in its own data script. */
 function extractPageItems(html: string, config: HtmlSelectorConfig): ParsedItem[] {
-	const isFeed = /^\s*(?:<\?xml\b|<rss\b)/i.test(html);
+	const start = html.trimStart();
+	const root = start.replace(/^(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->)\s*)+/, '');
+	const isFeed =
+		/^(?:<\?xml\b|<rss\b)/i.test(start) && !/^(?:<!doctype\s+html\b|<html\b)/i.test(root);
 	const $ = load(
 		isFeed
 			? html
@@ -281,7 +284,10 @@ function extractItem($: CheerioAPI, element: HtmlNode, config: HtmlSelectorConfi
 			const raw = extractRuleValue(target, rule);
 			fields[key] = applyTransform(raw, rule.transform);
 			// Keep words such as "Ongoing" that are not a date.
-			if (key === 'deadline' && typeof raw === 'string') fields.deadline_text = raw.trim();
+			if (key === 'deadline' && typeof raw === 'string') {
+				const textField = rule.transform === 'find_date' ? 'deadline_prose' : 'deadline_text';
+				fields[textField] = raw.trim();
+			}
 		}
 		// Pages often link items with relative hrefs; resolve them so stored links work.
 		for (const key of ['url', 'link', 'funder_url', 'application_url']) {
@@ -421,7 +427,8 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 			deadline === null &&
 			statesRolling(
 				[item.fields.deadline_text ?? item.fields.deadline, ...splitTags(item.fields.category)],
-				[item.fields.title, item.fields.description, item.fields.rolling]
+				[item.fields.title, item.fields.description, item.fields.rolling],
+				item.fields.deadline_prose
 			),
 		eligibility: null,
 		funder_name: funder,

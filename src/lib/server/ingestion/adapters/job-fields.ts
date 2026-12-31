@@ -70,14 +70,37 @@ export function normalizeListedJob(
 }
 
 function jobPay(fields: Record<string, unknown>, type: string | null) {
-	const text = readText(fields.pay) ?? type ?? '';
-	const money = text.match(/\$\s*\d+(?:,\d{3})*(?:\.\d+)?/g);
-	const plain = text.match(
-		/^\s*(\d+(?:,\d{3})*(?:\.\d+)?)(?:\s*(?:[-–—]|to)\s*(\d+(?:,\d{3})*(?:\.\d+)?))?(?=\s*(?:$|\/|hourly\b|monthly\b|annual(?:ly)?\b|weekly\b|daily\b|per\b|yearly\b))/i
-	);
-	const amounts = plain?.slice(1) ?? money ?? [];
-	const min = (parseNumberLike(fields.pay_min) ?? parseNumberLike(amounts[0])) || null;
-	const max = (parseNumberLike(fields.pay_max) ?? parseNumberLike(amounts[1])) || null;
+	const pay = readText(fields.pay);
+	const text = pay ?? type ?? '';
+	const amounts = [
+		...text.matchAll(
+			/(?:\$\s*)?\b\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:[kmb]|mm|thousand|million|billion)\b)?/gi
+		)
+	];
+	const first = amounts[0];
+	const second = amounts[1];
+	const last = amounts.at(-1);
+	const hasTextPay =
+		amounts.some(([amount]) => amount.startsWith('$')) ||
+		(first?.index === 0 &&
+			last &&
+			(pay !== null ||
+				/^\s*(?:$|\/|(?:hourly|monthly|annual(?:ly)?|weekly|daily|yearly|bi|semi|per)\b)/i.test(
+					text.slice(last.index + last[0].length)
+				)));
+	// A separate bonus or a choice between rates does not supply a range endpoint.
+	const joined =
+		!second ||
+		(amounts.length === 2 &&
+			/^\s*(?:(?:(?:\/\s*|per\s+)(?:hr|hour|mo|month|yr|year)|hourly|monthly|annual(?:ly)?)\b\s*)?(?:[-–—]|to\b)\s*$/i.test(
+				text.slice(first.index + first[0].length, second.index)
+			));
+	const min =
+		(parseNumberLike(fields.pay_min) ?? parseNumberLike(hasTextPay ? first?.[0] : null)) || null;
+	const max =
+		(parseNumberLike(fields.pay_max) ??
+			parseNumberLike(hasTextPay && joined ? second?.[0] : null)) ||
+		null;
 	const explicitPeriod = readText(fields.pay_period)?.toLowerCase();
 	const unit = { hour: 'hourly', month: 'monthly', year: 'annual', week: 'weekly', day: 'daily' };
 	const periodText =
@@ -85,10 +108,15 @@ function jobPay(fields: Record<string, unknown>, type: string | null) {
 			? unit[explicitPeriod as keyof typeof unit]
 			: explicitPeriod;
 	const period = salaryPeriod([periodText, text].filter(Boolean).join(' '));
-	const hasPay = min !== null || max !== null;
-	const structured = hasPay && period !== null && (min === null || max === null || min <= max);
 	const statedAmounts = [fields.pay_min, fields.pay_max].filter((value) => parseNumberLike(value));
-	const wording = amounts.length ? text : statedAmounts.join(' - ');
+	const hasPay =
+		statedAmounts.length > 0 || (hasTextPay && amounts.some(([amount]) => parseNumberLike(amount)));
+	const structured =
+		(!hasTextPay || joined) &&
+		period !== null &&
+		(min !== null || max !== null) &&
+		(min === null || max === null || min <= max);
+	const wording = hasTextPay ? text : statedAmounts.join(' - ');
 	const periodWording =
 		explicitPeriod && !wording.toLowerCase().includes(explicitPeriod)
 			? readText(fields.pay_period)
@@ -103,7 +131,7 @@ function jobPay(fields: Record<string, unknown>, type: string | null) {
 
 function salaryPeriod(text: string): NormalizedJob['salary_period'] {
 	if (
-		/\b(?:weekly|bi[ -]?weekly|semi[ -]?monthly|twice[ -](?:(?:a|per)[ -])?month(?:ly)?|daily|fortnightly|every[ -](?:two|2)[ -]weeks|every other week|per[ -](?:week|day))\b|\/\s*(?:week|wk|day)\b/i.test(
+		/\b(?:weekly|(?:bi|semi)[\s\u2010-\u2014-]*(?:weekly|monthly|annual(?:ly)?)|twice[ -](?:(?:a|per)[ -])?month(?:ly)?|daily|fortnightly|every[ -](?:two|2)[ -]weeks|every other week|per[ -](?:week|day))\b|\/\s*(?:week|wk|day)\b/i.test(
 			text
 		)
 	)

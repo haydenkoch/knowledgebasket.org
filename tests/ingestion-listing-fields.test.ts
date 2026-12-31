@@ -94,10 +94,25 @@ it.each<[string, number | null, number | null, string | null, boolean]>([
 	['Full-Time Regular - $30.12 Hourly', 30.12, null, 'hourly', true],
 	['$25.00 - $31.50 Hourly', 25, 31.5, 'hourly', true],
 	['$68,000 - $85,000 Annually', 68000, 85000, 'annual', true],
+	['$68K - $85K Annually', 68000, 85000, 'annual', true],
+	['$25.00 - 31.50 Hourly', 25, 31.5, 'hourly', true],
+	['$25/hr to $31/hr', 25, 31, 'hourly', true],
+	['$25/hr – $31/hr', 25, 31, 'hourly', true],
+	['$25/hr — $31/hr', 25, 31, 'hourly', true],
+	['$28/hr plus $2,000 sign-on bonus', null, null, null, true],
+	['$25 - $31 Hourly plus a 2000 sign-on bonus', null, null, null, true],
 	['$3,000 Monthly', 3000, null, 'monthly', true],
-	...['Weekly', 'Twice-monthly', 'Every-two-weeks', 'Daily'].map(
-		(unit): [string, null, null, null, boolean] => ['$25 ' + unit, null, null, null, true]
-	),
+	...[
+		'Weekly',
+		'Bi-Weekly',
+		'Twice-monthly',
+		'Every-two-weeks',
+		'Daily',
+		'Bi-Monthly',
+		'Semi-Monthly',
+		'Semi-Annual',
+		'Bi-Annual'
+	].map((unit): [string, null, null, null, boolean] => ['$25 ' + unit, null, null, null, true]),
 	['$31.50 - $25 Hourly', null, null, null, true],
 	['$0 Hourly', null, null, null, false],
 	['DOE', null, null, null, false],
@@ -164,6 +179,58 @@ it('reads feed items, namespaces and CDATA as text', async () => {
 			organization: 'Sample'
 		}
 	});
+});
+
+it('reads feed CDATA after a byte order mark', async () => {
+	const { items } = await htmlSelectorAdapter.parse(
+		'\uFEFF<?xml version="1.0"?><rss><channel><item><title><![CDATA[Analyst]]></title></item></channel></rss>',
+		{ itemSelector: 'item', fieldRules: { title: { selector: 'title' } } }
+	);
+	expect(items[0]?.fields.title).toBe('Analyst');
+});
+
+it.each(['<html xmlns="http://www.w3.org/1999/xhtml">', '<!DOCTYPE HTML>'])(
+	'keeps HTML parsing after an XML declaration before %s',
+	async (root) => {
+		const { parsed } = await read(
+			htmlSelectorAdapter,
+			'<?xml version="1.0"?>' +
+				root +
+				'<body><article><h2>Analyst</h2><description><![CDATA[Listing prose]]></description>' +
+				'<link rel="alternate" href="/metadata" /></article></body>' +
+				(root.startsWith('<html') ? '</html>' : ''),
+			'jobs',
+			{
+				fieldRules: {
+					title: { selector: 'h2' },
+					description: { selector: 'description' },
+					metadata: { selector: 'link', extract: 'href' }
+				}
+			}
+		);
+		expect(parsed.items[0]?.fields).toMatchObject({
+			title: 'Analyst',
+			description: '',
+			metadata: '/metadata'
+		});
+	}
+);
+
+it.each([
+	['We offer ongoing support.', null, false],
+	['Ongoing until funds expended', null, true],
+	['Open until 5:00 PM (PST) on March 17, 2027.', '2027-03-17T00:00:00.000Z', false],
+	['Deadline December 31, 2026', '2026-12-31T00:00:00.000Z', false]
+])('reads funding deadline prose %s', async (text, deadline, isRolling) => {
+	const { records } = await read(
+		htmlSelectorAdapter,
+		'<article><b class="title">Grant</b><i class="deadline">' + text + '</i></article>',
+		'funding',
+		{
+			fieldRules: { ...rules('title'), deadline: { selector: '.deadline', transform: 'find_date' } }
+		}
+	);
+	expect(records[0]).toMatchObject({ deadline, is_rolling: isRolling });
 });
 
 it('reads prose deadlines, rolling applications and dates across months', async () => {

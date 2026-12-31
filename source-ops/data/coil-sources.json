@@ -199,7 +199,7 @@
 		"sourceCategory": "professional_association",
 		"adapterType": "html_selector",
 		"adapterConfig": {
-			"itemSelector": "article[class*='JobCard_jobCardContainer']",
+			"itemSelector": "article[class*='jobCardContainer']",
 			"fieldRules": {
 				"title": {
 					"selector": "h4",
@@ -210,7 +210,7 @@
 					"selector": "a[href]",
 					"extract": "href"
 				},
-				"description": {
+				"employer": {
 					"selector": "h5",
 					"extract": "text",
 					"transform": "trim"
@@ -221,12 +221,24 @@
 					"transform": "trim"
 				}
 			},
+			"pageData": {
+				"selector": "#__NEXT_DATA__",
+				"items_path": "props.pageProps.jobs",
+				"fields": {
+					"date": "_createdAt",
+					"deadline": "closeDate"
+				}
+			},
+			"pagination": {
+				"url_template": "https://www.ncai.org/resources/job-listings/page/{page}/sort/newest",
+				"max_pages": 6
+			},
 			"baseUrl": "https://www.ncai.org",
-			"maxItems": 50
+			"maxItems": 60
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from National Congress of American Indians",
-		"stewardNotes": "Relevance: high. Verified 2026-12-02. HTTP 200 text/html (Next.js server-rendered) with a browser UA and with the pipeline UA KnowledgeBasket-SourceOps/1.0. Tested with the repo's cheerio: 7 items. Samples: 'Facilities and IT Technician' (First Nations Development Institute; opened Nov 30 2026, closes Jan 1 2027), 'Controller' (NWIFC), 'Legal Administrative Assistant - Intake Specialist' (California Indian Legal Services, Bishop CA). robots.txt returns 404, so nothing is disallowed. Caveats: (1) The job hrefs are relative. normalizeJob does not absolutise url or application_url, although sourceItemUrl uses baseUrl. Check that the stored links resolve. (2) The class is a CSS-module name with a hash suffix, so the [class*=] selector may break when the site is redeployed. (3) h5 holds the employer name, mapped to description because normalizeJob has no organization field. (4) No date is mapped, because html_selector would turn 'date' into closing_date. Relative job links are now resolved against baseUrl.",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. 41 open jobs, 7 to a page. The card class has a build prefix that changes, so the selector matches only the stable part. Posted and closing dates are in the page's __NEXT_DATA__ script, matched to each card by order and title. robots.txt returns 404, so nothing is disallowed.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -255,8 +267,18 @@
 					"selector": "a[href]",
 					"extract": "href"
 				},
-				"description": {
+				"employer": {
 					"selector": ".jobCompany",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"location": {
+					"selector": ".jobCityListing",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"date": {
+					"selector": ".listedDate",
 					"extract": "text",
 					"transform": "trim"
 				}
@@ -266,7 +288,7 @@
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from Native Americans in Philanthropy",
-		"stewardNotes": "Relevance: high. Verified 2026-12-02. HTTP 200 text/html (HubSpot CMS) with a browser UA and with the pipeline UA. Tested with cheerio: 64 items, listed between October and December 2026. Samples: 'Chief Executive Officer' (Gerald L. Ignace Indian Health Center, listed December 1, 2026), 'IT & Facilities Technician' (First Nations Development Institute), 'Executive Assistant to the Managing Director' (NAP). The hrefs are absolute. robots.txt disallows only HubSpot preview paths. The posted date is not mapped: it carries a 'Listed ' prefix that parseDateLike cannot read, and mapping 'date' would also set closing_date. The employer name goes into description.",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. Every job is on one page. The page gives no closing date. robots.txt disallows only HubSpot preview paths.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -284,29 +306,44 @@
 		"sourceCategory": "professional_association",
 		"adapterType": "html_selector",
 		"adapterConfig": {
-			"itemSelector": "article.category-jobs",
+			"itemSelector": ".e-loop-item.type-job-posting",
 			"fieldRules": {
 				"title": {
-					"selector": "h2.entry-title a",
+					"selector": "h3",
 					"extract": "text",
 					"transform": "trim"
 				},
 				"url": {
-					"selector": "h2.entry-title a",
+					"selector": "a.elementor-button",
 					"extract": "href"
 				},
 				"description": {
-					"selector": ".fusion-post-content-container",
+					"selector": ".elementor-widget-text-editor",
 					"extract": "text",
 					"transform": "strip_html"
+				},
+				"location": {
+					"selector": "a.elementor-button",
+					"extract": "attribute",
+					"attribute": "href",
+					"transform": "state_from_url"
+				},
+				"date": {
+					"selector": "time",
+					"extract": "text",
+					"transform": "trim"
 				}
 			},
+			"pagination": {
+				"url_template": "https://nnahra.org/open-positions/{page}/",
+				"max_pages": 6
+			},
 			"baseUrl": "https://nnahra.org",
-			"maxItems": 50
+			"maxItems": 60
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from National Native American Human Resources Association",
-		"stewardNotes": "Relevance: high. Verified 2026-12-02. HTTP 200 text/html (WordPress/Avada). The pipeline UA also gets 200. Tested with cheerio: 10 items, posted Oct 19 to Nov 23 2026. Samples: 'NM - Chief Judge - Pueblo of Pojoaque', 'NM - Chief Financial Officer - Mescalero Apache Tribe', 'CA - Clinic Dentist (Happy Camp)'. The title prefix gives the state. robots.txt disallows only /wp-admin/. There is also an RSS feed at https://nnahra.org/category/jobs/feed/, which would be the better input if rss_generic gains jobs support. rss_generic's supportedCoils currently exclude jobs.",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. The site was rebuilt: 10 jobs to a page over 14 pages, newest first. Only the first 6 pages are read. Many jobs share the date November 10, 2026, probably the day they were moved to the new site. The page does not name the employer in a field of its own, so a reviewer adds it. The state comes from the start of each link. robots.txt disallows only /wp-admin/.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -349,14 +386,23 @@
 					"selector": ".listing-item__info--item-company",
 					"extract": "text",
 					"transform": "trim"
+				},
+				"date": {
+					"selector": ".listing-item__date",
+					"extract": "text",
+					"transform": "trim"
 				}
 			},
 			"baseUrl": "https://jobs.tribalcollegejournal.org",
-			"maxItems": 40
+			"maxItems": 120,
+			"pagination": {
+				"url_template": "https://jobs.tribalcollegejournal.org/jobs/?&page={page}",
+				"max_pages": 5
+			}
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from Tribal College Journal",
-		"stewardNotes": "Relevance: high. Verified 2026-12-02. With the pipeline UA (KnowledgeBasket-SourceOps/1.0) the page returns HTTP 200 text/html and 109 KB. The browser-UA check got 403 (nginx), so the site blocks generic browser UAs but serves the pipeline UA. Tested with cheerio: 20 items on page 1, out of about 90 open jobs on the board. Samples: 'Tribal Research & Education in Ecosystem Sciences (TREES) Center Director' (Salish Kootenai College, Dec 02 2026), 'Human Resources Generalist' (California Indian Nations College, Palm Desert CA, Nov 25 2026), 'Assistant Registrar' (Bureau of Indian Education / Haskell, Nov 24 2026). The hrefs are absolute. robots.txt for * disallows only /files/files/, /download/ and /application-redirect/. Caveats: (1) Most posts come from tribal colleges, but a few are mainstream universities (Cornell, Oklahoma City University), so a reviewer should screen relevance. (2) The .listing-item__date value is not mapped, because 'date' becomes closing_date. (3) employer and location are extra fields that normalizeJob ignores.",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. About 80 open jobs, 20 to a page. The site refuses generic browser user agents but serves this importer's. A few posts come from mainstream universities, so screen relevance. Closing dates are only on each job's own page and are not read. robots.txt disallows only /files/files/, /download/ and /application-redirect/.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -368,31 +414,21 @@
 		"description": "Finance, accounting, economic development and executive jobs at tribal governments and tribal enterprises, posted on the Native American Finance Officers Association job board.",
 		"sourceUrl": "https://nafoa.org/jobs/",
 		"homepageUrl": "https://nafoa.org",
-		"fetchUrl": "https://nafoa.org/?feed=job_feed",
+		"fetchUrl": "https://nafoa.org/?feed=job_feed&posts_per_page=50",
 		"coils": ["jobs"],
-		"ingestionMethod": "html_scrape",
+		"ingestionMethod": "rss_import",
 		"sourceCategory": "professional_association",
-		"adapterType": "html_selector",
+		"adapterType": "rss_generic",
 		"adapterConfig": {
-			"itemSelector": "item",
-			"fieldRules": {
-				"title": {
-					"selector": "title",
-					"extract": "text",
-					"transform": "trim"
-				},
-				"url": {
-					"selector": "guid",
-					"extract": "text",
-					"transform": "trim"
-				}
-			},
-			"baseUrl": "https://nafoa.org",
-			"maxItems": 30
+			"maxItems": 50,
+			"fieldMap": {
+				"employer": "job_listing:company",
+				"location": "job_listing:location"
+			}
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from Native American Finance Officers Association",
-		"stewardNotes": "Relevance: high. Verified 2026-12-02. The WP Job Manager feed returns HTTP 200 application/rss+xml, and the pipeline UA also gets 200. html_selector parses the RSS (cheerio in HTML mode): 10 items, pubDates Nov 16 to Dec 1 2026. Samples: 'RFP Indirect Cost Rate Proposal Consultant' (Nez Perce Tribe), 'Facilities Director' (Coyote Valley Band of Pomo Indians, Redwood Valley CA), 'Lending Staff Accountant'. Why html_selector on RSS: rss_generic does not support the jobs coil. In HTML mode <link> is a void element, so url comes from <guid> (https://nafoa.org/?post_type=job_listing&p=N, which redirects to the permalink with 200). CDATA descriptions and job_listing:* fields come back empty, so only title and url are ingested. Switch to rss_generic if it gains jobs. robots.txt: 'User-agent: *' allows /, Crawl-delay 20, Content-Signal search=yes and ai-train=no. Several named AI crawlers are disallowed. The pipeline UA is not among them, but content should not be used for model training.",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. The WP Job Manager feed gives the employer, location, posted date and a short description. Job pages carry a closing date, but the site fills it in by default, so it is not used. The board also lists requests for proposals. robots.txt asks for 20 seconds between requests, which the importer keeps across every NAFOA source.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -404,31 +440,21 @@
 		"description": "Tribal Employment Database job board with jobs at tribal nations, tribal enterprises and Native-serving organizations, many in Southern and Central California.",
 		"sourceUrl": "https://www.nativehire.org/",
 		"homepageUrl": "https://www.nativehire.org",
-		"fetchUrl": "https://www.nativehire.org/?feed=job_feed",
+		"fetchUrl": "https://www.nativehire.org/?feed=job_feed&posts_per_page=50",
 		"coils": ["jobs"],
-		"ingestionMethod": "html_scrape",
+		"ingestionMethod": "rss_import",
 		"sourceCategory": "aggregator",
-		"adapterType": "html_selector",
+		"adapterType": "rss_generic",
 		"adapterConfig": {
-			"itemSelector": "item",
-			"fieldRules": {
-				"title": {
-					"selector": "title",
-					"extract": "text",
-					"transform": "trim"
-				},
-				"url": {
-					"selector": "guid",
-					"extract": "text",
-					"transform": "trim"
-				}
-			},
-			"baseUrl": "https://www.nativehire.org",
-			"maxItems": 30
+			"maxItems": 50,
+			"fieldMap": {
+				"employer": "job_listing:company",
+				"location": "job_listing:location"
+			}
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from NativeHire",
-		"stewardNotes": "Relevance: high. Verified 2026-12-02. The WP Job Manager feed returns HTTP 200 application/rss+xml, and the pipeline UA also gets 200. Tested with cheerio: 10 items, pubDates Nov 19 to Dec 1 2026. Samples: 'Director of Finance and Accounting - Kijik Corporation', 'Serrano Language Instructor' (Yuhaaviatam of San Manuel Nation), 'Workforce Development Coordinator III'. robots.txt disallows only /wp-admin/. It uses the same RSS-through-html_selector approach as NAFOA: url comes from <guid>, and CDATA descriptions are lost. The feed holds only the latest 10, so a daily fetch is needed to avoid missing jobs.",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. The WP Job Manager feed gives the employer, location, posted date and full description. Job pages carry a closing date, but the site fills it in by default, so it is not used. robots.txt disallows only /wp-admin/.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -440,35 +466,22 @@
 		"description": "Clinical, dental, behavioral health and operations jobs at Chapa-De Indian Health clinics in Auburn, Grass Valley and Rocklin in the Sierra Nevada foothills.",
 		"sourceUrl": "https://chapadeindianhealth.na.teamtailor.com/jobs",
 		"homepageUrl": "https://www.chapa-de.org",
-		"fetchUrl": "https://chapadeindianhealth.na.teamtailor.com/jobs",
+		"fetchUrl": "https://chapadeindianhealth.na.teamtailor.com/jobs.rss",
 		"coils": ["jobs"],
-		"ingestionMethod": "html_scrape",
+		"ingestionMethod": "rss_import",
 		"sourceCategory": "nonprofit",
-		"adapterType": "html_selector",
+		"adapterType": "rss_generic",
 		"adapterConfig": {
-			"itemSelector": "ul#jobs_list_container > li",
-			"fieldRules": {
-				"title": {
-					"selector": "a[href*='/jobs/']",
-					"extract": "text",
-					"transform": "trim"
-				},
-				"url": {
-					"selector": "a[href*='/jobs/']",
-					"extract": "href"
-				},
-				"description": {
-					"selector": "div.text-md",
-					"extract": "text",
-					"transform": "strip_html"
-				}
-			},
-			"baseUrl": "https://chapadeindianhealth.na.teamtailor.com",
-			"maxItems": 50
+			"maxItems": 50,
+			"defaultEmployer": "Chapa-De Indian Health",
+			"defaultState": "CA",
+			"fieldMap": {
+				"location": ["tt:locations.tt:location.tt:city", "tt:locations.tt:location[0].tt:city"]
+			}
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from Chapa-De Indian Health",
-		"stewardNotes": "Relevance: high. Verified 2026-12-02. HTTP 200 text/html (Teamtailor). The pipeline UA also gets 200. Tested with cheerio: 20 items on the first page, out of 30 open jobs (the rest load via show_more?page=2). Samples: 'Facilities Technician' (Rocklin), 'Security Officer (On-Call)' (Auburn), 'Lead Registered Dental Hygienist' (Grass Valley). robots.txt disallows only /app/, /messages/, /jobs/internal/ and similar paths. Teamtailor also publishes https://chapadeindianhealth.na.teamtailor.com/jobs.rss (200 application/rss+xml, 30 items, pubDates Sep 3 to Dec 2 2026). Switch to it once rss_generic supports jobs, because it covers every job. The description div holds location and department text.",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. The Teamtailor feed lists all 30 open jobs; the web page shows 20. A job at several clinics shows the first one. No closing dates. robots.txt allows the feed.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -480,30 +493,19 @@
 		"description": "Jobs at Toiyabe Indian Health Project, the tribal health consortium serving Eastern Sierra tribes in Inyo and Mono counties (Bishop, Lone Pine, Coleville and other sites).",
 		"sourceUrl": "https://www.toiyabe.us/home/about/careers/",
 		"homepageUrl": "https://www.toiyabe.us",
-		"fetchUrl": "https://www.toiyabe.us/home/about/careers/",
+		"fetchUrl": "https://www.toiyabe.us/category/careers/feed/",
 		"coils": ["jobs"],
-		"ingestionMethod": "html_scrape",
+		"ingestionMethod": "rss_import",
 		"sourceCategory": "nonprofit",
-		"adapterType": "html_selector",
+		"adapterType": "rss_generic",
 		"adapterConfig": {
-			"itemSelector": "article.category-careers",
-			"fieldRules": {
-				"title": {
-					"selector": "h2.eael-entry-title a",
-					"extract": "text",
-					"transform": "trim"
-				},
-				"url": {
-					"selector": "h2.eael-entry-title a",
-					"extract": "href"
-				}
-			},
-			"baseUrl": "https://www.toiyabe.us",
-			"maxItems": 40
+			"maxItems": 40,
+			"defaultEmployer": "Toiyabe Indian Health Project",
+			"defaultState": "CA"
 		},
 		"fetchCadence": "weekly",
 		"attributionText": "Listings from Toiyabe Indian Health Project",
-		"stewardNotes": "Relevance: high. Verified 2026-12-02. HTTP 200 text/html (WordPress/Elementor + Essential Addons). www.toiyabe.us/careers redirects here. The pipeline UA also gets 200. Tested with cheerio: 15 items. Samples: 'Administration Receptionist' (published 2026-11-06 per the detail-page JSON-LD), 'Chief Medical Officer (CMO)', 'Receptionist - Lone Pine'. Some posts are older, evergreen recruitments (for example 'Optometrist', 2026-07-07). robots.txt sets Crawl-delay 10 and disallows only /wp-admin, search and named AI crawlers, so a weekly single-page fetch is compatible. The WP REST API returns 401, so use the HTML. The department appears only in item class names, so it is not mapped. Region: Eastern Sierra Nevada, high regional priority.",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. The careers feed holds the 10 newest posts with their dates; the web page listed 11. Many are older, standing recruitments, which cannot be published once they are 60 days old without a closing date. robots.txt asks for 10 seconds between requests, which the importer keeps.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -517,7 +519,7 @@
 		"homepageUrl": "https://www.auburnrancheria.com",
 		"fetchUrl": "https://www.auburnrancheria.com/careers/",
 		"coils": ["jobs"],
-		"ingestionMethod": "html_scrape",
+		"ingestionMethod": "manual_only",
 		"sourceCategory": "government_tribal",
 		"adapterType": "html_selector",
 		"adapterConfig": {
@@ -536,9 +538,9 @@
 			"baseUrl": "https://www.auburnrancheria.com",
 			"maxItems": 30
 		},
-		"fetchCadence": "weekly",
+		"fetchCadence": "manual",
 		"attributionText": "Listings from United Auburn Indian Community",
-		"stewardNotes": "Relevance: medium. Verified 2026-12-02. HTTP 200 text/html. The pipeline UA also gets 200. Tested with cheerio: 3 items, each linking to the UltiPro OpportunityDetail page. Samples: 'Case Worker II - Women's Support Counselor' (posted 2026-11-25), 'Head Chef' (2026-11-14), 'Applications Analyst' (2026-11-06). The dates were confirmed through UltiPro's LoadSearchResults, which reported totalCount 3, so the page lists every open job. robots.txt returns 403 (no readable robots file). Low volume but a Sierra foothills tribal government. Uses the :has() selector, which cheerio 1.2.0 supports.",
+		"stewardNotes": "Off: the site refuses to serve its robots.txt (403), so the importer does not read it. Relevance: medium. Verified 2026-12-02. HTTP 200 text/html. The pipeline UA also gets 200. Tested with cheerio: 3 items, each linking to the UltiPro OpportunityDetail page. Samples: 'Case Worker II - Women's Support Counselor' (posted 2026-11-25), 'Head Chef' (2026-11-14), 'Applications Analyst' (2026-11-06). The dates were confirmed through UltiPro's LoadSearchResults, which reported totalCount 3, so the page lists every open job. robots.txt returns 403 (no readable robots file). Low volume but a Sierra foothills tribal government. Uses the :has() selector, which cheerio 1.2.0 supports.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -552,7 +554,7 @@
 		"homepageUrl": "https://developer.usajobs.gov/api-reference/get-api-search",
 		"fetchUrl": "https://data.usajobs.gov/api/search",
 		"coils": ["jobs"],
-		"ingestionMethod": "api_import",
+		"ingestionMethod": "manual_only",
 		"sourceCategory": "government_federal",
 		"adapterType": "usajobs_api",
 		"adapterConfig": {
@@ -571,9 +573,9 @@
 				"max_pages": 6
 			}
 		},
-		"fetchCadence": "daily",
+		"fetchCadence": "manual",
 		"attributionText": "Listings from USAJOBS",
-		"stewardNotes": "One query covers IHS (HE37), BIA (IN06) and BIE (IN28); two sources cannot share the API endpoint. Relevance: high. Verified from the official docs only, because no API key was available (2026-12-02). https://data.usajobs.gov/api/search without a key returns 403, as expected. The public codelist https://data.usajobs.gov/api/codelist/agencysubelements (200) maps HE37 to Indian Health Service. developer.usajobs.gov/api-reference/get-api-search documents Organization (subelement code, semicolon-delimited), ResultsPerPage (max 500) and Page. developer.usajobs.gov/guides/authentication documents the Host, User-Agent (registered email) and Authorization-Key headers. The adapter adds Host itself. USAJOBS_API_KEY and USAJOBS_USER_AGENT must be set in the environment, or validateConfig fails. ResultsPerPage equals page_size, so the adapter's short-page stop works. IHS typically has several hundred open announcements, so max_pages 4 covers up to 1,000. verifiedItemCount is 0 because the docs were checked but no live response was available. Needs USAJOBS_API_KEY and USAJOBS_USER_AGENT in the environment before it can run. BIA and BIE: Verified from the official docs only, because no API key was available (2026-12-02). The codelist https://data.usajobs.gov/api/codelist/agencysubelements (200) maps IN06 to Bureau of Indian Affairs and IN28 to Bureau of Indian Education. IN99 (National Indian Gaming Commission) can be appended as 'IN06;IN28;IN99'. The Organization parameter takes semicolon-delimited codes per the get-api-search reference. USAJOBS_API_KEY and USAJOBS_USER_AGENT must be set, or validateConfig fails. ResultsPerPage matches page_size 100, so paging stops correctly. verifiedItemCount is 0 because there was no live response without a key.",
+		"stewardNotes": "Off: robots.txt disallows the whole API host, and no API key is set up. One query covers IHS (HE37), BIA (IN06) and BIE (IN28); two sources cannot share the API endpoint. Relevance: high. Verified from the official docs only, because no API key was available (2026-12-02). https://data.usajobs.gov/api/search without a key returns 403, as expected. The public codelist https://data.usajobs.gov/api/codelist/agencysubelements (200) maps HE37 to Indian Health Service. developer.usajobs.gov/api-reference/get-api-search documents Organization (subelement code, semicolon-delimited), ResultsPerPage (max 500) and Page. developer.usajobs.gov/guides/authentication documents the Host, User-Agent (registered email) and Authorization-Key headers. The adapter adds Host itself. USAJOBS_API_KEY and USAJOBS_USER_AGENT must be set in the environment, or validateConfig fails. ResultsPerPage equals page_size, so the adapter's short-page stop works. IHS typically has several hundred open announcements, so max_pages 4 covers up to 1,000. verifiedItemCount is 0 because the docs were checked but no live response was available. Needs USAJOBS_API_KEY and USAJOBS_USER_AGENT in the environment before it can run. BIA and BIE: Verified from the official docs only, because no API key was available (2026-12-02). The codelist https://data.usajobs.gov/api/codelist/agencysubelements (200) maps IN06 to Bureau of Indian Affairs and IN28 to Bureau of Indian Education. IN99 (National Indian Gaming Commission) can be appended as 'IN06;IN28;IN99'. The Organization parameter takes semicolon-delimited codes per the get-api-search reference. USAJOBS_API_KEY and USAJOBS_USER_AGENT must be set, or validateConfig fails. ResultsPerPage matches page_size 100, so paging stops correctly. verifiedItemCount is 0 because there was no live response without a key.",
 		"status": "configuring",
 		"enabled": false,
 		"autoApprove": false,
@@ -600,12 +602,14 @@
 			"pagination": {
 				"param_name": "startRecordNum",
 				"page_size": 25,
-				"max_pages": 10
-			}
+				"max_pages": 12
+			},
+			"exclude_agencies": ["HHS-IHS"],
+			"native_title_agencies": ["HHS-NIH"]
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from Grants.gov",
-		"stewardNotes": "Relevance: high. Verified 2026-12-02 with a POST of a JSON body to https://api.grants.gov/v1/api/search2. Returned 200 application/json, errorcode 0, hitCount 221 (186 posted, 35 forecasted). I fetched all 221 over 9 pages of 25, and none had a past close date. By agency: HHS 173, DOC 15, USDA 6, NEH 5, DOI 4, HUD 3. Sample titles: 'Tribal Undergraduate to Graduate Research Training and Leadership Experiences (TURTLE) Program' (PAR-24-235, closes 01/25/2027); 'Community Development Block Grant Program for Indian Tribes and Alaska Native Villages' (PIH-2600-DC-0023); 'Intervention Research to Improve Native American Health (R34)' (PAR-25-378, closes 01/07/2027); 'Alzheimer's Disease Programs Initiative (ADPI) - Dementia Capability in Indian Country' (forecast). The keyword matches full text, so some titles have no Native terms, but every hit is limited to tribal eligibility. For comparison, eligibilities 07|11 alone returns 802 hits, so the keyword is what makes this Native-focused. ADAPTER CAVEAT: search2 hits use the fields id, number, title, agencyCode, agency, openDate, closeDate, oppStatus, docType and cfdaList. The grants_gov_api normalizer reads opportunityTitle/synopsisTitle, agencyName, opportunityNumber and opportunityLink. As written, titles become 'Untitled funding', agency and URL are null, and sourceItemId falls back to id (which works). closeDate and oppStatus map correctly. The adapter needs to map title, agency and number, and build the item URL from id (the Grants.gov detail-page pattern, not fetched or verified here) before this source goes live. Items are at data.oppHits, not oppHits. The adapter POSTs and stops when a page returns fewer than page_size items. 10 pages covers the current 221 hits. The grants_gov_api adapter now maps search2 fields (title, number, agency, cfdaList) and links each item to https://www.grants.gov/search-results-detail/{id}.",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. The search returned 258 grants open to tribes. General National Institutes of Health research grants are dropped unless the title names tribes or Native people. Indian Health Service grants are left to their own source. Forecasts import as upcoming, not open. The search gives no descriptions.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -650,21 +654,38 @@
 		"description": "Active and forecasted California state grants whose applicant types include Tribal Government, from the official California Grants Portal open dataset on data.ca.gov.",
 		"sourceUrl": "https://data.ca.gov/@california-state-library/california-grants-portal",
 		"homepageUrl": "https://www.grants.ca.gov/",
-		"fetchUrl": "https://data.ca.gov/api/3/action/datastore_search_sql",
+		"fetchUrl": "https://publish.data.ca.gov/dataset/e1b1c799-cdd4-4219-af6d-93b79747fffb/resource/111c8c88-21f6-453c-ae2c-b4785a0624f5/download/california-grants-portal-data.csv",
 		"coils": ["funding"],
 		"ingestionMethod": "api_import",
 		"sourceCategory": "government_state",
-		"adapterType": "api_json",
+		"adapterType": "csv_import",
 		"adapterConfig": {
-			"method": "GET",
-			"query_params": {
-				"sql": "SELECT \"PortalID\"::text AS id, \"Title\" AS title, \"Purpose\" AS description, \"GrantURL\" AS url, \"AgencyDept\" AS organization, \"AgencyDept\" AS funder_name, \"AgencyURL\" AS funder_url, \"ApplicationDeadline\" AS deadline, \"ApplicantType\" AS eligibility, \"EstAvailFunds\" AS amount_description, replace(\"Categories\", ';', ',') AS tags, \"GrantID\" AS opportunity_number, 'California' AS region, \"Status\" AS portal_status FROM \"111c8c88-21f6-453c-ae2c-b4785a0624f5\" WHERE \"Status\" IN ('active','forecasted') AND \"ApplicantType\" ILIKE '%Tribal Government%' ORDER BY \"LastUpdated\" DESC LIMIT 500"
+			"row_filter": {
+				"Status": ["active", "forecasted"],
+				"ApplicantType": ["Tribal Government"]
 			},
-			"items_path": "result.records"
+			"field_map": {
+				"id": "PortalID",
+				"title": "Title",
+				"description": "Purpose",
+				"url": "GrantURL",
+				"organization": "AgencyDept",
+				"funder_name": "AgencyDept",
+				"funder_url": "AgencyURL",
+				"deadline": "ApplicationDeadline",
+				"eligibility": "ApplicantType",
+				"amount_description": "EstAvailFunds",
+				"tags": "Categories",
+				"opportunity_number": "GrantID",
+				"portal_status": "Status"
+			},
+			"fixed_fields": {
+				"region": "California"
+			}
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from the California Grants Portal",
-		"stewardNotes": "Relevance: high. Verified 2026-12-02 with a GET of the CKAN datastore_search_sql endpoint on data.ca.gov against resource 111c8c88-21f6-453c-ae2c-b4785a0624f5 (dataset california-grants-portal). Returned 200 application/json;charset=utf-8, success true, 104 records, all with string ids. Portal-wide counts: 155 active, 3 forecasted and 1,881 closed, so the WHERE clause matters. The SQL aliases columns to the lowercase field names api_json's normalizeFunding reads (title, description, url, organization, funder_name, funder_url, deadline, eligibility, amount_description, tags, opportunity_number, region), so no adapter change is needed. Sample titles: 'Sustainable Groundwater Management Grant Program' (DWR, forecasted); 'Fusion Research and Development Innovation Initiative' (CEC, GFO-26-901); 'CDFA Winegrape Pest and Disease Prevention Research and Outreach' (deadline 2027-01-31). Caveats: (1) This is broad California funding filtered to tribal eligibility, not Native-specific content. A stricter filter on Title/Purpose ILIKE tribal or Native returns only 5 items, including '2023 Homekey Tribal NOFA' and 'Native American Preparedness Tribal Grant'. Use that filter if the coil should stay strictly Native-focused. (2) Several items share a GrantURL (e.g. smmc.ca.gov/grants), so dedupe on id (PortalID), not URL. (3) A deadline of 'Ongoing' becomes rolling. (4) api_json always sets status 'open', including for forecasted items; portal_status is carried in the record. This source supersedes the stale grants.ca.gov/feed/ seed.",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. The published CSV file, because robots.txt on data.ca.gov disallows its API. 104 active or forecasted grants open to tribal governments. Forecasts import as upcoming, not open. This is broad California funding, not Native-specific. Several grants share a link, so duplicates are matched on PortalID. A deadline of \"Ongoing\" has no date, and some of those programs look old, so check them.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -710,12 +731,25 @@
 					"selector": "td.views-field-field-geography",
 					"extract": "text",
 					"transform": "trim"
+				},
+				"funder": {
+					"selector": "td.views-field-field-organization-text",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"funder_url": {
+					"selector": "td.views-field-field-website a",
+					"extract": "href"
+				},
+				"application_url": {
+					"selector": "td.views-field-field-website a",
+					"extract": "href"
 				}
 			}
 		},
 		"fetchCadence": "weekly",
 		"attributionText": "Listings from the Tribal Climate Change Funding Guide (University of Oregon)",
-		"stewardNotes": "Relevance: medium. Verified 2026-12-02. GET of https://tribalclimateguide.uoregon.edu/ returned 200 text/html (Drupal 11). The homepage is the Funding guide: a Drupal views table with 7 columns (Title, Organization, Grant Deadline, Description, Funding Amount, Geography, Website). I tested the selectors with cheerio on the fetched HTML. 'table.views-table tbody tr' matched 30 rows on page 1. Deadlines on that page: 15 in 2026, 3 in 2027 and 12 blank. 17 deadlines fall on or after 2026-12-02. Sample rows: 'Fiscal Year 2024 Flood Mitigation Assistance Swift Current' (FEMA, 12/30/2026, /node/3971); 'Alaska Conservation Foundation - Rapid Response Grants' (12/31/2026); 'Climate Action Fund Grant' (Rainforest Action Network, 12/31/2026, /funding/climate-action-fund-grant); 'Outdoor Recreation Legacy Partnership Program (ORLP)' (NPS, 11/1/2026, already past). robots.txt has User-agent * with Disallow only on Drupal system paths (/core/, /profiles/, README files), so the homepage is allowed. /rss.xml returns 404, so there is no feed. Caveats: (1) Only page 1 is scraped. Pagination uses ?page=N and the html_selector adapter does not paginate. (2) Some deadlines are past or blank; the site says rolling entries use a placeholder deadline. Filter out past deadlines downstream. (3) Item links mix /funding/<slug> and /node/<id> paths, so baseUrl must resolve them. (4) The guide is curated for tribes but lists general climate funders, which is why relevance is medium. (5) The page carries inline style noise in the descriptions, which strip_html handles. html_selector reads the first page only; it has no pagination.",
+		"stewardNotes": "Relevance: medium. Checked 2026-12-31. The first page holds every entry with a deadline; the 21 pages after it are undated, so they are not read. December 31 looks like a placeholder for rolling programs, and undated entries can name programs from past years, so check both. robots.txt disallows only Drupal system paths.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,

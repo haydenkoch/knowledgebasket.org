@@ -609,5 +609,814 @@
 		"enabled": false,
 		"autoApprove": false,
 		"reviewRequired": true
+	},
+	{
+		"name": "California Indian Basketweavers Association – Events",
+		"slug": "events-california-indian-basketweavers-association",
+		"description": "Events of the California Indian Basketweavers Association, including its annual statewide basketweavers gathering.",
+		"sourceUrl": "https://ciba.org/events/",
+		"homepageUrl": "https://ciba.org/",
+		"fetchUrl": "https://ciba.org/events/?ical=1",
+		"coils": ["events"],
+		"ingestionMethod": "ical_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "ical_generic",
+		"adapterConfig": {
+			"defaultTimezone": "America/Los_Angeles"
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from the California Indian Basketweavers Association",
+		"stewardNotes": "Relevance: high. Fetched 2026-12-02 with browser and pipeline UAs: HTTP 200, text/calendar; charset=UTF-8 (The Events Calendar export). node-ical parsed 1 upcoming VEVENT: '36th CIBA Annual Gathering' (2027-06-25, 22580 Olivewood Rd, Corning, CA). TZID is America/Los_Angeles. Volume is low, but this is a core California Native cultural gathering, so a weekly cadence is enough. robots.txt has no rules covering /events.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "UCLA American Indian Studies – Events",
+		"slug": "events-ucla-american-indian-studies",
+		"description": "Events from UCLA's American Indian Studies program: screenings, talks and community programs on Indigenous topics.",
+		"sourceUrl": "https://amindian.ucla.edu/events/",
+		"homepageUrl": "https://amindian.ucla.edu/",
+		"fetchUrl": "https://amindian.ucla.edu/events/?ical=1",
+		"coils": ["events"],
+		"ingestionMethod": "ical_import",
+		"sourceCategory": "academic",
+		"adapterType": "ical_generic",
+		"adapterConfig": {
+			"defaultTimezone": "America/Los_Angeles"
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from UCLA American Indian Studies",
+		"stewardNotes": "Relevance: medium. Fetched 2026-12-02 with browser and pipeline UAs: HTTP 200, text/calendar; charset=UTF-8 (The Events Calendar). node-ical parsed 1 upcoming VEVENT: '\"Raíces – Experiencias sobre la educación indígena en Baja California\" Documentary Screening' (2026-12-04, Moore Hall, UCLA). TZID is America/Los_Angeles. Volume is low. It is the only UC/CSU Native studies department found with a working iCal feed: UC Davis NAS returned 403 and UCLA AISC has no feed. robots.txt has no rules covering /events.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "United South and Eastern Tribes (USET) – Events",
+		"slug": "events-uset-tribal-events",
+		"description": "National calendar of tribal trainings, federal consultations, webinars and office hours for tribal nations, published by the intertribal organization USET.",
+		"sourceUrl": "https://www.usetinc.org/events/",
+		"homepageUrl": "https://www.usetinc.org/",
+		"fetchUrl": "https://www.usetinc.org/events/?ical=1",
+		"coils": ["events"],
+		"ingestionMethod": "ical_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "ical_generic",
+		"adapterConfig": {},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from United South and Eastern Tribes (USET)",
+		"stewardNotes": "Relevance: medium. Fetched 2026-12-02 with browser and pipeline UAs: HTTP 200, text/calendar; charset=UTF-8. node-ical parsed 7 VEVENTs, 6 still upcoming; the 7th started today, and all fall between 2026-12-02 and 2026-12-17. Samples: 'FCC Tribal Consultation on Section 106 of the NHPA' (2026-12-04, virtual), 'FEMA Tribal Homeland Security Grant Program Post-Award Webinars' (2026-12-03), 'CDFI Certification Webinars' (2026-12-17). TZID is America/Chicago. Most events are virtual and open to tribal staff nationally. A narrower category feed is also live (https://www.usetinc.org/events/category/tribal-organization-events/list/?ical=1, 5 events). robots.txt has no relevant rules. Each fetch returns only a short look-ahead, so the cadence is daily.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Smithsonian National Museum of the American Indian – Events",
+		"slug": "events-smithsonian-nmai",
+		"description": "Public programs at the Smithsonian's National Museum of the American Indian in Washington, DC and New York, including the Native Art Market, Native Cinema Showcase, artist demonstrations and family programs.",
+		"sourceUrl": "https://americanindian.si.edu/events/",
+		"homepageUrl": "https://americanindian.si.edu/",
+		"fetchUrl": "https://www.trumba.com/calendars/american-indian-museum.ics",
+		"coils": ["events"],
+		"ingestionMethod": "ical_import",
+		"sourceCategory": "government_federal",
+		"adapterType": "ical_generic",
+		"adapterConfig": {
+			"defaultTimezone": "America/New_York"
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from the Smithsonian National Museum of the American Indian",
+		"stewardNotes": "Relevance: medium. Fetched 2026-12-02 with browser and pipeline UAs: HTTP 200, text/calendar; charset=utf-8, 153 KB. This is the Trumba calendar behind the NMAI events page. node-ical parsed 41 VEVENTs, 39 upcoming. Samples: 'DC | Native Art Market' (2026-12-05/06), 'NY | Hands On: Native New York Traditions featuring Shane Weeks' (2026-12-06), 'NY | Curator Tour: Mighty Miniatures' (2026-12-12). X-WR-TIMEZONE is America/New_York. An RSS version is also live (https://www.trumba.com/calendars/american-indian-museum.rss, 41 items), but iCal is preferred because it carries the real event dates. Caveats: events are in-person in DC and NY; many recurring programs have no URL; some titles carry a 'CANCELLED - ' prefix; titles contain HTML entities such as &#39;, which the adapter does not decode. robots.txt on trumba.com allows everything. Titles are now decoded from HTML entities. Reject items whose title starts with \"CANCELLED - \" in review.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "National Indian Gaming Association – Events",
+		"slug": "events-national-indian-gaming-association",
+		"description": "Trainings, certifications and the annual Indian Gaming Tradeshow & Convention from the National Indian Gaming Association.",
+		"sourceUrl": "https://indiangaming.org/events/",
+		"homepageUrl": "https://indiangaming.org/",
+		"fetchUrl": "https://indiangaming.org/events/?ical=1",
+		"coils": ["events"],
+		"ingestionMethod": "ical_import",
+		"sourceCategory": "professional_association",
+		"adapterType": "ical_generic",
+		"adapterConfig": {},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from the National Indian Gaming Association",
+		"stewardNotes": "Relevance: medium. Fetched 2026-12-02 with browser and pipeline UAs: HTTP 200, text/calendar; charset=UTF-8 (The Events Calendar). The www. host redirects to the bare domain, which is used here. node-ical parsed 3 upcoming VEVENTs: 'Level II Commissioner Training' (2026-12-08, Las Vegas), 'Master Certification Training on Compliance Gaming' (2026-12-08), '2027 Indian Gaming Tradeshow & Convention' (2027-04-19, Las Vegas). TZID is America/New_York. robots.txt has no relevant rules.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "National American Indian Housing Council – Events",
+		"slug": "events-naihc-trainings",
+		"description": "Tribal housing trainings (HUD/ONAP), the NAIHC Legislative Summit and the NAIHC Annual Conference & Tradeshow.",
+		"sourceUrl": "https://naihc.net/events/",
+		"homepageUrl": "https://naihc.net/",
+		"fetchUrl": "https://naihc.net/events/?ical=1",
+		"coils": ["events"],
+		"ingestionMethod": "ical_import",
+		"sourceCategory": "professional_association",
+		"adapterType": "ical_generic",
+		"adapterConfig": {},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from the National American Indian Housing Council",
+		"stewardNotes": "Relevance: medium. Fetched 2026-12-02 with browser and pipeline UAs: HTTP 200, text/calendar; charset=UTF-8 (The Events Calendar). node-ical parsed 4 upcoming VEVENTs: 'D-143540 | HUD In- Person | IHP/APR | SWONAP' (2026-12-09), 'D-145295 | Contract Administration and Procurement | SPONAP' (2026-12-15), '2027 NAIHC Legislative Summit' (2027-02-02), 'NAIHC Annual Conference & Tradeshow at WinStar World Casino & Resort' (2027-06-07). TZID is America/Los_Angeles. Some training titles start with internal course codes ('D-143540 |'). robots.txt has no relevant rules.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NAFOA – Events",
+		"slug": "events-nafoa-tribal-finance",
+		"description": "NAFOA (Native American Finance Officers Association) annual conferences, fall finance and tribal economies conferences, and webinars.",
+		"sourceUrl": "https://nafoa.org/events/",
+		"homepageUrl": "https://nafoa.org/",
+		"fetchUrl": "https://nafoa.org/events/?ical=1",
+		"coils": ["events"],
+		"ingestionMethod": "ical_import",
+		"sourceCategory": "professional_association",
+		"adapterType": "ical_generic",
+		"adapterConfig": {},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from NAFOA",
+		"stewardNotes": "Relevance: medium. Fetched 2026-12-02 with browser and pipeline UAs: HTTP 200, text/calendar; charset=UTF-8 (The Events Calendar). node-ical parsed 6 upcoming VEVENTs. Samples: 'Trump Accounts: What Tribal Nations Need to Know and How to Respond' (2026-12-03 webinar), 'NAFOA 45th Annual Conference' (2027-04-25, Foxwoods), 'NAFOA 46th Annual Conference' (2028-04-23, Pechanga Resort, Temecula CA). TZID is America/New_York. The feed includes conferences listed as far ahead as 2029. robots.txt: 'User-agent: *' is allowed with 'Crawl-Delay: 20' and a Cloudflare Content-Signal of search=yes, ai-train=no, use=reference; named AI crawlers (ClaudeBot, GPTBot and others) are disallowed. A weekly fetch under a non-AI UA complies, but the steward should confirm this use fits 'reference'.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Grants.gov: tribal-eligible federal opportunities",
+		"slug": "funding-grants-gov-tribal-eligible",
+		"description": "Posted and forecasted federal funding opportunities on Grants.gov that are open to federally recognized tribal governments (eligibility 07) or other Native American tribal organizations (eligibility 11) and match Native-focused keywords.",
+		"sourceUrl": "https://www.grants.gov/search-grants",
+		"homepageUrl": "https://www.grants.gov/",
+		"fetchUrl": "https://api.grants.gov/v1/api/search2",
+		"coils": ["funding"],
+		"ingestionMethod": "api_import",
+		"sourceCategory": "government_federal",
+		"adapterType": "grants_gov_api",
+		"adapterConfig": {
+			"query_params": {
+				"keyword": "tribal OR \"Native American\" OR \"Alaska Native\" OR \"American Indian\" OR \"Indian tribes\"",
+				"eligibilities": "07|11",
+				"oppStatuses": "forecasted|posted"
+			},
+			"items_path": "data.oppHits",
+			"pagination": {
+				"param_name": "startRecordNum",
+				"page_size": 25,
+				"max_pages": 12
+			},
+			"exclude_agencies": ["HHS-IHS"],
+			"native_title_agencies": ["HHS-NIH"]
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Grants.gov",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. The search returned 258 grants open to tribes. General National Institutes of Health research grants are dropped unless the title names tribes or Native people. Indian Health Service grants are left to their own source. Forecasts import as upcoming, not open. The search gives no descriptions.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true,
+		"dedupeStrategies": ["external_id", "url_match"]
+	},
+	{
+		"name": "Native American Rights Fund – Resources",
+		"slug": "toolbox-narf-resources",
+		"description": "NARF's resource library: reports, legal guides and toolkits on land back and co-stewardship, NAGPRA and repatriation, sacred sites, voting rights, tribal sovereignty and water rights.",
+		"sourceUrl": "https://narf.org/resources/",
+		"homepageUrl": "https://narf.org",
+		"fetchUrl": "https://narf.org/feed/?post_type=resource",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://narf.org/feed/?post_type=resource",
+			"maxItems": 50
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Resources from the Native American Rights Fund",
+		"stewardNotes": "Relevance: high. Fetched 2026-12-02 with curl, using both a browser UA and the pipeline UA (KnowledgeBasket-SourceOps/1.0). HTTP 200, application/rss+xml, 10 items, 6 published in the last 12 months. The repo's fast-xml-parser, with the adapter's options, parsed it into feed title 'NARF Resources Archive - Native American Rights Fund'. Samples: 'Report: Tribal Cooperative Agreements: A National Assessment of Sovereignty, Stewardship and Land Justice' (2026-11-10), 'Honoring Ancestral Sites: A Guide to Right Relations, Care, and Return' (NAGPRA guide, 2026-01-29), 'Resources for Students and Schools: Eagle Feathers at Graduation' (2026-04-14). This is the WordPress 'resource' post type feed and carries no NARF press releases (the main /feed/ is news). Every item has a description. The guid looks like '...?post_type=resource&#038;p=18685' and is stable and unique. robots.txt allows everything except /wordpress/wp-admin/. Covers land back, cultural resource protection and governance.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NICWA – Resource Library",
+		"slug": "toolbox-nicwa-resource-library",
+		"description": "National Indian Child Welfare Association resource library: guides, fact sheets and tribal leader toolkits on ICWA implementation, tribal foster and kinship care standards, and Native family services.",
+		"sourceUrl": "https://www.nicwa.org/resources/",
+		"homepageUrl": "https://www.nicwa.org",
+		"fetchUrl": "https://www.nicwa.org/feed/?post_type=resources",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://www.nicwa.org/feed/?post_type=resources",
+			"maxItems": 50
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Resources from the National Indian Child Welfare Association",
+		"stewardNotes": "Relevance: high. Fetched 2026-12-02 with the browser UA and the pipeline UA. HTTP 200, application/rss+xml, 12 items, all 12 from the last 12 months. Repo parser feed title: 'Resource Library Archive - NICWA'. Samples: 'Tribal Leaders Guide for Supporting Relative Caregiving' (2026-11-17), 'Development and Implementation of Tribal Foster Care and Relative/Kinship Care Standards' (2026-11-17), 'Qualified Expert Witness Quick Reference Guide' (2026-09-02). Feed of the 'resources' custom post type, so it holds practical guides rather than press releases. Items carry no categories, so tags will be empty. robots.txt: Disallow is empty (all allowed).",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Native Governance Center – Resources",
+		"slug": "toolbox-native-governance-center-resources",
+		"description": "Native-led governance resources: tribal finance workshop recordings, guides for partnering with Native nations, and nation-rebuilding and constitutional reform tools.",
+		"sourceUrl": "https://nativegov.org/resources/",
+		"homepageUrl": "https://nativegov.org",
+		"fetchUrl": "https://nativegov.org/feed/?post_type=resource",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://nativegov.org/feed/?post_type=resource",
+			"maxItems": 50
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Resources from Native Governance Center",
+		"stewardNotes": "Relevance: high. Fetched 2026-12-02 with the browser UA and the pipeline UA. HTTP 200, application/rss+xml, 10 items, parsed by the repo parser. Feed title is the generic 'Native Governance Center', so publisher and organization_name will read that way. Samples: 'Better Together: Partnering with NDN Country Guide' (2025-10-16), 'Tribal Finance Essentials Workshop Recording – Policies & Procedures' (2025-06-26), 'Tribal Finance Essentials Workshop Recording – Budget & Budget Process'. Caveat: the newest item is October 2025, so nothing was added in the last 12 months. The items are evergreen resources and still current, but new items will arrive slowly. The /resources/feed/ path returns 404, so use the ?post_type=resource query form. The site's main /feed/ carries news, not resources. robots.txt allows everything except /events paging.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Urban Indian Health Institute – Resources",
+		"slug": "toolbox-uihi-resources",
+		"description": "UIHI (a Tribal Epidemiology Center) resources: data reports, fact sheets and community toolkits, including Indigenous data sovereignty ('Decolonizing Data') and community health materials.",
+		"sourceUrl": "https://www.uihi.org/resources/",
+		"homepageUrl": "https://www.uihi.org",
+		"fetchUrl": "https://www.uihi.org/feed/?post_type=leschi_resource",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://www.uihi.org/feed/?post_type=leschi_resource",
+			"maxItems": 50
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Resources from the Urban Indian Health Institute",
+		"stewardNotes": "Relevance: high. Fetched 2026-12-02 with the browser UA and the pipeline UA. HTTP 200, application/rss+xml, 10 items (about 142 KB), all 10 from the last 12 months. Samples: 'Report: Correcting the Record on Native Homelessness in King County' (2026-10-07), 'Youth Suicide Prevention & Mental Health Resources' (2026-10-07), 'Berry by Berry, Language to Carry Citations' (2026-09-10). The feed title is the generic 'Urban Indian Health Institute'. Caveat: the feed holds about 580 named XML entities (&lt;, &amp; and so on) in full-content HTML. The repo's fast-xml-parser has a 1000-expansion limit; it parsed fine today, but a much longer item could push it over, and the parse would fail. Watch for parse errors. The ?post_type=resource variant falls back to the general posts feed, so use leschi_resource. robots.txt: all allowed.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "National Indian Health Board – Resources",
+		"slug": "toolbox-nihb-resources",
+		"description": "NIHB resource library: tribal health data reports, budget books (National Tribal Budget Formulation Workgroup), Medicaid and CMS policy reports, and health equity reports for tribal health programs.",
+		"sourceUrl": "https://www.nihb.org/category/resources/",
+		"homepageUrl": "https://www.nihb.org",
+		"fetchUrl": "https://www.nihb.org/feed/?post_type=resource",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://www.nihb.org/feed/?post_type=resource",
+			"maxItems": 50
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Resources from the National Indian Health Board",
+		"stewardNotes": "Relevance: medium. Fetched 2026-12-02 with the browser UA and the pipeline UA. HTTP 200, application/rss+xml, 10 items, 3 from the last 12 months. Repo parser feed title: 'Resources Archive - National Indian Health Board'. Samples: 'FY 2028 NTBFWG Budget Book' (2026-04-28), 'Tribal Health Data Symposium 2025 Report' (2025-12-04), '2025 State Health Insurance Status Report' (2025-09-05). Items carry topic categories (for example 'Tribal Health Data', 'Indian Health Service (IHS) Budget'), which map to tags and topics. NIHB's separate 'reports' post type is meeting recaps last updated December 2024, so I left it out. robots.txt: all allowed. Rated medium because the focus is health policy, with data sovereignty and tribal budget content.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NAFOA – On-Demand Policy Webinars",
+		"slug": "toolbox-nafoa-policy-webinars",
+		"description": "Recorded NAFOA (Native American Finance Officers Association) policy webinars on tribal finance and economic development: federal grant rules, Treasury guidance, tribal tax policy and SSBCI funding.",
+		"sourceUrl": "https://nafoa.org/category/policy-webinars/",
+		"homepageUrl": "https://nafoa.org",
+		"fetchUrl": "https://nafoa.org/category/policy-webinars/feed/",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "professional_association",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://nafoa.org/category/policy-webinars/feed/",
+			"maxItems": 50
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Webinars from NAFOA",
+		"stewardNotes": "Relevance: medium. Fetched 2026-12-02 with the browser UA and the pipeline UA. HTTP 200, application/rss+xml. Repo parser feed title: 'On-Demand Policy Webinar Archives | NAFOA'. 5 items, 3 from the last 12 months. Samples: 'OMB's Proposed Rule: Potential Impacts on Federal Grants to Tribal Nations' (2026-07-10), 'Putting Your Tribe's SSBCI Funding to Work' (2026-06-23), 'Overview of Treasury Final Rules: General Welfare Exclusion & Wholly Owned Tribal Entities' (2026-01-16). Low volume (5 in the feed), but every item is a practical tribal economic development and finance resource. The main nafoa.org/feed/ is mostly weekly newsletters. robots.txt: 'User-agent: *' has no disallow (it blocks only specific AI bots such as Amazonbot and Bytespider). The pipeline UA is not blocked.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Indigenous Food and Agriculture Initiative – Publications",
+		"slug": "toolbox-ifai-publications",
+		"description": "IFAI (University of Arkansas) publications: policy analyses and briefings on tribal food sovereignty, the Farm Bill, USDA programs and land and water rules affecting Native producers and tribal nations.",
+		"sourceUrl": "https://indigenousfoodandag.com/category/publications/",
+		"homepageUrl": "https://indigenousfoodandag.com",
+		"fetchUrl": "https://indigenousfoodandag.com/category/publications/feed/",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "academic",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://indigenousfoodandag.com/category/publications/feed/",
+			"maxItems": 50
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Publications from the Indigenous Food and Agriculture Initiative",
+		"stewardNotes": "Relevance: medium. Fetched 2026-12-02 with the browser UA and the pipeline UA. HTTP 200, application/rss+xml, 10 items, all 10 from the last 12 months. Repo parser feed title: 'Publications - Indigenous Food and Agriculture Initiative'. Samples: 'USDA Proposal Threatens SNAP for Native Households' (2026-11-24), 'IFAI Analyzes Changes to WOTUS' (2026-09-23), 'IFAI Analysis: Native Children's Commission Implementation Act of 2026' (2026-08-10). Item links carry '?utm_source=rss&#038;utm_medium=...'. normalizeUrl treats '#038;...' as a fragment and drops it, along with utm_source, so stored URLs come out clean. Caveats: (1) the category mixes analysis with some timely policy-briefing items, so a steward may want to spot-check; (2) about 465 named XML entities in full content, under the parser's 1000-expansion limit today. The main /feed/ also mixes in jobs and funding items, so use this category feed. robots.txt disallows only /wp-admin/.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NCAI Working in Indian Country job listings",
+		"slug": "jobs-ncai-working-in-indian-country",
+		"description": "Job listings that the National Congress of American Indians gathers from tribal governments, tribal organizations and Native nonprofits across the country.",
+		"sourceUrl": "https://www.ncai.org/resources/job-listings",
+		"homepageUrl": "https://www.ncai.org",
+		"fetchUrl": "https://www.ncai.org/resources/job-listings",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "professional_association",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article[class*='jobCardContainer']",
+			"fieldRules": {
+				"title": {
+					"selector": "h4",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a[href]",
+					"extract": "href"
+				},
+				"location": {
+					"selector": "small",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"organization": {
+					"selector": "h5",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://www.ncai.org",
+			"maxItems": 50
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from National Congress of American Indians",
+		"stewardNotes": "Checked 2026-12-27 with the project tester: 7 records, newest first. This is page 1 of 7, about 49 jobs in all, so a daily run catches new posts but the first import misses the older ones. National board, mostly outside California. Closing dates appear only on each job's own page (for example 'Closing Feb 1, 2027'), which the importer cannot read into a job yet. robots.txt returns 404.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Native Americans in Philanthropy job board",
+		"slug": "jobs-native-americans-in-philanthropy",
+		"description": "Job board run by Native Americans in Philanthropy, with roles at Native-led nonprofits, foundations, tribal health centers and philanthropy organizations.",
+		"sourceUrl": "https://nativephilanthropy.org/job-board",
+		"homepageUrl": "https://nativephilanthropy.org",
+		"fetchUrl": "https://nativephilanthropy.org/job-board",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "nonprofit",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "div.jlOuter",
+			"fieldRules": {
+				"title": {
+					"selector": ".jobHeading h3",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a[href]",
+					"extract": "href"
+				},
+				"organization": {
+					"selector": ".jobCompany",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://nativephilanthropy.org",
+			"maxItems": 80
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Native Americans in Philanthropy",
+		"stewardNotes": "Relevance: high. Verified 2026-12-02. HTTP 200 text/html (HubSpot CMS) with a browser UA and with the pipeline UA. Tested with cheerio: 64 items, listed between October and December 2026. Samples: 'Chief Executive Officer' (Gerald L. Ignace Indian Health Center, listed December 1, 2026), 'IT & Facilities Technician' (First Nations Development Institute), 'Executive Assistant to the Managing Director' (NAP). The hrefs are absolute. robots.txt disallows only HubSpot preview paths. The posted date is not mapped: it carries a 'Listed ' prefix that parseDateLike cannot read, and mapping 'date' would also set closing_date. The employer name goes into description.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NNAHRA open positions",
+		"slug": "jobs-nnahra-open-positions",
+		"description": "Open positions at tribal governments, tribal enterprises and tribal health programs, posted by the National Native American Human Resources Association.",
+		"sourceUrl": "https://nnahra.org/open-positions/",
+		"homepageUrl": "https://nnahra.org",
+		"fetchUrl": "https://nnahra.org/open-positions/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "professional_association",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": ".e-loop-item:has(a[href*='/job-posting/'])",
+			"fieldRules": {
+				"title": {
+					"selector": "h3",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a[href*='/job-posting/']",
+					"extract": "href"
+				},
+				"description": {
+					"selector": ".elementor-widget-text-editor",
+					"extract": "text",
+					"transform": "strip_html"
+				},
+				"date": {
+					"selector": "time",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://nnahra.org",
+			"maxItems": 50
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from National Native American Human Resources Association",
+		"stewardNotes": "Checked 2026-12-27 with the project tester: 10 records with posted dates, 4 of them in California. No closing date seen on the list or on the one job page checked. robots.txt allows the page.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Tribal College Journal job board",
+		"slug": "jobs-tribal-college-journal",
+		"description": "Jobs at tribal colleges and universities and other Native-serving institutions, including faculty, administration, student services and facilities roles.",
+		"sourceUrl": "https://jobs.tribalcollegejournal.org/jobs/",
+		"homepageUrl": "https://tribalcollegejournal.org",
+		"fetchUrl": "https://jobs.tribalcollegejournal.org/jobs/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "news_media",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": ".listing-item__jobs",
+			"fieldRules": {
+				"title": {
+					"selector": ".listing-item__title a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": ".listing-item__title a",
+					"extract": "href"
+				},
+				"description": {
+					"selector": ".listing-item__desc",
+					"extract": "text",
+					"transform": "strip_html"
+				},
+				"location": {
+					"selector": ".listing-item__info--item-location",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"organization": {
+					"selector": ".listing-item__info--item-company",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://jobs.tribalcollegejournal.org",
+			"maxItems": 40
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Tribal College Journal",
+		"stewardNotes": "Relevance: high. Verified 2026-12-02. With the pipeline UA (KnowledgeBasket-SourceOps/1.0) the page returns HTTP 200 text/html and 109 KB. The browser-UA check got 403 (nginx), so the site blocks generic browser UAs but serves the pipeline UA. Tested with cheerio: 20 items on page 1, out of about 90 open jobs on the board. Samples: 'Tribal Research & Education in Ecosystem Sciences (TREES) Center Director' (Salish Kootenai College, Dec 02 2026), 'Human Resources Generalist' (California Indian Nations College, Palm Desert CA, Nov 25 2026), 'Assistant Registrar' (Bureau of Indian Education / Haskell, Nov 24 2026). The hrefs are absolute. robots.txt for * disallows only /files/files/, /download/ and /application-redirect/. Caveats: (1) Most posts come from tribal colleges, but a few are mainstream universities (Cornell, Oklahoma City University), so a reviewer should screen relevance. (2) The .listing-item__date value is not mapped, because 'date' becomes closing_date. (3) employer and location are extra fields that normalizeJob ignores.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NAFOA job board",
+		"slug": "jobs-nafoa-job-board",
+		"description": "Finance, accounting, economic development and executive jobs at tribal governments and tribal enterprises, posted on the Native American Finance Officers Association job board.",
+		"sourceUrl": "https://nafoa.org/jobs/",
+		"homepageUrl": "https://nafoa.org",
+		"fetchUrl": "https://nafoa.org/?feed=job_feed",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "professional_association",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "item",
+			"fieldRules": {
+				"title": {
+					"selector": "title",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "guid",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"organization": {
+					"selector": "job_listing\\:company",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"location": {
+					"selector": "job_listing\\:location",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"type": {
+					"selector": "job_listing\\:job_type",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"pay": {
+					"selector": "job_listing\\:salary",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"date": {
+					"selector": "pubdate",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"description": {
+					"selector": "description",
+					"extract": "text",
+					"transform": "strip_html"
+				}
+			},
+			"baseUrl": "https://nafoa.org",
+			"maxItems": 30
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Native American Finance Officers Association",
+		"stewardNotes": "Relevance: high. Verified 2026-12-02. The WP Job Manager feed returns HTTP 200 application/rss+xml, and the pipeline UA also gets 200. html_selector parses the RSS (cheerio in HTML mode): 10 items, pubDates Nov 16 to Dec 1 2026. Samples: 'RFP Indirect Cost Rate Proposal Consultant' (Nez Perce Tribe), 'Facilities Director' (Coyote Valley Band of Pomo Indians, Redwood Valley CA), 'Lending Staff Accountant'. Why html_selector on RSS: rss_generic does not support the jobs coil. In HTML mode <link> is a void element, so url comes from <guid> (https://nafoa.org/?post_type=job_listing&p=N, which redirects to the permalink with 200). CDATA descriptions and job_listing:* fields come back empty, so only title and url are ingested. Switch to rss_generic if it gains jobs. robots.txt: 'User-agent: *' allows /, Crawl-delay 20, Content-Signal search=yes and ai-train=no. Several named AI crawlers are disallowed. The pipeline UA is not among them, but content should not be used for model training.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NativeHire tribal employment database",
+		"slug": "jobs-nativehire-tribal-employment-database",
+		"description": "Tribal Employment Database job board with jobs at tribal nations, tribal enterprises and Native-serving organizations, many in Southern and Central California.",
+		"sourceUrl": "https://www.nativehire.org/",
+		"homepageUrl": "https://www.nativehire.org",
+		"fetchUrl": "https://www.nativehire.org/?feed=job_feed",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "aggregator",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "item",
+			"fieldRules": {
+				"title": {
+					"selector": "title",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "guid",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"organization": {
+					"selector": "job_listing\\:company",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"location": {
+					"selector": "job_listing\\:location",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"type": {
+					"selector": "job_listing\\:job_type",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"pay": {
+					"selector": "job_listing\\:salary",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"date": {
+					"selector": "pubdate",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"description": {
+					"selector": "description",
+					"extract": "text",
+					"transform": "strip_html"
+				}
+			},
+			"baseUrl": "https://www.nativehire.org",
+			"maxItems": 30
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from NativeHire",
+		"stewardNotes": "Relevance: high. Verified 2026-12-02. The WP Job Manager feed returns HTTP 200 application/rss+xml, and the pipeline UA also gets 200. Tested with cheerio: 10 items, pubDates Nov 19 to Dec 1 2026. Samples: 'Director of Finance and Accounting - Kijik Corporation', 'Serrano Language Instructor' (Yuhaaviatam of San Manuel Nation), 'Workforce Development Coordinator III'. robots.txt disallows only /wp-admin/. It uses the same RSS-through-html_selector approach as NAFOA: url comes from <guid>, and CDATA descriptions are lost. The feed holds only the latest 10, so a daily fetch is needed to avoid missing jobs.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Chapa-De Indian Health careers",
+		"slug": "jobs-chapa-de-indian-health",
+		"description": "Clinical, dental, behavioral health and operations jobs at Chapa-De Indian Health clinics in Auburn, Grass Valley and Rocklin in the Sierra Nevada foothills.",
+		"sourceUrl": "https://chapadeindianhealth.na.teamtailor.com/jobs",
+		"homepageUrl": "https://www.chapa-de.org",
+		"fetchUrl": "https://chapadeindianhealth.na.teamtailor.com/jobs",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "nonprofit",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "ul#jobs_list_container > li",
+			"fieldRules": {
+				"title": {
+					"selector": "a[href*='/jobs/']",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a[href*='/jobs/']",
+					"extract": "href"
+				},
+				"description": {
+					"selector": "div.text-md",
+					"extract": "text",
+					"transform": "strip_html"
+				}
+			},
+			"baseUrl": "https://chapadeindianhealth.na.teamtailor.com",
+			"maxItems": 50,
+			"fixedValues": {
+				"organization_name": "Chapa-De Indian Health",
+				"location_state": "CA"
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Chapa-De Indian Health",
+		"stewardNotes": "Relevance: high. Verified 2026-12-02. HTTP 200 text/html (Teamtailor). The pipeline UA also gets 200. Tested with cheerio: 20 items on the first page, out of 30 open jobs (the rest load via show_more?page=2). Samples: 'Facilities Technician' (Rocklin), 'Security Officer (On-Call)' (Auburn), 'Lead Registered Dental Hygienist' (Grass Valley). robots.txt disallows only /app/, /messages/, /jobs/internal/ and similar paths. Teamtailor also publishes https://chapadeindianhealth.na.teamtailor.com/jobs.rss (200 application/rss+xml, 30 items, pubDates Sep 3 to Dec 2 2026). Switch to it once rss_generic supports jobs, because it covers every job. The description div holds location and department text.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Toiyabe Indian Health Project careers",
+		"slug": "jobs-toiyabe-indian-health-project",
+		"description": "Jobs at Toiyabe Indian Health Project, the tribal health consortium serving Eastern Sierra tribes in Inyo and Mono counties (Bishop, Lone Pine, Coleville and other sites).",
+		"sourceUrl": "https://www.toiyabe.us/home/about/careers/",
+		"homepageUrl": "https://www.toiyabe.us",
+		"fetchUrl": "https://www.toiyabe.us/home/about/careers/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "nonprofit",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article.category-careers",
+			"fieldRules": {
+				"title": {
+					"selector": "h2.eael-entry-title a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "h2.eael-entry-title a",
+					"extract": "href"
+				}
+			},
+			"baseUrl": "https://www.toiyabe.us",
+			"maxItems": 40,
+			"fixedValues": {
+				"organization_name": "Toiyabe Indian Health Project",
+				"location_state": "CA"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from Toiyabe Indian Health Project",
+		"stewardNotes": "Checked 2026-12-27 with the project tester: 11 records. Job pages show a posted date but no closing date. robots.txt allows the page and asks for 10 seconds between requests.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "United Auburn Indian Community careers",
+		"slug": "jobs-united-auburn-indian-community",
+		"description": "Tribal government jobs at the United Auburn Indian Community (Auburn Rancheria) in Placer County, linking to the tribe's UltiPro applicant portal.",
+		"sourceUrl": "https://www.auburnrancheria.com/careers/",
+		"homepageUrl": "https://www.auburnrancheria.com",
+		"fetchUrl": "https://www.auburnrancheria.com/careers/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_tribal",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "p:has(a[href*='OpportunityDetail'])",
+			"fieldRules": {
+				"title": {
+					"selector": "a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a",
+					"extract": "href"
+				}
+			},
+			"baseUrl": "https://www.auburnrancheria.com",
+			"maxItems": 30,
+			"fixedValues": {
+				"organization_name": "United Auburn Indian Community",
+				"location_state": "CA"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from United Auburn Indian Community",
+		"stewardNotes": "Checked 2026-12-27 with the project tester: 3 records (case worker, head chef, applications analyst); no casino jobs among them. No closing date shown. Links go to the tribe's UKG board, which forbids robots, so do not fetch the job pages. The tribe's own robots.txt answered 403, so no policy could be read.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Grants.gov: tribal-eligible federal opportunities",
+		"slug": "funding-grants-gov-tribal-eligible",
+		"description": "Posted and forecasted federal funding opportunities on Grants.gov that are open to federally recognized tribal governments (eligibility 07) or other Native American tribal organizations (eligibility 11) and mention tribes or Native people, without general NIH research notices.",
+		"sourceUrl": "https://www.grants.gov/search-grants",
+		"homepageUrl": "https://www.grants.gov/",
+		"fetchUrl": "https://api.grants.gov/v1/api/search2",
+		"coils": ["funding"],
+		"ingestionMethod": "api_import",
+		"sourceCategory": "government_federal",
+		"adapterType": "grants_gov_api",
+		"adapterConfig": {
+			"query_params": {
+				"keyword": "(tribal OR \"Native American\" OR \"Alaska Native\" OR \"American Indian\" OR \"Indian tribes\") NOT NIH NOT \"Great Lakes\" NOT \"Unaccompanied Alien\" NOT Appalachian",
+				"eligibilities": "07|11",
+				"oppStatuses": "forecasted|posted"
+			},
+			"items_path": "data.oppHits",
+			"pagination": {
+				"param_name": "startRecordNum",
+				"page_size": 250,
+				"max_pages": 4
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Grants.gov",
+		"stewardNotes": "Checked 2026-12-27. The old query matched 260 opportunities but stopped at 250 (10 pages of 25), so 10 were lost, and 165 of the 260 were NIH research notices. This version adds NOT NIH and three region exclusions, and reads 250 a page. The NIH notices written for Native health (NARCH, TURTLE, TIRBEE, Native American health research) still come through. Cost of the exclusions: one useful NOAA B-WET notice (364424, due 2027-03-01) mentions the Great Lakes and is dropped. By title, about a third of the results are written for tribes; most of the rest are open to tribes among others, and some are no use in California (EDA planning for other regions, Alaska marine education, clinic service-area renewals). Reject those once in review. US government data.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true,
+		"dedupeStrategies": ["external_id", "url_match"]
 	}
 ]

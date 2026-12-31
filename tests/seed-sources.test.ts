@@ -18,7 +18,7 @@ describe('coil source seed file', () => {
 	const rows = seedSourceRows(coilSources);
 
 	it('keeps every entry, with a unique slug', () => {
-		expect(rows).toHaveLength(30);
+		expect(rows).toHaveLength(149);
 		expect(rows).toHaveLength(coilSources.length);
 		const slugs = coilSources.map((entry) => entry.slug);
 		expect(slugs.every(Boolean)).toBe(true);
@@ -35,14 +35,27 @@ describe('coil source seed file', () => {
 		}
 	});
 
+	it('never lists the same source or fetch URL twice', () => {
+		const sourceUrls = rows.map((row) => row.sourceUrl);
+		const fetchUrls = rows.flatMap((row) => (row.fetchUrl ? [row.fetchUrl] : []));
+		for (const urls of [sourceUrls, fetchUrls])
+			expect(urls.filter((url, index) => urls.indexOf(url) !== index)).toEqual([]);
+	});
+
 	it.each(rows.map((row) => [row.slug, row] as const))(
-		'%s has a valid adapter config for its coils',
+		'%s has a valid config for its coils',
 		(_slug, row) => {
+			expect(row.coils?.length).toBeGreaterThan(0);
+			expect(() => new URL(row.fetchUrl ?? row.sourceUrl)).not.toThrow();
+			if (row.ingestionMethod === 'manual_with_reminder') {
+				// A person visits these, so there is no adapter to check.
+				expect(row.adapterType).toBeNull();
+				return;
+			}
+
 			const adapter = adapterRegistry.get(row.adapterType);
 			expect(adapter, `adapter ${row.adapterType}`).toBeDefined();
 			for (const coil of row.coils ?? []) expect(adapter!.supportedCoils).toContain(coil);
-			expect(row.coils?.length).toBeGreaterThan(0);
-			expect(() => new URL(row.fetchUrl ?? row.sourceUrl)).not.toThrow();
 
 			// USAJOBS headers resolve from the environment at run time.
 			vi.stubEnv('USAJOBS_API_KEY', 'test-key');

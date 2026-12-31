@@ -69,6 +69,9 @@ export function normalizeListedJob(
 	};
 }
 
+const PAY_WORDING_ONLY =
+	/\b(?:up\s+to|max(?:imum)?|no\s+more\s+than|under|less\s+than|bonus(?:es)?|stipends?|incentives?|allowances?|relocation|differentials?)\b/i;
+
 function jobPay(fields: Record<string, unknown>, type: string | null) {
 	const pay = readText(fields.pay);
 	const text = pay ?? type ?? '';
@@ -112,7 +115,7 @@ function jobPay(fields: Record<string, unknown>, type: string | null) {
 	const hasPay =
 		statedAmounts.length > 0 || (hasTextPay && amounts.some(([amount]) => parseNumberLike(amount)));
 	const structured =
-		(!hasTextPay || joined) &&
+		(!hasTextPay || (joined && !PAY_WORDING_ONLY.test(text))) &&
 		period !== null &&
 		(min !== null || max !== null) &&
 		(min === null || max === null || min <= max);

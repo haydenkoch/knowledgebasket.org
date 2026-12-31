@@ -93,6 +93,22 @@ it.each([{ typo: 'x' }, { region: 3 }, { resource_type: 'course' }, { organizati
 it.each<[string, number | null, number | null, string | null, boolean]>([
 	['Full-Time Regular - $30.12 Hourly', 30.12, null, 'hourly', true],
 	['$25.00 - $31.50 Hourly', 25, 31.5, 'hourly', true],
+	['Starting at $25 hourly', 25, null, 'hourly', true],
+	['From $25 hourly', 25, null, 'hourly', true],
+	...[
+		'Up to $85,000 annually',
+		'Maximum $40 hourly',
+		'$40/hr max',
+		'no more than $40 hourly',
+		'under $40 hourly',
+		'less than $40 hourly',
+		'$2,000 sign-on bonus, paid monthly',
+		'$2,000 stipend, paid monthly',
+		'$2,000 incentive, paid monthly',
+		'$2,000 allowance, paid monthly',
+		'$2,000 relocation payment, paid monthly',
+		'$2,000 differential, paid monthly'
+	].map((pay): [string, null, null, null, boolean] => [pay, null, null, null, true]),
 	['$68,000 - $85,000 Annually', 68000, 85000, 'annual', true],
 	['$68K - $85K Annually', 68000, 85000, 'annual', true],
 	['$25.00 - 31.50 Hourly', 25, 31.5, 'hourly', true],

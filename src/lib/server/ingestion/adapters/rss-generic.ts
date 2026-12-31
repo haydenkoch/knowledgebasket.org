@@ -1,4 +1,5 @@
 import { isDeadlinePast } from '../../../utils/deadline';
+import { decodeHtmlEntities } from '$lib/utils/format';
 import { XMLParser } from 'fast-xml-parser';
 import { normalizeUrl } from '../dedupe';
 import {
@@ -46,6 +47,7 @@ const parser = new XMLParser({
 	ignoreAttributes: false,
 	attributeNamePrefix: '',
 	parseTagValue: false,
+	processEntities: false,
 	parseAttributeValue: false,
 	removeNSPrefix: true,
 	textNodeName: 'text'
@@ -187,11 +189,16 @@ export const rssGenericAdapter: IngestionAdapter = {
 	}
 };
 
+function cleanFeedText(value: string | null) {
+	// Unescape markup before cleanText strips tags and decodes the remaining text.
+	return cleanText(value?.replace(/&lt;\/?[a-z][\s\S]*?&gt;/gi, decodeHtmlEntities));
+}
+
 function getItemsFromFeed(feed: Record<string, unknown>) {
 	const rss = feed.rss as { channel?: Record<string, unknown> } | undefined;
 	if (rss?.channel) {
 		return {
-			feedTitle: readString(rss.channel.title),
+			feedTitle: cleanFeedText(readString(rss.channel.title)),
 			items: asArray(rss.channel.item)
 		};
 	}
@@ -199,7 +206,7 @@ function getItemsFromFeed(feed: Record<string, unknown>) {
 	const atom = feed.feed as Record<string, unknown> | undefined;
 	if (atom) {
 		return {
-			feedTitle: readString(atom.title),
+			feedTitle: cleanFeedText(readString(atom.title)),
 			items: asArray(atom.entry)
 		};
 	}
@@ -213,18 +220,32 @@ function toParsedItem(
 	config: RssAdapterConfig
 ): ParsedItem {
 	const readMapped = (key: string) => readMappedValue(item, config.fieldMap?.[key]);
-	const link = normalizeUrl(readString(readMapped('url')) ?? extractLink(item.link));
-	const guid = readString(readMapped('guid')) ?? readString(item.guid);
+	const rawLink = readString(readMapped('url')) ?? extractLink(item.link);
+	const link = rawLink ? normalizeUrl(decodeHtmlEntities(rawLink)) : null;
+	const rawGuid = readString(readMapped('guid')) ?? readString(item.guid);
+	const guid = rawGuid ? decodeHtmlEntities(rawGuid) : null;
+	const mappedId =
+		readString(readMapped('source_item_id')) ??
+		readMappedSourceItemId(item, config.sourceItemIdPath);
+	const description = [
+		readString(readMapped('description')),
+		// <content:encoded>: the parser drops namespace prefixes.
+		readString(item.encoded),
+		readString(item.content),
+		readString(item.summary),
+		readString(item.description)
+	]
+		.map((value) =>
+			cleanFeedText(value)?.replace(
+				/(?:^|\s+)The post (?:(?!\bThe post ).)+? appeared first on .+\.\s*$/i,
+				''
+			)
+		)
+		.find(Boolean);
 	return {
 		fields: {
-			title: cleanText(readString(readMapped('title')) ?? readString(item.title)),
-			description:
-				cleanText(readString(readMapped('description'))) ??
-				// <content:encoded>: the parser drops namespace prefixes.
-				cleanText(readString(item.encoded)) ??
-				cleanText(readString(item.content)) ??
-				cleanText(readString(item.summary)) ??
-				cleanText(readString(item.description)),
+			title: cleanFeedText(readString(readMapped('title')) ?? readString(item.title)),
+			description: description || null,
 			url: link,
 			published_at:
 				parseDateLike(readMapped('published_at')) ??
@@ -233,27 +254,23 @@ function toParsedItem(
 				parseDateLike(item.updated) ??
 				null,
 			deadline: parseDateLike(readMapped('deadline')),
-			deadline_text: cleanText(readString(readMapped('deadline'))),
+			deadline_text: cleanFeedText(readString(readMapped('deadline'))),
 			start_date: parseDateField(readMapped('start_date')),
 			event_date: parseDateField(readMapped('event_date')),
-			location: cleanText(readString(readMapped('location'))),
-			employer: cleanText(readString(readMapped('employer'))),
+			location: cleanFeedText(readString(readMapped('location'))),
+			employer: cleanFeedText(readString(readMapped('employer'))),
 			categories: extractCategories(readMapped('categories') ?? item.category),
 			// <job_listing:job_type>: the parser drops the prefix.
 			job_type: extractCategories(readMapped('job_type') ?? item.job_type).join(', '),
 			author:
-				cleanText(readString(readMapped('author'))) ??
-				cleanText(readString(item.creator)) ??
-				cleanText(readString(item.author)) ??
-				cleanText(readNestedString(item.author, 'name')),
-			feed_title: cleanText(readString(readMapped('feed_title'))) ?? feedTitle,
+				cleanFeedText(readString(readMapped('author'))) ??
+				cleanFeedText(readString(item.creator)) ??
+				cleanFeedText(readString(item.author)) ??
+				cleanFeedText(readNestedString(item.author, 'name')),
+			feed_title: cleanFeedText(readString(readMapped('feed_title'))) ?? feedTitle,
 			guid
 		},
-		sourceItemId:
-			readString(readMapped('source_item_id')) ??
-			readMappedSourceItemId(item, config.sourceItemIdPath) ??
-			guid ??
-			link,
+		sourceItemId: mappedId ? decodeHtmlEntities(mappedId) : (guid ?? link),
 		sourceItemUrl: link
 	};
 }
@@ -287,7 +304,7 @@ function normalizeEvent(item: ParsedItem, config?: AdapterConfig): NormalizedEve
 		parseDateDetail(item.fields.published_at);
 	const startDate = requireEventDate(date?.iso ?? null, config);
 	const url = normalizeUrl(readString(item.fields.url));
-	const description = cleanText(readString(item.fields.description));
+	const description = readString(item.fields.description);
 	const categories = splitTags(item.fields.categories);
 
 	return {
@@ -326,7 +343,7 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 	const deadline = parseDateLike(item.fields.deadline);
 	const title = readString(item.fields.title) ?? 'Untitled funding';
 	const url = normalizeUrl(readString(item.fields.url));
-	const description = cleanText(readString(item.fields.description));
+	const description = readString(item.fields.description);
 
 	return {
 		coil: 'funding',
@@ -364,7 +381,7 @@ function normalizeJob(item: ParsedItem, config: RssAdapterConfig): NormalizedJob
 	return {
 		coil: 'jobs',
 		title: readString(item.fields.title) ?? 'Untitled job',
-		description: cleanText(readString(item.fields.description)),
+		description: readString(item.fields.description),
 		url,
 		organization_name: readString(item.fields.employer) ?? readString(config.defaultEmployer),
 		organization_id: null,
@@ -392,7 +409,7 @@ function normalizeToolbox(item: ParsedItem): NormalizedToolboxItem {
 	return {
 		coil: 'toolbox',
 		title: readString(item.fields.title) ?? 'Untitled resource',
-		description: cleanText(readString(item.fields.description)),
+		description: readString(item.fields.description),
 		url,
 		organization_name: readString(item.fields.feed_title),
 		organization_id: null,
@@ -472,12 +489,12 @@ function extractCategories(value: unknown): string[] {
 	if (Array.isArray(value)) {
 		return value.flatMap((entry) => extractCategories(entry));
 	}
-	if (typeof value === 'string') return splitTags(value);
+	if (typeof value === 'string') return splitTags(value).map(decodeHtmlEntities);
 	if (value && typeof value === 'object') {
 		const record = value as Record<string, unknown>;
 		return splitTags(
 			readString(record.text) ?? readString(record.term) ?? readString(record.label)
-		);
+		).map(decodeHtmlEntities);
 	}
 	return [];
 }

@@ -1,5 +1,5 @@
 import ical from 'node-ical';
-import { stripHtml } from '$lib/utils/format';
+import { decodeHtmlEntities, stripHtml } from '$lib/utils/format';
 
 export interface ParsedIcalEvent {
 	uid: string;
@@ -37,7 +37,8 @@ type RawIcalEvent = {
 
 export function parseIcalEvents(rawContent: string): ParsedIcalEvent[] {
 	// A web page or an error text parses as a calendar with no events.
-	if (!/BEGIN:VCALENDAR/i.test(rawContent)) throw new Error('This is not a calendar.');
+	if (!/^BEGIN:VCALENDAR\r?\n(?:[\s\S]*\n)?END:VCALENDAR$/i.test(rawContent.trim()))
+		throw new Error('This is not a calendar.');
 	const parsed = ical.parseICS(rawContent) as Record<string, RawIcalEvent | undefined>;
 	const events: ParsedIcalEvent[] = [];
 	const seen = new Set<string>();
@@ -95,14 +96,8 @@ function toDate(value: Date | string | undefined): Date | null {
 }
 
 function normalizeCategories(value: string[] | string | undefined): string[] {
-	if (Array.isArray(value)) return value.map((entry) => entry.trim()).filter(Boolean);
-	if (typeof value === 'string') {
-		return value
-			.split(',')
-			.map((entry) => entry.trim())
-			.filter(Boolean);
-	}
-	return [];
+	const categories = Array.isArray(value) ? value : (value?.split(',') ?? []);
+	return categories.map((entry) => decodeHtmlEntities(entry).trim()).filter(Boolean);
 }
 
 function normalizeAttachments(value: RawIcalEvent['attach']): string[] {

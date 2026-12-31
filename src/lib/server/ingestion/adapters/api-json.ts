@@ -43,7 +43,12 @@ export const apiJsonAdapter: IngestionAdapter = {
 	async fetch(source): Promise<FetchResult> {
 		const resolved = resolveApiConfig(source, source.adapterConfig as ApiAdapterConfig);
 		if (resolved.mode === 'arcgis') {
-			return fetchArcGisFeatures(resolved.serviceUrl, resolved.maxPages, resolved.pageSize);
+			return fetchArcGisFeatures(
+				resolved.serviceUrl,
+				resolved.outFields,
+				resolved.maxPages,
+				resolved.pageSize
+			);
 		}
 
 		const aggregatedItems: unknown[] = [];
@@ -187,6 +192,18 @@ function resolveApiConfig(source: SourceRecord, config: ApiAdapterConfig) {
 			mode: 'arcgis' as const,
 			serviceUrl:
 				'https://services1.arcgis.com/UxqqIfhng71wUT9x/arcgis/rest/services/TribalLeadership_Directory/FeatureServer/0',
+			// A listing is built from these columns.
+			outFields: [
+				'OBJECTID',
+				'tribefullname',
+				'tribealternatename',
+				'biaregion',
+				'physicaladdress',
+				'city',
+				'state',
+				'zipcode',
+				'website'
+			],
 			pageSize: 200,
 			maxPages: 10
 		};
@@ -212,7 +229,12 @@ function resolveApiConfig(source: SourceRecord, config: ApiAdapterConfig) {
 	};
 }
 
-async function fetchArcGisFeatures(serviceUrl: string, maxPages: number, pageSize: number) {
+async function fetchArcGisFeatures(
+	serviceUrl: string,
+	outFields: string[],
+	maxPages: number,
+	pageSize: number
+) {
 	const items: Array<Record<string, unknown>> = [];
 	let lastFetch: FetchResult | null = null;
 
@@ -221,7 +243,7 @@ async function fetchArcGisFeatures(serviceUrl: string, maxPages: number, pageSiz
 		const { fetchResult, data } = await fetchJson<Record<string, unknown>>(queryUrl, {
 			query: {
 				where: '1=1',
-				outFields: '*',
+				outFields: outFields.join(','),
 				f: 'json',
 				resultOffset: page * pageSize,
 				resultRecordCount: pageSize
@@ -237,7 +259,11 @@ async function fetchArcGisFeatures(serviceUrl: string, maxPages: number, pageSiz
 					? ((entry as Record<string, unknown>).attributes as Record<string, unknown> | undefined)
 					: undefined
 			)
-			.filter((entry): entry is Record<string, unknown> => Boolean(entry));
+			.filter((entry): entry is Record<string, unknown> => Boolean(entry))
+			// The reply can carry columns that were not asked for.
+			.map((entry) =>
+				Object.fromEntries(Object.entries(entry).filter(([name]) => outFields.includes(name)))
+			);
 		items.push(...mapped);
 		if (mapped.length < pageSize) break;
 	}

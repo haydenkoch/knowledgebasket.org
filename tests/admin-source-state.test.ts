@@ -20,6 +20,7 @@ const source = {
 	enabled: true,
 	quarantined: false,
 	ingestionMethod: 'rss_import',
+	adapterType: 'rss_generic' as string | null,
 	quarantineReason: null,
 	consecutiveFailureCount: 0
 };
@@ -36,6 +37,14 @@ describe('what staff are told about a source', () => {
 		for (const off of [{ enabled: false }, { status: 'paused' }, { status: 'deprecated' }])
 			expect(sourceState({ ...source, healthStatus: 'broken', ...off }).problem).toBe(false);
 		expect(sourceState({ ...source, healthStatus: 'broken' }).problem).toBe(true);
+	});
+
+	it('is only not set up until its reader is chosen', () => {
+		const found = { status: 'discovered', enabled: false, healthStatus: 'unknown' };
+		expect(label({ ...found, adapterType: null })).toBe('Not set up');
+		expect(label(found)).toBe('Off');
+		expect(label({ ...found, enabled: true })).toBe('Off');
+		expect(label({ ...found, status: 'configuring' })).toBe('Setting up');
 	});
 
 	it('says why it needs attention, and nothing when it does not', () => {
@@ -258,10 +267,7 @@ it.runIf(Boolean(process.env.DATABASE_URL))('the sidebar counts what the inbox l
 	const { db } = await import('../src/lib/server/db');
 	const { events, jobs } = await import('../src/lib/server/db/schema');
 	const { getAdminQueueSnapshot, getWaitingCount } = await import('../src/lib/server/admin-review');
-	const listed = async (isAdmin: boolean) =>
-		(await getAdminQueueSnapshot()).sections
-			.filter(({ key }) => isAdmin || key !== 'claims')
-			.reduce((sum, { count }) => sum + count, 0);
+	const listed = async (isAdmin: boolean) => (await getAdminQueueSnapshot('all', 1, isAdmin)).total;
 	const before = await getWaitingCount(true);
 	const slug = crypto.randomUUID();
 	try {
@@ -286,6 +292,7 @@ describe('the setting that fixes a problem', () => {
 		enabled: true,
 		quarantined: false,
 		ingestionMethod: 'ical_import',
+		adapterType: 'ical_generic',
 		consecutiveFailureCount: 3,
 		sourceUrl: 'https://example.org/events',
 		fetchUrl: 'https://example.org/events.ics' as string | null,

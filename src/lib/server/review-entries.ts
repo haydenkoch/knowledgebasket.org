@@ -8,7 +8,7 @@ import { publicationIssue } from './publication';
 import { sanitizeRichTextHtml } from './sanitize-rich-text';
 import { formatDisplayDateTime, formatDisplayValue, isUrlLike } from '$lib/utils/display';
 import { isDeadlinePast } from '$lib/utils/deadline';
-import { stripHtml } from '$lib/utils/format';
+import { money, stripHtml } from '$lib/utils/format';
 
 const typeNames: Record<CoilKey, string> = {
 	events: 'Event',
@@ -139,6 +139,8 @@ function fieldText(key: string, value: unknown): string {
 	if (key === 'description') return stripHtml(String(value));
 	if (key === 'start_date' || key === 'end_date')
 		return formatDisplayDateTime(String(value), undefined, '');
+	if (typeof value === 'number' && /^(amount|salary)_(min|max)$/.test(key))
+		return money(value, value) ?? '';
 	if (key === 'image_url')
 		return URL.canParse(String(value))
 			? `Picture on ${new URL(String(value)).hostname.replace(/^www\./, '')}`
@@ -329,6 +331,15 @@ export function importEntry(
 		selectable: item.bulkEligible,
 		facts: Object.keys(importFields).flatMap((key) => {
 			if (['title', 'description', 'image_url'].includes(key) || fields[key] === false) return [];
+			// One amount or range, unless the source also put it in its own words.
+			const [, amount, end] = /^(amount|salary)_(min|max)$/.exec(key) ?? [];
+			if (amount && !fields[`${amount}_description`]) {
+				if (end === 'max') return [];
+				const [min, max] = ['min', 'max'].map((part) => fields[`${amount}_${part}`]);
+				return (
+					fact(importFields[`${amount}_description`], money(min as number, max as number)) ?? []
+				);
+			}
 			if (key === 'location_city' && town) return fact('Location', town) ?? [];
 			if (key === 'location_state' && town) return [];
 			if (key === 'region' && town.split(', ').includes(String(fields.region))) return [];

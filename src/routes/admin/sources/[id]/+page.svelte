@@ -467,6 +467,7 @@
 				{@render choice('fetchCadence', 'How often it is checked', shown.fetchCadence, cadences)}
 			</div>
 			<TextField name="description" label="Description" value={shown.description} rows={2} />
+			<TextField name="stewardNotes" label="Notes for staff" value={shown.stewardNotes} rows={3} />
 
 			<section aria-labelledby="publishing" class="space-y-3 border-t pt-4">
 				<h2 id="publishing" class="text-sm font-semibold">Publishing</h2>
@@ -568,12 +569,6 @@
 						label="Reader settings (JSON)"
 						value={JSON.stringify(shown.adapterConfig ?? {}, null, 2)}
 						rows={6}
-					/>
-					<TextField
-						name="stewardNotes"
-						label="Notes for staff"
-						value={shown.stewardNotes}
-						rows={3}
 					/>
 					<TextField
 						name="tagsText"

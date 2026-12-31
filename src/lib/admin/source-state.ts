@@ -46,6 +46,7 @@ type SourceFacts = {
 	enabled: boolean;
 	quarantined: boolean;
 	ingestionMethod: string;
+	adapterType: string | null;
 };
 type SourceAddresses = {
 	sourceUrl: string;
@@ -74,7 +75,7 @@ const problems: Record<string, Tone> = {
 export const isManual = (method: string) =>
 	method === 'manual_only' || method === 'manual_with_reminder';
 
-/** The one thing staff need to know about a source, from its five stored settings. */
+/** The one thing staff need to know about a source, from its six stored settings. */
 export function sourceState(source: SourceFacts): SourceState {
 	const quiet = (key: string): SourceState => ({
 		key,
@@ -92,6 +93,8 @@ export function sourceState(source: SourceFacts): SourceState {
 		(manual && ['discovered', 'configuring'].includes(source.status))
 	)
 		return quiet('manual_only');
+	// Its reader is chosen, so it can run as soon as checks are turned on.
+	if (source.status === 'discovered' && source.adapterType) return quiet('disabled');
 	if (source.status !== 'active') return quiet(source.status);
 	if (!source.enabled) return quiet('disabled');
 	if (manual) return quiet('manual_only');

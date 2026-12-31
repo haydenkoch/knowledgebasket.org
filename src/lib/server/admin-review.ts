@@ -1,4 +1,4 @@
-import { asc, eq, sql } from 'drizzle-orm';
+import { asc, eq, sql, type SQL } from 'drizzle-orm';
 import { shortDate } from '$lib/admin/labels';
 import type { ReviewEntry } from '$lib/admin/review';
 import { sourceState } from '$lib/admin/source-state';
@@ -32,9 +32,11 @@ export const REVIEW_PAGE_SIZE = 25;
 type AdminQueueSection = {
 	key: ReviewEntry['kind'];
 	title: string;
-	/** Where the rest of this kind is, when only the first few are shown. */
+	/** This kind by itself. */
 	href: `/admin?tab=${string}` | '/admin/sources/review';
 	count: number;
+	/** How many of this kind are on earlier pages. */
+	offset: number;
 	items: ReviewEntry[];
 };
 
@@ -48,72 +50,130 @@ const isPast = ({ startDate, endDate }: { startDate?: string; endDate?: string }
 	new Date(endDate ?? startDate ?? '').getTime() < Date.now();
 const words = (value?: string) => formatDisplayValue(value, { fallback: '' });
 
-/** How many items the inbox holds, in one small query for the sidebar. */
-export async function getWaitingCount(isAdmin: boolean) {
-	const waiting = [
-		...[eventsTable, fundingTable, jobsTable, redPagesBusinesses, toolboxResources].map((table) =>
-			db.$count(table, eq(table.status, 'pending'))
-		),
-		db.$count(importedCandidates, openImport),
+/** Every kind in the order the inbox lists them. Imports come last: there can be a thousand. */
+const kinds = [
+	'events',
+	'funding',
+	'jobs',
+	'redpages',
+	'toolbox',
+	'claims',
+	'source_candidates'
+] as const satisfies ReviewEntry['kind'][];
+type Kind = (typeof kinds)[number];
+
+/** How many items of each kind wait, in one small query. */
+async function getWaitingCounts(isAdmin: boolean) {
+	const pending = (
+		table:
+			| typeof eventsTable
+			| typeof fundingTable
+			| typeof jobsTable
+			| typeof redPagesBusinesses
+			| typeof toolboxResources
+			| typeof claims
+	) => db.$count(table, eq(table.status, 'pending'));
+	const waiting: Record<Kind, SQL> = {
+		events: pending(eventsTable),
+		funding: pending(fundingTable),
+		jobs: pending(jobsTable),
+		redpages: pending(redPagesBusinesses),
+		toolbox: pending(toolboxResources),
 		// Claims are decided on the organization page, which only site admins can open.
-		...(isAdmin ? [db.$count(claims, eq(claims.status, 'pending'))] : [])
-	];
-	const [row] = await db.execute<{ total: number }>(
-		sql`select (${sql.join(waiting, sql` + `)})::int as total`
+		claims: isAdmin ? pending(claims) : sql`0`,
+		source_candidates: db.$count(importedCandidates, openImport)
+	};
+	const [row] = await db.execute<Record<Kind, number>>(
+		sql`select ${sql.join(
+			kinds.map((kind) => sql`(${waiting[kind]})::int as ${sql.identifier(kind)}`),
+			sql`, `
+		)}`
 	);
-	return row.total;
+	return row;
 }
 
-/** The first few of every kind, or one page of a single kind. */
-export async function getAdminQueueSnapshot(tab = 'all', page = 1) {
-	const size = (key: string) =>
-		tab === key ? { limit: REVIEW_PAGE_SIZE, page } : { limit: 5, page: 1 };
-	const pending = (key: CoilKey) => ({ status: 'pending', ...size(key) });
-	const claimPage = size('claims');
+/** How many items the inbox holds, for the sidebar. */
+export async function getWaitingCount(isAdmin: boolean) {
+	const counts = await getWaitingCounts(isAdmin);
+	return kinds.reduce((sum, kind) => sum + counts[kind], 0);
+}
+
+/** One page of what waits: every kind one after the other, or only the kinds in a tab. */
+export async function getAdminQueueSnapshot(tab = 'all', page = 1, isAdmin = false) {
+	const counts = await getWaitingCounts(isAdmin);
+	const inTab = (kind: Kind) => {
+		if (tab === 'all') return true;
+		if (tab === 'submissions') return kind in coilLabels;
+		return kind === (tab === 'sources' ? 'source_candidates' : tab);
+	};
+	// The part of each kind that falls on this page.
+	const start = (page - 1) * REVIEW_PAGE_SIZE;
+	const parts = {} as Record<Kind, { offset: number; limit: number }>;
+	let total = 0;
+	for (const kind of kinds) {
+		const count = inTab(kind) ? counts[kind] : 0;
+		const within = (place: number) => Math.min(count, Math.max(0, place - total));
+		const offset = within(start);
+		parts[kind] = { offset, limit: within(start + REVIEW_PAGE_SIZE) - offset };
+		total += count;
+	}
+	async function load<T>(kind: Kind, list: (part: (typeof parts)[Kind]) => PromiseLike<T[]>) {
+		return parts[kind].limit ? list(parts[kind]) : [];
+	}
+	const status = 'pending';
 	const [events, funding, jobs, businesses, resources, imports, requests, checked] =
 		await Promise.all([
-			getEventsForAdmin(pending('events')),
-			getFundingForAdmin(pending('funding')),
-			getJobsForAdmin(pending('jobs')),
-			getBusinessesForAdmin(pending('redpages')),
-			getResourcesForAdmin(pending('toolbox')),
-			getImportCandidatesForReview({ status: 'open', ...size('sources') }),
-			db
-				.select({
-					id: claims.id,
-					organizationId: organizations.id,
-					title: organizations.name,
-					requester: sql<string>`coalesce(nullif(trim(${user.name}), ''), ${user.email})`,
-					createdAt: claims.createdAt,
-					total: sql<number>`count(*) over()::int`
-				})
-				.from(claims)
-				.innerJoin(organizations, eq(claims.organizationId, organizations.id))
-				.innerJoin(user, eq(claims.requesterUserId, user.id))
-				.where(eq(claims.status, 'pending'))
-				.orderBy(asc(claims.createdAt), asc(claims.id))
-				.limit(claimPage.limit)
-				.offset((claimPage.page - 1) * claimPage.limit),
+			load('events', async (part) => (await getEventsForAdmin({ status, ...part })).events),
+			load('funding', async (part) => (await getFundingForAdmin({ status, ...part })).items),
+			load('jobs', async (part) => (await getJobsForAdmin({ status, ...part })).items),
+			load('redpages', async (part) => (await getBusinessesForAdmin({ status, ...part })).items),
+			load('toolbox', async (part) => (await getResourcesForAdmin({ status, ...part })).items),
+			load(
+				'source_candidates',
+				async (part) => (await getImportCandidatesForReview({ status: 'open', ...part })).items
+			),
+			load('claims', ({ limit, offset }) =>
+				db
+					.select({
+						id: claims.id,
+						organizationId: organizations.id,
+						title: organizations.name,
+						requester: sql<string>`coalesce(nullif(trim(${user.name}), ''), ${user.email})`,
+						createdAt: claims.createdAt
+					})
+					.from(claims)
+					.innerJoin(organizations, eq(claims.organizationId, organizations.id))
+					.innerJoin(user, eq(claims.requesterUserId, user.id))
+					.where(eq(claims.status, 'pending'))
+					.orderBy(asc(claims.createdAt), asc(claims.id))
+					.limit(limit)
+					.offset(offset)
+			),
 			db
 				.select({
 					status: sources.status,
 					healthStatus: sources.healthStatus,
 					enabled: sources.enabled,
 					quarantined: sources.quarantined,
-					ingestionMethod: sources.ingestionMethod
+					ingestionMethod: sources.ingestionMethod,
+					adapterType: sources.adapterType
 				})
 				.from(sources)
 		]);
 
-	function section(key: CoilKey, count: number, items: ReviewEntry[]): AdminQueueSection {
-		return { key, title: coilLabels[key], href: `/admin?tab=${key}`, count, items };
+	function section(
+		key: Kind,
+		items: ReviewEntry[],
+		title = coilLabels[key as CoilKey],
+		href: AdminQueueSection['href'] = `/admin?tab=${key}`
+	): AdminQueueSection {
+		return { key, title, href, count: counts[key], offset: parts[key].offset, items };
 	}
 
 	const sections: AdminQueueSection[] = [
 		section(
 			'events',
-			events.total,
-			events.events.map((item) =>
+			events.map((item) =>
 				submissionEntry(
 					item,
 					publicationIssue({ ...item, kind: 'events' }),
@@ -138,8 +198,7 @@ export async function getAdminQueueSnapshot(tab = 'all', page = 1) {
 		),
 		section(
 			'funding',
-			funding.total,
-			funding.items.map((item) =>
+			funding.map((item) =>
 				submissionEntry(
 					item,
 					listingIssue({ ...item, kind: 'funding' }),
@@ -160,8 +219,7 @@ export async function getAdminQueueSnapshot(tab = 'all', page = 1) {
 		),
 		section(
 			'jobs',
-			jobs.total,
-			jobs.items.map((item) =>
+			jobs.map((item) =>
 				submissionEntry(
 					item,
 					listingIssue({ ...item, kind: 'jobs' }),
@@ -186,8 +244,7 @@ export async function getAdminQueueSnapshot(tab = 'all', page = 1) {
 		),
 		section(
 			'redpages',
-			businesses.total,
-			businesses.items.map((item) =>
+			businesses.map((item) =>
 				submissionEntry(
 					item,
 					listingIssue({ ...item, kind: 'red-pages' }),
@@ -209,8 +266,7 @@ export async function getAdminQueueSnapshot(tab = 'all', page = 1) {
 		),
 		section(
 			'toolbox',
-			resources.total,
-			resources.items.map((item) =>
+			resources.map((item) =>
 				submissionEntry(
 					{ ...item, description: item.description ?? item.body },
 					listingIssue({ ...item, kind: 'toolbox' }),
@@ -225,19 +281,9 @@ export async function getAdminQueueSnapshot(tab = 'all', page = 1) {
 				)
 			)
 		),
-		{
-			key: 'source_candidates',
-			title: 'Imports',
-			href: '/admin/sources/review',
-			count: imports.total,
-			items: imports.items.map(importEntry)
-		},
-		{
-			key: 'claims',
-			title: 'Organization claims',
-			href: '/admin?tab=claims',
-			count: requests[0]?.total ?? 0,
-			items: requests.map((request) => ({
+		section(
+			'claims',
+			requests.map((request) => ({
 				id: request.id,
 				kind: 'claims' as const,
 				type: 'Organization claim',
@@ -246,10 +292,13 @@ export async function getAdminQueueSnapshot(tab = 'all', page = 1) {
 				facts: [],
 				at: request.createdAt.toISOString(),
 				href: `/admin/organizations/${request.organizationId}#claim-${request.id}` as const
-			}))
-		}
+			})),
+			'Organization claims'
+		),
+		section('source_candidates', imports.map(importEntry), 'Imports', '/admin/sources/review')
 	];
 
 	// The same rule as the page this number opens.
-	return { sections, sourceIssues: checked.filter((source) => sourceState(source).problem).length };
+	const sourceIssues = checked.filter((source) => sourceState(source).problem).length;
+	return { sections, total, sourceIssues };
 }

@@ -232,12 +232,14 @@ export async function getBusinessesForAdmin(opts: {
 	search?: string;
 	page?: number;
 	limit?: number;
+	/** Where to start, when that is not at the top of a page. */
+	offset?: number;
 	sort?: 'updated' | 'name';
 	order?: 'asc' | 'desc';
 }): Promise<{ items: RedPagesItem[]; total: number }> {
 	const page = opts.page ?? 1;
 	const limit = opts.limit ?? 25;
-	const offset = (page - 1) * limit;
+	const offset = opts.offset ?? (page - 1) * limit;
 
 	const conditions = [];
 	if (opts.status && opts.status !== 'all') {

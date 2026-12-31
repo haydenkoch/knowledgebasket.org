@@ -32,13 +32,13 @@
 			/** Leave out when there is only one kind. */
 			title?: string;
 			count: number;
-			/** Where the rest is, when only the first few are here. */
+			/** Where the rest is, when only some are here. */
 			href?: string;
 			items: ReviewEntry[];
 		}[];
 		/** The list's name, for the way back to it on a phone. */
 		name: string;
-		/** How many items the pages before this one hold. */
+		/** How many items of the first group the pages before this one hold. */
 		offset?: number;
 		busy?: boolean;
 		selected?: string;
@@ -62,6 +62,13 @@
 		if (history.state?.['sveltekit:states']?.reviewing) pushed = true;
 	});
 	let root: HTMLElement;
+	let list = $state<HTMLElement>();
+	const listPage = $derived(page.url.searchParams.get('page'));
+	$effect(() => {
+		void listPage;
+		// The next page starts at its first item, not where the last one was scrolled to.
+		list?.scrollTo(0, 0);
+	});
 	const rows = $derived(groups.flatMap((group) => group.items));
 	// Claims are decided on the organization page, so their rows are links.
 	const entries = $derived(rows.filter((entry) => entry.kind !== 'claims'));
@@ -228,6 +235,7 @@
 			class="grid min-h-0 flex-1 border-border max-lg:grid-cols-1 lg:mt-1 lg:grid-cols-[min(25rem,56%)_minmax(0,1fr)] lg:border-t"
 		>
 			<div
+				bind:this={list}
 				class:max-lg:hidden={open && !!item}
 				class="-mx-2 min-w-0 lg:mr-0 lg:overflow-y-auto lg:overscroll-contain lg:border-r lg:border-border lg:px-2 lg:pb-4 {entries.length
 					? ''

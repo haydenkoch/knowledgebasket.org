@@ -266,7 +266,7 @@ function mergeDetails(item: Record<string, unknown>, synopsis: unknown, forecast
 			readString(item.closeDate) ?? readString(getPath(synopsis, 'responseDateStr'))?.slice(0, 10),
 		closeDateExplanation: getPath(synopsis, 'responseDateDesc'),
 		estApplicationResponseDate: getPath(forecast, 'estApplicationResponseDate'),
-		oppStatus: forecast ? 'forecasted' : undefined
+		oppStatus: !readString(item.oppStatus) && forecast && !synopsis ? 'forecasted' : undefined
 	};
 	return {
 		...item,

@@ -204,3 +204,39 @@ it('removes escaped markup from titles and mapped text fields', async () => {
 		location: 'Arts &#038; Crafts'
 	});
 });
+
+it('uses the search hit status when grant details contain both a synopsis and a forecast', async () => {
+	const url = 'https://api.grants.gov/v1/api/search2';
+	const closeDate = '01/11/2027';
+	vi.stubGlobal('fetch', (request: string, options: RequestInit) => {
+		if (request === url)
+			return Response.json({
+				oppHits: [
+					{ id: '1', oppStatus: 'posted', closeDate },
+					{ id: '2', oppStatus: 'forecasted', closeDate },
+					{ id: '3', closeDate },
+					{ id: '4', closeDate }
+				]
+			});
+		const id = JSON.parse(String(options.body)).opportunityId;
+		return Response.json({
+			errorcode: 0,
+			data: {
+				synopsis: id === 4 ? undefined : { synopsisDesc: 'Program funding' },
+				forecast: { forecastDesc: 'Estimated program funding' }
+			}
+		});
+	});
+	const result = await grantsGovApiAdapter.fetch({
+		fetchUrl: url,
+		adapterConfig: {}
+	} as SourceRecord);
+	const parsed = await grantsGovApiAdapter.parse(result.rawContent!, {});
+	const { records } = await grantsGovApiAdapter.normalize(parsed.items, 'funding', {});
+	expect(records).toMatchObject([
+		{ status: 'open', deadline: '2027-01-11T00:00:00.000Z' },
+		{ status: 'upcoming', deadline: null },
+		{ status: 'open', deadline: '2027-01-11T00:00:00.000Z' },
+		{ status: 'upcoming', deadline: null }
+	]);
+});

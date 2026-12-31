@@ -342,20 +342,23 @@ export interface NormalizedJob extends NormalizedRecordBase {
 	contact_email: string | null;
 }
 
+export const ORGANIZATION_TYPES = [
+	'tribal_government',
+	'nonprofit',
+	'business',
+	'health_facility',
+	'education',
+	'housing_authority',
+	'legal_aid',
+	'cultural_institution',
+	'media',
+	'cdfi',
+	'other'
+] as const;
+
 export interface NormalizedRedPagesEntry extends NormalizedRecordBase {
 	coil: 'red_pages';
-	organization_type:
-		| 'tribal_government'
-		| 'nonprofit'
-		| 'business'
-		| 'health_facility'
-		| 'education'
-		| 'housing_authority'
-		| 'legal_aid'
-		| 'cultural_institution'
-		| 'media'
-		| 'cdfi'
-		| 'other';
+	organization_type: (typeof ORGANIZATION_TYPES)[number];
 	address: string | null;
 	city: string | null;
 	state: string | null;
@@ -368,20 +371,23 @@ export interface NormalizedRedPagesEntry extends NormalizedRecordBase {
 	year_established: number | null;
 }
 
+export const RESOURCE_TYPES = [
+	'toolkit',
+	'guide',
+	'report',
+	'data_portal',
+	'training',
+	'webinar',
+	'template',
+	'directory',
+	'video',
+	'podcast',
+	'other'
+] as const;
+
 export interface NormalizedToolboxItem extends NormalizedRecordBase {
 	coil: 'toolbox';
-	resource_type:
-		| 'toolkit'
-		| 'guide'
-		| 'report'
-		| 'data_portal'
-		| 'training'
-		| 'webinar'
-		| 'template'
-		| 'directory'
-		| 'video'
-		| 'podcast'
-		| 'other';
+	resource_type: (typeof RESOURCE_TYPES)[number];
 	format: 'pdf' | 'html' | 'video' | 'interactive' | 'downloadable' | 'other';
 	topics: string[];
 	publisher: string | null;

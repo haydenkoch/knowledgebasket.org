@@ -220,6 +220,10 @@ export function resolveAdapterHeaders(
 	return resolved;
 }
 
+export function httpUrl(value: string | null): string | null {
+	return value && /^https?:\/\/\S+$/i.test(value) && URL.canParse(value) ? value : null;
+}
+
 export function absoluteUrl(candidate: string | null | undefined, baseUrl: string) {
 	if (!candidate?.trim()) return null;
 	try {
@@ -278,6 +282,10 @@ export function jobLocation(value: unknown, defaultState?: unknown) {
 	};
 }
 
+export function remoteWithoutPlace(city: string | null): boolean {
+	return !city || /^(?:(?:fully|100%)\s+)?remote(?:\s+(?:only|work))?[.!]?$/i.test(city);
+}
+
 export function splitTags(value: unknown): string[] {
 	if (Array.isArray(value)) {
 		return value
@@ -321,6 +329,7 @@ function plainDateText(text: string) {
  */
 function startOfRange(text: string) {
 	return text
+		.replace(/([a-z]{3,9}\.?\s+\d{1,2})\s*[-–—]\s*[a-z]{3,9}\.?\s+\d{1,2}(?=,?\s+\d{4}\b)/i, '$1')
 		.replace(/([a-z]{3,9}\.?\s+\d{1,2})\s*[-–—]\s*\d{1,2}(?=\s*,|\s+\d{4}|$)/i, '$1')
 		.replace(
 			/(\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?)\s*(?:[-–—]|to)\s*\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?/i,
@@ -384,6 +393,13 @@ export function parseDateLike(value: unknown): string | null {
 export function parseDateField(value: unknown): string | null {
 	const detail = parseDateDetail(value);
 	return detail && (detail.dateOnly ? detail.iso.slice(0, 10) : detail.iso);
+}
+
+export function findDate(value: string): string | null {
+	const date = value.match(
+		/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4}|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2},?\s+\d{4})\b/i
+	)?.[0];
+	return parseDateLike(date)?.slice(0, 10) ?? null;
 }
 
 export function parseNumberLike(value: unknown): number | null {

@@ -1,13 +1,16 @@
 import {
+	extractPath,
 	fetchJson,
+	httpUrl,
 	parseDateLike,
 	parseNumberLike,
 	resolveAdapterHeaders,
 	selectSourceUrl,
+	sha256,
 	splitTags,
 	statesRolling
 } from '../shared';
-import { extractPath, sha256 } from '../shared';
+import { normalizeListedJob } from './job-fields';
 import { normalizeUrl } from '../dedupe';
 import type {
 	AdapterConfig,
@@ -16,6 +19,7 @@ import type {
 	IngestionAdapter,
 	NormalizeResult,
 	NormalizedFunding,
+	NormalizedJob,
 	NormalizedRedPagesEntry,
 	ParseResult,
 	SourceRecord
@@ -26,6 +30,7 @@ type ApiAdapterConfig = AdapterConfig & {
 	query_params?: Record<string, string>;
 	headers?: Record<string, string>;
 	items_path?: string;
+	fieldMap?: Record<string, string>;
 	pagination?: {
 		type: 'offset' | 'cursor' | 'page';
 		param_name: string;
@@ -38,10 +43,11 @@ type ApiAdapterConfig = AdapterConfig & {
 export const apiJsonAdapter: IngestionAdapter = {
 	adapterType: 'api_json',
 	displayName: 'Generic JSON API',
-	supportedCoils: ['funding', 'red_pages'],
+	supportedCoils: ['funding', 'red_pages', 'jobs'],
 
 	async fetch(source): Promise<FetchResult> {
-		const resolved = resolveApiConfig(source, source.adapterConfig as ApiAdapterConfig);
+		const config = source.adapterConfig as ApiAdapterConfig;
+		const resolved = resolveApiConfig(source, config);
 		if (resolved.mode === 'arcgis') {
 			return fetchArcGisFeatures(
 				resolved.serviceUrl,
@@ -80,17 +86,22 @@ export const apiJsonAdapter: IngestionAdapter = {
 				body
 			});
 			lastFetch = fetchResult;
-			if (!fetchResult.success || !data) return fetchResult;
+			if (!fetchResult.success) return fetchResult;
 
 			const pageItems = extractPath(data, resolved.itemsPath);
-			const normalizedItems = Array.isArray(pageItems) ? pageItems : [];
-			aggregatedItems.push(...normalizedItems);
+			if (!Array.isArray(pageItems)) {
+				return invalidReply(fetchResult, 'Expected a list at items_path: ' + resolved.itemsPath);
+			}
+			const fieldMap = config.fieldMap;
+			aggregatedItems.push(
+				...(fieldMap ? pageItems.map((row) => mapJobRow(row, fieldMap)) : pageItems)
+			);
 			pagesFetched += 1;
 
-			if (!resolved.pagination || normalizedItems.length < resolved.pagination.pageSize) break;
+			if (!resolved.pagination || pageItems.length < resolved.pagination.pageSize) break;
 			if (resolved.pagination.type === 'cursor') {
 				// Without the API's next cursor the same page would be read again.
-				cursor = readString(data.next_cursor) ?? readString(data.nextCursor);
+				cursor = readString(data?.next_cursor) ?? readString(data?.nextCursor);
 				if (!cursor) break;
 			}
 		}
@@ -143,15 +154,17 @@ export const apiJsonAdapter: IngestionAdapter = {
 		}
 	},
 
-	async normalize(items, coil): Promise<NormalizeResult> {
+	async normalize(items, coil, config): Promise<NormalizeResult> {
 		const errors: NormalizeResult['errors'] = [];
-		const records: Array<NormalizedFunding | NormalizedRedPagesEntry> = [];
+		const records: Array<NormalizedFunding | NormalizedRedPagesEntry | NormalizedJob> = [];
 		items.forEach((item, index) => {
 			try {
 				if (coil === 'funding') {
 					records.push(normalizeFunding(item.fields));
 				} else if (coil === 'red_pages') {
 					records.push(normalizeRedPages(item.fields));
+				} else if (coil === 'jobs') {
+					records.push(normalizeListedJob(item.fields, config));
 				} else {
 					throw new Error(`api_json does not support ${coil}`);
 				}
@@ -174,7 +187,7 @@ export const apiJsonAdapter: IngestionAdapter = {
 		} catch (error) {
 			return { valid: false, errors: [(error as Error).message], warnings: [] };
 		}
-		const errors: string[] = [];
+		const errors = fieldMapErrors(config.fieldMap, source?.coils?.includes('jobs') ?? false);
 		if (resolved.mode === 'request') {
 			try {
 				new URL(resolved.url);
@@ -185,6 +198,90 @@ export const apiJsonAdapter: IngestionAdapter = {
 		return { valid: errors.length === 0, errors, warnings: [] };
 	}
 };
+
+const JOB_FIELD_NAMES = [
+	'id',
+	'title',
+	'url',
+	'location',
+	'type',
+	'department',
+	'date',
+	'deadline',
+	'description',
+	'pay_min',
+	'pay_max',
+	'pay_period',
+	'pay'
+];
+const PATH = /^[\w-]+(?:\[\d+\])*(?:\.[\w-]+(?:\[\d+\])*)*$/;
+const PLACEHOLDER = /\{([^{}]*)\}/g;
+
+function fieldMapErrors(map: unknown, jobs: boolean): string[] {
+	if (map === undefined && !jobs) return [];
+	if (!map || typeof map !== 'object' || Array.isArray(map)) {
+		return [
+			jobs ? 'API jobs require a fieldMap with title and url.' : 'fieldMap must be an object.'
+		];
+	}
+	const errors =
+		jobs && !(Object.hasOwn(map, 'title') && Object.hasOwn(map, 'url'))
+			? ['API jobs require a fieldMap with title and url.']
+			: [];
+	for (const [name, value] of Object.entries(map)) {
+		if (!JOB_FIELD_NAMES.includes(name)) errors.push('Unknown fieldMap field: ' + name);
+		const paths = typeof value === 'string' ? [...value.matchAll(PLACEHOLDER)] : [];
+		const valid =
+			typeof value === 'string' &&
+			(PATH.test(value) ||
+				(paths.length > 0 &&
+					!/[{}]/.test(value.replace(PLACEHOLDER, '')) &&
+					paths.every(([, path]) => PATH.test(path))));
+		if (!valid)
+			errors.push('fieldMap.' + name + ' must be a path or a template with paths in braces.');
+	}
+	return errors;
+}
+
+function mapJobRow(row: unknown, map: Record<string, string>) {
+	return Object.fromEntries(
+		Object.entries(map).map(([name, expression]) => {
+			const pathValue = (path: string) => {
+				const value = extractPath(row, path);
+				return readString(value) === null ? null : (value as string | number);
+			};
+			let value = pathValue(expression);
+			if (expression.includes('{')) {
+				let missing = false;
+				const stated: string[] = [];
+				const rendered = expression.replace(PLACEHOLDER, (_, path: string) => {
+					const part = readString(pathValue(path));
+					if (part === null) missing = true;
+					else stated.push(part);
+					return part === null ? '' : name === 'url' ? encodeURIComponent(part) : part;
+				});
+				value = !missing
+					? readString(rendered)
+					: name === 'location'
+						? readString(stated.join(', '))
+						: null;
+			}
+			return [name, name === 'url' ? httpUrl(readString(value)) : value];
+		})
+	);
+}
+
+function invalidReply(fetchResult: FetchResult, errorMessage: string): FetchResult {
+	return {
+		...fetchResult,
+		success: false,
+		status: 'failure',
+		errorCategory: 'parse',
+		errorMessage,
+		rawContent: null,
+		contentHash: null
+	};
+}
 
 function resolveApiConfig(source: SourceRecord, config: ApiAdapterConfig) {
 	if (source.slug === 'bia-tribal-leaders') {
@@ -251,6 +348,12 @@ async function fetchArcGisFeatures(
 		});
 		lastFetch = fetchResult;
 		if (!fetchResult.success || !data) return fetchResult;
+		if (data.error) {
+			return invalidReply(
+				fetchResult,
+				readString(extractPath(data.error, 'message')) ?? 'ArcGIS returned an error.'
+			);
+		}
 		const features = extractPath(data, 'features');
 		const rows = Array.isArray(features) ? features : [];
 		const mapped = rows

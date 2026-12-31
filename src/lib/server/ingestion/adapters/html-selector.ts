@@ -1,12 +1,13 @@
 import { isDeadlinePast } from '../../../utils/deadline';
 import { load, type CheerioAPI } from 'cheerio';
+import { normalizeListedJob } from './job-fields';
 import { normalizeUrl } from '../dedupe';
 import {
 	absoluteUrl,
 	cleanText,
 	extractPath,
 	fetchText,
-	jobLocation,
+	findDate,
 	parseDateDetail,
 	parseDateField,
 	parseDateLike,
@@ -15,7 +16,6 @@ import {
 	selectSourceUrl,
 	sha256,
 	splitTags,
-	statedJobType,
 	statesRolling,
 	stateCode
 } from '../shared';
@@ -42,6 +42,7 @@ type FieldRule = {
 		| 'trim'
 		| 'lowercase'
 		| 'parse_date'
+		| 'find_date'
 		| 'strip_html'
 		/** The state a link's last part starts with: /job-posting/nm-hr-manager/ gives NM. */
 		| 'state_from_url';
@@ -170,7 +171,7 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 			try {
 				if (coil === 'events') records.push(normalizeEvent(item, config));
 				else if (coil === 'funding') records.push(normalizeFunding(item));
-				else if (coil === 'jobs') records.push(normalizeJob(item, config as HtmlSelectorConfig));
+				else if (coil === 'jobs') records.push(normalizeListedJob(item.fields, config));
 				else if (coil === 'red_pages') records.push(normalizeRedPages(item));
 				else throw new Error(`HTML adapter does not support ${coil}`);
 			} catch (error) {
@@ -210,7 +211,25 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 
 /** The items on one page, with any values the page keeps in its own data script. */
 function extractPageItems(html: string, config: HtmlSelectorConfig): ParsedItem[] {
-	const $ = load(html);
+	const isFeed = /^\s*(?:<\?xml\b|<rss\b)/i.test(html);
+	const $ = load(
+		isFeed
+			? html
+					.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, text: string) =>
+						text
+							.replace(/&(?!(?:#\d+|#x[\da-f]+|[a-z]+);)/gi, '&amp;')
+							.replaceAll('<', '&lt;')
+							.replaceAll('>', '&gt;')
+					)
+					.replace(/<link(?=[\s/])([^<>]*?)\/>/gi, '<kb-feed-link$1></kb-feed-link>')
+					.replace(/<(\/?)link(?=[\s/>])/gi, '<$1kb-feed-link')
+			: html
+	);
+	// The HTML parser treats link as a void element. Feed links can carry text.
+	if (isFeed)
+		$('kb-feed-link').each((_, element) => {
+			element.name = 'link';
+		});
 	// Relative links belong to the page that was fetched (see selectSourceUrl).
 	const baseUrl =
 		config.baseUrl ??
@@ -328,6 +347,8 @@ function applyTransform(value: unknown, transform: FieldRule['transform']) {
 	switch (transform) {
 		case 'lowercase':
 			return value.toLowerCase().trim();
+		case 'find_date':
+			return findDate(value);
 		case 'parse_date':
 			return parseDateField(value);
 		case 'strip_html':
@@ -400,7 +421,7 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 			deadline === null &&
 			statesRolling(
 				[item.fields.deadline_text ?? item.fields.deadline, ...splitTags(item.fields.category)],
-				[item.fields.title, item.fields.description]
+				[item.fields.title, item.fields.description, item.fields.rolling]
 			),
 		eligibility: null,
 		funder_name: funder,
@@ -409,35 +430,6 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 		opportunity_number: item.sourceItemId,
 		cfda_number: null,
 		status: isDeadlinePast(deadline) ? 'closed' : 'open'
-	};
-}
-
-function normalizeJob(item: ParsedItem, config: HtmlSelectorConfig): NormalizedJob {
-	return {
-		coil: 'jobs',
-		title: readString(item.fields.title) ?? 'Untitled job',
-		description: cleanText(readString(item.fields.description)),
-		url: normalizeUrl(readString(item.fields.url)),
-		organization_name:
-			cleanText(readString(item.fields.employer)) ?? readString(config.defaultEmployer),
-		organization_id: null,
-		tags: splitTags(item.fields.category),
-		region: null,
-		image_url: null,
-		job_type: statedJobType(item.fields.job_type, splitTags(item.fields.category)),
-		salary_min: null,
-		salary_max: null,
-		salary_period: null,
-		salary_description: null,
-		...jobLocation(item.fields.location, config.defaultState),
-		is_hybrid: false,
-		// The page's date is when the job was posted, never when it closes.
-		closing_date: parseDateLike(item.fields.deadline),
-		posted_date: parseDateLike(item.fields.date),
-		indian_preference: false,
-		department: null,
-		application_url: normalizeUrl(readString(item.fields.url)),
-		contact_email: null
 	};
 }
 

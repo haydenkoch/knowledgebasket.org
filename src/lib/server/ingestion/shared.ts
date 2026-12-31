@@ -323,13 +323,61 @@ function plainDateText(text: string) {
 		.replace(/\s+(?:PT|Pacific(?:\s+Time)?)$/i, '');
 }
 
+const MONTH_NAMES = [
+	'january',
+	'february',
+	'march',
+	'april',
+	'may',
+	'june',
+	'july',
+	'august',
+	'september',
+	'october',
+	'november',
+	'december'
+];
+
+function monthIndex(name: string): number {
+	const lower = name.toLowerCase();
+	const month = lower === 'sept' ? 'sep' : lower;
+	return MONTH_NAMES.findIndex((full) => full === month || full.slice(0, 3) === month);
+}
+
+function calendarDay(year: number, month: number, day: number): string | null {
+	const date = new Date(0);
+	date.setUTCFullYear(year, month, day);
+	return date.getUTCFullYear() === year && date.getUTCMonth() === month && date.getUTCDate() === day
+		? date.toISOString().slice(0, 10)
+		: null;
+}
+
 /**
  * A range is read from its start. Left alone, JavaScript takes the "-7" in
  * "Jan 5-7, 2027" for the year 2007 and cannot read "7:00 PM - 9:00 PM" at all.
  */
 function startOfRange(text: string) {
 	return text
-		.replace(/([a-z]{3,9}\.?\s+\d{1,2})\s*[-–—]\s*[a-z]{3,9}\.?\s+\d{1,2}(?=,?\s+\d{4}\b)/i, '$1')
+		.replace(
+			/\b([a-z]{3,9})\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?\s*[-–—]\s*([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b/i,
+			(
+				range,
+				startName: string,
+				firstDay: string,
+				firstYear: string | undefined,
+				endName: string,
+				lastDay: string,
+				lastYear: string
+			) => {
+				const startMonth = monthIndex(startName);
+				const endMonth = monthIndex(endName);
+				const endYear = Number(lastYear);
+				const startYear = firstYear ? Number(firstYear) : endYear - Number(endMonth < startMonth);
+				const start = calendarDay(startYear, startMonth, Number(firstDay));
+				const end = calendarDay(endYear, endMonth, Number(lastDay));
+				return start && end && start <= end ? start : range;
+			}
+		)
 		.replace(/([a-z]{3,9}\.?\s+\d{1,2})\s*[-–—]\s*\d{1,2}(?=\s*,|\s+\d{4}|$)/i, '$1')
 		.replace(
 			/(\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?)\s*(?:[-–—]|to)\s*\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?/i,
@@ -399,7 +447,11 @@ export function findDate(value: string): string | null {
 	const date = value.match(
 		/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4}|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2},?\s+\d{4})\b/i
 	)?.[0];
-	return parseDateLike(date)?.slice(0, 10) ?? null;
+	if (!date) return null;
+	const [first, second, third] = date.split(/[-/.,\s]+/);
+	if (date.includes('-')) return calendarDay(Number(first), Number(second) - 1, Number(third));
+	const month = date.includes('/') ? Number(first) - 1 : monthIndex(first);
+	return calendarDay(Number(third), month, Number(second));
 }
 
 export function parseNumberLike(value: unknown): number | null {

@@ -72,14 +72,23 @@ export function normalizeListedJob(
 const PAY_WORDING_ONLY =
 	/\b(?:up\s+to|max(?:imum)?|no\s+more\s+than|under|less\s+than|bonus(?:es)?|stipends?|incentives?|allowances?|relocation|differentials?)\b/i;
 
+const PAY_AMOUNT =
+	/(?:\$\s*)?\b\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:[kmb]|mm|thousand|million|billion)\b)?/gi;
+
+function statedPayAmount(value: unknown): number | null {
+	const amount = parseNumberLike(value);
+	if (amount === null || !Number.isFinite(amount) || amount <= 0) return null;
+	if (typeof value === 'string') {
+		const [first, extra] = value.matchAll(PAY_AMOUNT);
+		if (extra || parseNumberLike(first?.[0]) !== amount) return null;
+	}
+	return amount;
+}
+
 function jobPay(fields: Record<string, unknown>, type: string | null) {
 	const pay = readText(fields.pay);
 	const text = pay ?? type ?? '';
-	const amounts = [
-		...text.matchAll(
-			/(?:\$\s*)?\b\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:[kmb]|mm|thousand|million|billion)\b)?/gi
-		)
-	];
+	const amounts = [...text.matchAll(PAY_AMOUNT)];
 	const first = amounts[0];
 	const second = amounts[1];
 	const last = amounts.at(-1);
@@ -98,12 +107,9 @@ function jobPay(fields: Record<string, unknown>, type: string | null) {
 			/^\s*(?:(?:(?:\/\s*|per\s+)(?:hr|hour|mo|month|yr|year)|hourly|monthly|annual(?:ly)?)\b\s*)?(?:[-–—]|to\b)\s*$/i.test(
 				text.slice(first.index + first[0].length, second.index)
 			));
-	const min =
-		(parseNumberLike(fields.pay_min) ?? parseNumberLike(hasTextPay ? first?.[0] : null)) || null;
+	const min = statedPayAmount(fields.pay_min) ?? statedPayAmount(hasTextPay ? first?.[0] : null);
 	const max =
-		(parseNumberLike(fields.pay_max) ??
-			parseNumberLike(hasTextPay && joined ? second?.[0] : null)) ||
-		null;
+		statedPayAmount(fields.pay_max) ?? statedPayAmount(hasTextPay && joined ? second?.[0] : null);
 	const explicitPeriod = readText(fields.pay_period)?.toLowerCase();
 	const unit = { hour: 'hourly', month: 'monthly', year: 'annual', week: 'weekly', day: 'daily' };
 	const periodText =
@@ -114,8 +120,13 @@ function jobPay(fields: Record<string, unknown>, type: string | null) {
 	const statedAmounts = [fields.pay_min, fields.pay_max].filter((value) => parseNumberLike(value));
 	const hasPay =
 		statedAmounts.length > 0 || (hasTextPay && amounts.some(([amount]) => parseNumberLike(amount)));
+	const clearPayText =
+		joined &&
+		!PAY_WORDING_ONLY.test(text) &&
+		!/[-−]$/.test(text.slice(0, first?.index ?? 0)) &&
+		amounts.every((amount) => !/^\w/.test(text.slice(amount.index + amount[0].length)));
 	const structured =
-		(!hasTextPay || (joined && !PAY_WORDING_ONLY.test(text))) &&
+		(!hasTextPay || clearPayText) &&
 		period !== null &&
 		(min !== null || max !== null) &&
 		(min === null || max === null || min <= max);

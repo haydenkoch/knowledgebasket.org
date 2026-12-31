@@ -131,6 +131,8 @@ it.each<[string, number | null, number | null, string | null, boolean]>([
 	].map((unit): [string, null, null, null, boolean] => ['$25 ' + unit, null, null, null, true]),
 	['$31.50 - $25 Hourly', null, null, null, true],
 	['$0 Hourly', null, null, null, false],
+	['-$25 Hourly', null, null, null, true],
+	['$1e3 Monthly', null, null, null, true],
 	['DOE', null, null, null, false],
 	['Full Time', null, null, null, false]
 ])('reads stated job pay (case %#)', async (pay, min, max, period, hasWording) => {
@@ -321,7 +323,13 @@ it('keeps mapped job values and encodes URL template parts', async () => {
 					maximum: 31.5,
 					unit: 'Hour'
 				},
-				{ jobOpeningName: 'Clerk', location: { city: 'Reno' } }
+				{
+					jobOpeningName: 'Clerk',
+					location: { city: 'Reno' },
+					payGradeRange: { minimumRate: { amountValue: '$25 to $31' } },
+					maximum: '$31,50',
+					unit: 'Hour'
+				}
 			]
 		}),
 		'jobs',
@@ -348,7 +356,14 @@ it('keeps mapped job values and encodes URL template parts', async () => {
 		salary_max: 31.5,
 		salary_period: 'hourly'
 	});
-	expect(records[1]).toMatchObject({ url: null, location_city: 'Reno' });
+	expect(records[1]).toMatchObject({
+		url: null,
+		location_city: 'Reno',
+		salary_min: null,
+		salary_max: null,
+		salary_period: null,
+		salary_description: '$25 to $31 - $31,50 Hour'
+	});
 	expect(validateSourceConfig(source('api_json', 'jobs', config)).valid).toBe(true);
 	const direct = await read(
 		apiJsonAdapter,

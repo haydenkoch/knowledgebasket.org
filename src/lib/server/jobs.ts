@@ -398,7 +398,7 @@ export async function getJobStatusCounts(): Promise<Record<string, number>> {
 // ── Create / Update / Delete ──────────────────────────────
 
 export async function createJob(
-	data: Omit<JobInsert, 'id' | 'slug' | 'createdAt' | 'updatedAt'>,
+	data: Omit<JobInsert, 'id' | 'slug' | 'updatedAt'>,
 	database: DbExecutor = db
 ): Promise<JobRow> {
 	const slug = await uniqueSlug(slugify(data.title));

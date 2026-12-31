@@ -1,4 +1,5 @@
 import { pageTotal } from '$lib/server/page-total';
+import { NO_DEADLINE_TTL_DAYS } from '$lib/server/content-expiry';
 import { requirePublishable, PublicationError } from '$lib/server/publication';
 import { and, asc, desc, eq, ilike, inArray, isNull, sql } from 'drizzle-orm';
 import { matchesWords } from '$lib/server/search-fold';
@@ -848,6 +849,15 @@ async function publishCandidateRecord(
 				...(previousData ? { ...asRecord(previousData), ...mergePreview?.patch } : payload),
 				kind: 'jobs'
 			});
+			// Publishing it would list it as already closed, as a passed deadline would.
+			if (
+				!previousData &&
+				!payload.applicationDeadline &&
+				Date.now() - payload.publishedAt.getTime() >= NO_DEADLINE_TTL_DAYS * 24 * 60 * 60 * 1000
+			)
+				throw new PublicationError(
+					`This job was posted more than ${NO_DEADLINE_TTL_DAYS} days ago and gives no deadline. Check that it is still open.`
+				);
 			if (publishedRecordId && previousData) {
 				const updated = await updateJob(
 					publishedRecordId,
@@ -1273,6 +1283,10 @@ function mapJobCandidate(
 ) {
 	const imageCandidates = readImageCandidates(imageCandidatesRaw);
 	const description = sanitizeRichTextHtml(readString(normalized, 'description') ?? undefined);
+	const now = new Date();
+	const posted = readDate(normalized, 'posted_date');
+	// The no-deadline clock runs from the day the source posted the job, not the day it was imported.
+	const publishedAt = posted && posted < now ? posted : now;
 	return {
 		title: readString(normalized, 'title') ?? 'Untitled job',
 		description: description ?? null,
@@ -1308,7 +1322,8 @@ function mapJobCandidate(
 			null,
 		status: 'published',
 		source: 'source-import',
-		publishedAt: new Date(),
+		publishedAt,
+		createdAt: publishedAt,
 		reviewedById: reviewerId ?? undefined
 	};
 }

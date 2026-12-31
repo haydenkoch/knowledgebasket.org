@@ -1,5 +1,6 @@
 import { normalizeUrl } from '../dedupe';
 import {
+	cleanText,
 	fetchJson,
 	parseDateLike,
 	parseNumberLike,
@@ -32,6 +33,9 @@ type GrantsGovConfig = AdapterConfig & {
 	/** Agency codes, by prefix, whose grants are kept only when the title names Native people. */
 	native_title_agencies?: string[];
 };
+
+const DETAIL_URL = 'https://api.grants.gov/v1/api/fetchOpportunity';
+const DETAIL_CONCURRENCY = 5;
 
 const NATIVE_TITLE =
 	/\b(?:tribes?|tribal|native[ -](?:americans?|hawaiians?|peoples?|communit(?:y|ies)|nations?)|american indians?|alaska natives?|indigenous|AI\/AN)\b/i;
@@ -70,7 +74,63 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 			if (normalizedItems.length < pageSize) break;
 		}
 
-		const rawContent = JSON.stringify({ items });
+		const errors: ParseResult['errors'] = [];
+		for (let start = 0; start < items.length; start += DETAIL_CONCURRENCY) {
+			await Promise.all(
+				items.slice(start, start + DETAIL_CONCURRENCY).map(async (item, offset) => {
+					const itemIndex = start + offset;
+					const id = readId(getPath(item, 'id'));
+					if (!id) return;
+
+					const { fetchResult, data } = await fetchJson(DETAIL_URL, {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ opportunityId: Number(id) }),
+						timeoutMs: 10_000
+					});
+					const synopsis = getPath(data, 'data.synopsis');
+					const forecast = getPath(data, 'data.forecast');
+					if (
+						!fetchResult.success ||
+						Number(getPath(data, 'errorcode') ?? 0) !== 0 ||
+						(!synopsis && !forecast)
+					) {
+						errors.push({
+							itemIndex,
+							message: `Grants.gov opportunity ${id}: ${fetchResult.errorMessage ?? 'No opportunity details returned'}`,
+							context: 'grants-gov.detail'
+						});
+						return;
+					}
+
+					const detail = {
+						synopsis: getPath(synopsis, 'synopsisDesc') ?? getPath(forecast, 'forecastDesc'),
+						eligibleApplicants:
+							getPath(synopsis, 'applicantEligibilityDesc') ??
+							getPath(forecast, 'applicantEligibilityDesc'),
+						awardFloor: getPath(synopsis ?? forecast, 'awardFloor'),
+						awardCeiling: getPath(synopsis ?? forecast, 'awardCeiling'),
+						estimatedFunding: getPath(synopsis ?? forecast, 'estimatedTotalProgramFunding'),
+						closeDate:
+							getPath(synopsis, 'responseDate') ?? getPath(forecast, 'estimatedApplicationDueDate'),
+						closeDateExplanation:
+							getPath(synopsis, 'responseDateDesc') ??
+							getPath(forecast, 'estimatedApplicationDueDateExplanation')
+					};
+					items[itemIndex] = {
+						...(item as Record<string, unknown>),
+						...Object.fromEntries(
+							Object.entries(detail).filter(
+								([, value]) => readString(value) || typeof value === 'number'
+							)
+						)
+					};
+				})
+			);
+		}
+
+		errors.sort((a, b) => (a.itemIndex ?? 0) - (b.itemIndex ?? 0));
+		const rawContent = JSON.stringify({ items, errors });
 		return {
 			success: true,
 			status: 'success',
@@ -88,7 +148,10 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 	async parse(rawContent, config): Promise<ParseResult> {
 		try {
 			const { exclude_agencies = [], native_title_agencies = [] } = config as GrantsGovConfig;
-			const payload = JSON.parse(rawContent) as { items?: unknown[] };
+			const payload = JSON.parse(rawContent) as {
+				items?: unknown[];
+				errors?: ParseResult['errors'];
+			};
 			const items = (payload.items ?? [])
 				.filter(
 					(entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object'
@@ -105,7 +168,7 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 					sourceItemId: readString(entry.opportunityNumber) ?? readId(entry.id),
 					sourceItemUrl: normalizeUrl(opportunityUrl(entry))
 				}));
-			return { success: true, items, totalFound: items.length, errors: [] };
+			return { success: true, items, totalFound: items.length, errors: payload.errors ?? [] };
 		} catch (error) {
 			return {
 				success: false,
@@ -140,7 +203,14 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 						readString(fields.synopsisTitle) ??
 						readString(fields.title) ??
 						'Untitled funding',
-					description: readString(fields.synopsis) ?? readString(fields.description),
+					description: cleanText(
+						[
+							readString(fields.synopsis) ?? readString(fields.description),
+							fields.closeDateExplanation
+						]
+							.filter((value) => typeof value === 'string' && value.trim())
+							.join(' ')
+					),
 					url: link,
 					organization_name: agency,
 					organization_id: null,
@@ -148,9 +218,13 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 					region: 'US',
 					image_url: null,
 					funding_type: 'grant',
-					amount_min: parseNumberLike(fields.awardFloor),
-					amount_max: parseNumberLike(fields.awardCeiling),
-					amount_description: readString(fields.estimatedFunding),
+					amount_min: parseNumberLike(fields.awardFloor) || null,
+					amount_max: parseNumberLike(fields.awardCeiling) || null,
+					amount_description:
+						parseNumberLike(fields.estimatedFunding) === 0 ||
+						/^none$/i.test(readString(fields.estimatedFunding) ?? '')
+							? null
+							: (readString(fields.estimatedFunding) ?? readId(fields.estimatedFunding)),
 					deadline: closeDate,
 					// search2 has no rolling field, and a blank close date (usual on a
 					// forecast) means only that none is given.
@@ -160,7 +234,7 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 							[fields.closeDate, fields.closeDateExplanation],
 							[fields.synopsis, fields.description]
 						),
-					eligibility: readString(fields.eligibleApplicants),
+					eligibility: cleanText(readString(fields.eligibleApplicants)),
 					funder_name: agency,
 					funder_url: normalizeUrl(readString(fields.agencyUrl)),
 					application_url: link,

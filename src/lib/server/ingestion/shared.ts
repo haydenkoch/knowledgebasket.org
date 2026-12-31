@@ -231,7 +231,9 @@ export function absoluteUrl(candidate: string | null | undefined, baseUrl: strin
 
 export function cleanText(value: string | null | undefined) {
 	if (!value) return null;
-	const normalized = stripHtml(value).replace(/\s+/g, ' ').trim();
+	const normalized = stripHtml(
+		value.replace(/<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
+	);
 	return normalized || null;
 }
 
@@ -485,8 +487,8 @@ const JOB_TYPES: Array<[NonNullable<NormalizedJob['job_type']>, string]> = [
 	['fellowship', 'fellow|fellowship'],
 	['temporary', 'temp|temporary|seasonal'],
 	['contract', 'contract|contractor'],
-	['full_time', 'full[ -]?time'],
-	['part_time', 'part[ -]?time']
+	['full_time', 'full[ -]?time|f/t'],
+	['part_time', 'part[ -]?time|p/t']
 ];
 
 /**
@@ -507,13 +509,19 @@ export function statedJobType(
 	// "Temporary, full-time" is a temporary job. "Full or part time" is neither.
 	const kinds = found.filter((type) => type !== 'full_time' && type !== 'part_time');
 	if (kinds.length) return kinds.length === 1 ? kinds[0]! : null;
-	const bothHours = typeof label === 'string' && /\bfull\b/i.test(label) && /\bpart\b/i.test(label);
+	const bothHours =
+		typeof label === 'string' &&
+		/\b(?:full|f\/t)\b/i.test(label) &&
+		/\b(?:part|p\/t)\b/i.test(label);
 	return found.length === 1 && !bothHours ? found[0]! : null;
 }
 
-const ROLLING_LABEL = /\b(?:rolling|ongoing|continuous(?:ly)?|open until)\b/i;
+const ROLLING_LABEL =
+	/\b(?:rolling|ongoing|continuous(?:ly)?|continuing basis|open until|no (?:application )?deadlines?)\b/i;
 const ROLLING_PROSE =
-	/\b(?:(?:rolling|ongoing|continuous) (?:basis|deadlines?|applications?|submissions?)|(?:applications?|proposals?|submissions?|requests?) (?:are |will be )?(?:accepted|reviewed|received) (?:continuously|on a rolling|on an ongoing)|(?:deadline|due date)s?\s*:\s*(?:rolling|ongoing|continuous)|open until (?:all )?(?:funds|funding))/i;
+	/\b(?:(?:rolling|ongoing|continuous|continuing) (?:basis|deadlines?|applications?|submissions?)|(?:applications?|proposals?|submissions?|requests?) (?:are |will be )?(?:accepted|reviewed|received) (?:continuously|on a rolling|on an ongoing)|(?:deadline|due date)s?\s*:\s*(?:rolling|ongoing|continuous|continuing basis)|open until (?:all )?(?:funds|funding)|no (?:application|proposal|submission) deadlines?|no deadlines? (?:to (?:apply|submit)|for (?:applications?|proposals?|submissions?))|(?:applications?|proposals?|submissions?) (?:have|has) no deadlines?)\b/i;
+const NEGATED_ROLLING =
+	/\b(?:not|never|no longer|no|cannot|\w+n['’]t)\b(?!\s+(?:deadline\b|(?:application|proposal|submission) deadline\b))[^.!?;\n]*\b(?:rolling|ongoing|continuous(?:ly)?|continuing basis|open until|no deadlines?)\b|\b(?:rolling|ongoing|continuous) (?:deadlines?|applications?|submissions?) (?:are|is|will be) (?:not|never|no longer)\b/i;
 
 /**
  * Whether the source says applications have no closing date. `labels` are its
@@ -522,6 +530,12 @@ const ROLLING_PROSE =
  */
 export function statesRolling(labels: unknown[], prose: unknown[] = []): boolean {
 	const has = (values: unknown[], pattern: RegExp) =>
-		values.some((value) => typeof value === 'string' && pattern.test(value));
+		values.some(
+			(value) =>
+				typeof value === 'string' &&
+				value
+					.split(/[.!?;\n]/)
+					.some((clause) => pattern.test(clause) && !NEGATED_ROLLING.test(clause))
+		);
 	return has(labels, ROLLING_LABEL) || has(prose, ROLLING_PROSE);
 }

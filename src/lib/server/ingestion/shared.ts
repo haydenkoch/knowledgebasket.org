@@ -521,7 +521,7 @@ const ROLLING_LABEL =
 const ROLLING_PROSE =
 	/\b(?:(?:rolling|ongoing|continuous|continuing) (?:basis|deadlines?|applications?|submissions?)|(?:applications?|proposals?|submissions?|requests?) (?:are |will be )?(?:accepted|reviewed|received) (?:continuously|on a rolling|on an ongoing)|(?:deadline|due date)s?\s*:\s*(?:rolling|ongoing|continuous|continuing basis)|open until (?:all )?(?:funds|funding)|no (?:application|proposal|submission) deadlines?|no deadlines? (?:to (?:apply|submit)|for (?:applications?|proposals?|submissions?))|(?:applications?|proposals?|submissions?) (?:have|has) no deadlines?)\b/i;
 const NEGATED_ROLLING =
-	/\b(?:not|never|no longer|no|cannot|\w+n['’]t)\b(?!\s+(?:deadline\b|(?:application|proposal|submission) deadline\b))[^.!?;\n]*\b(?:rolling|ongoing|continuous(?:ly)?|continuing basis|open until|no deadlines?)\b|\b(?:rolling|ongoing|continuous) (?:deadlines?|applications?|submissions?) (?:are|is|will be) (?:not|never|no longer)\b/i;
+	/\b(?:not |never |no longer |no |non-|cannot |can't |won't )(?:be |being )?(?:(?:accepted|reviewed|received|considered|processed|submitted) (?:continuously|on (?:a|an) (?:rolling|ongoing|continuous|continuing))|(?:rolling|ongoing|continuous(?:ly)?|continuing basis|open until|no deadlines?)\b)(?: (?:basis|deadlines?|applications?|submissions?))?|\b(?:rolling|ongoing|continuous) (?:deadlines?|applications?|submissions?) (?:are|is|will be) (?:not|never|no longer)\b/gi;
 
 /**
  * Whether the source says applications have no closing date. `labels` are its
@@ -533,9 +533,7 @@ export function statesRolling(labels: unknown[], prose: unknown[] = []): boolean
 		values.some(
 			(value) =>
 				typeof value === 'string' &&
-				value
-					.split(/[.!?;\n]/)
-					.some((clause) => pattern.test(clause) && !NEGATED_ROLLING.test(clause))
+				value.split(/[.!?;\n]/).some((clause) => pattern.test(clause.replace(NEGATED_ROLLING, '')))
 		);
 	return has(labels, ROLLING_LABEL) || has(prose, ROLLING_PROSE);
 }

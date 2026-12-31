@@ -11,37 +11,61 @@ vi.mock('node:dns/promises', () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it('reads grant details and reports a failed detail request with the search hit intact', async () => {
+it('reads grant details, retries failures, and requests details only for included hits', async () => {
 	const url = 'https://api.grants.gov/v1/api/search2';
-	const config = { items_path: 'data.oppHits' };
+	const config = {
+		items_path: 'data.oppHits',
+		exclude_agencies: ['EX'],
+		native_title_agencies: ['NT']
+	};
+	const requests: number[] = [];
 	const fetchMock = vi.fn(async (request: string, options: RequestInit) => {
 		if (request === url)
 			return Response.json({
 				data: {
 					oppHits: [
-						{ id: '1', title: 'Arts' },
-						{ id: '2', title: 'Water' }
+						{ id: '1', title: 'Arts', closeDate: '01/11/2027' },
+						{ id: '2', title: 'Tribal Water', agencyCode: 'NT-W' },
+						{ id: '3', title: 'Libraries' },
+						{ id: '4', title: 'Research', closeDate: '01/11/2027', oppStatus: 'forecasted' },
+						{ id: '5', title: 'Tribal Farming', agencyCode: 'EX-A' },
+						{ id: '6', title: 'History', agencyCode: 'NT-A' }
 					]
 				}
 			});
 		expect(request).toBe('https://api.grants.gov/v1/api/fetchOpportunity');
 		expect(options.method).toBe('POST');
-		return JSON.parse(String(options.body)).opportunityId === 1
-			? Response.json({
-					errorcode: 0,
-					data: {
-						synopsis: {
-							synopsisDesc: '<p>Arts funding</p>',
-							applicantEligibilityDesc: 'Tribes',
-							awardFloor: 0,
-							awardCeiling: '15000',
-							estimatedTotalProgramFunding: 'none',
-							responseDate: '07/01/2027',
-							responseDateDesc: 'Submit by noon'
-						}
+		const id = JSON.parse(String(options.body)).opportunityId as number;
+		requests.push(id);
+		if (id === 3 || (id === 2 && requests.filter((value) => value === 2).length === 1))
+			return new Response(null, { status: 503 });
+		if (id === 4)
+			return Response.json({
+				errorcode: 0,
+				data: {
+					forecast: {
+						forecastDesc: 'Applications are accepted on a rolling basis.',
+						applicantEligibilityDesc: 'Tribes',
+						estApplicationResponseDate: 'Jan 11, 2027 12:00:00 AM EST'
 					}
-				})
-			: new Response(null, { status: 503 });
+				}
+			});
+		return Response.json({
+			errorcode: 0,
+			data: {
+				synopsis: {
+					synopsisDesc: '<p>Program funding</p>',
+					applicantEligibilityDesc: 'Tribes',
+					awardFloor: '0',
+					awardCeiling: id === 1 ? '3500000' : 'none',
+					estimatedFunding: id === 1 ? '1700000' : 'none',
+					estimatedFundingFormatted: id === 1 ? '1,700,000' : '',
+					responseDate: 'Jan 12, 2027 12:00:00 AM EST',
+					responseDateStr: '2027-01-12-00-00-00',
+					responseDateDesc: id === 1 ? 'Submit by noon' : ' '
+				}
+			}
+		});
 	});
 	vi.stubGlobal('fetch', fetchMock);
 	const result = await grantsGovApiAdapter.fetch({
@@ -49,25 +73,46 @@ it('reads grant details and reports a failed detail request with the search hit 
 		adapterConfig: config
 	} as SourceRecord);
 	expect(result.success).toBe(true);
-	expect(fetchMock).toHaveBeenCalledTimes(3);
+	expect(requests.sort()).toEqual([1, 2, 2, 3, 3, 4]);
 	const parsed = await grantsGovApiAdapter.parse(result.rawContent!, config);
 	expect(parsed.success).toBe(true);
 	expect(parsed.errors).toEqual([
-		expect.objectContaining({ itemIndex: 1, message: expect.stringContaining('503') })
+		expect.objectContaining({ itemIndex: 2, message: expect.stringContaining('503') })
 	]);
 	const { records } = await grantsGovApiAdapter.normalize(parsed.items, 'funding', config);
-	expect(records[0]).toMatchObject({
-		description: 'Arts funding Submit by noon',
-		eligibility: 'Tribes',
-		amount_min: null,
-		amount_max: 15000,
-		amount_description: null,
-		deadline: expect.stringContaining('2027-07-01')
-	});
-	expect(records[1]).toMatchObject({ title: 'Water', description: null, is_rolling: false });
+	expect(records).toMatchObject([
+		{
+			title: 'Arts',
+			description: 'Program funding\n\nDeadline note: Submit by noon',
+			eligibility: 'Tribes',
+			amount_min: null,
+			amount_max: 3500000,
+			amount_description: '1,700,000',
+			deadline: '2027-01-11T00:00:00.000Z'
+		},
+		{
+			title: 'Tribal Water',
+			description: 'Program funding',
+			amount_max: null,
+			amount_description: null,
+			deadline: '2027-01-12T00:00:00.000Z'
+		},
+		{
+			title: 'Research',
+			amount_min: null,
+			amount_max: null,
+			deadline: null,
+			is_rolling: false,
+			status: 'upcoming'
+		}
+	]);
 });
 
 it.each([
+	['There is no fee and applications are accepted on a rolling basis', true],
+	['No match is required, applications are reviewed on a rolling basis', true],
+	['Applications are no longer reviewed on a rolling basis.', false],
+	['There is no rolling deadline.', false],
 	['Applications are not accepted on a rolling basis.', false],
 	['Proposals will never be reviewed on a rolling basis.', false],
 	['Applications are accepted on a continuing basis.', true],
@@ -110,6 +155,14 @@ it('decodes feed text and identifiers once and removes the WordPress footer', as
 	});
 	const { records } = await rssGenericAdapter.normalize(result.items, 'jobs', {});
 	expect(records[0]?.description).toBe('Read &#038; apply.');
+});
+
+it('keeps earlier mentions of the post when removing the WordPress footer', async () => {
+	const result = await rssGenericAdapter.parse(
+		'<rss><channel><item><description>The post requires travel. Apply by May. The post Clerk appeared first on Board.</description></item></channel></rss>',
+		{}
+	);
+	expect(result.items[0]?.fields.description).toBe('The post requires travel. Apply by May.');
 });
 
 it('drops script and style contents from listing text', () => {

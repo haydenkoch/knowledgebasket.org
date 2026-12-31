@@ -234,14 +234,13 @@ function toParsedItem(
 			cleanText(
 				// Some feeds put escaped HTML in XML text instead of a CDATA section.
 				value?.replace(/&lt;\/?[a-z][\s\S]*?&gt;/gi, decodeHtmlEntities)
-			)?.replace(/(?:^|\s+)The post .+? appeared first on .+\.\s*$/i, '')
+			)?.replace(/(?:^|\s+)The post (?:(?!\bThe post ).)+? appeared first on .+\.\s*$/i, '')
 		)
 		.find(Boolean);
 	return {
 		fields: {
 			title: cleanText(readString(readMapped('title')) ?? readString(item.title)),
-			description:
-				description?.replace(/(?:^|\s+)The post .+? appeared first on .+\.\s*$/i, '') || null,
+			description: description || null,
 			url: link,
 			published_at:
 				parseDateLike(readMapped('published_at')) ??

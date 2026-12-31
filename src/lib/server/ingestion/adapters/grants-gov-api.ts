@@ -48,7 +48,7 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 	async fetch(source): Promise<FetchResult> {
 		const config = source.adapterConfig as GrantsGovConfig;
 		const url = selectSourceUrl(source, config);
-		const items: unknown[] = [];
+		const items: Record<string, unknown>[] = [];
 		const pageSize = Number(config.pagination?.page_size ?? 25);
 		const maxPages = Number(config.pagination?.max_pages ?? 5);
 		const paramName = config.pagination?.param_name ?? 'startRecordNum';
@@ -70,67 +70,50 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 
 			const pageItems = getPath(data, config.items_path ?? 'oppHits');
 			const normalizedItems = Array.isArray(pageItems) ? pageItems : [];
-			items.push(...normalizedItems);
+			items.push(...filterHits(normalizedItems, config));
 			if (normalizedItems.length < pageSize) break;
 		}
 
 		const errors: ParseResult['errors'] = [];
+		const enriched: Record<string, unknown>[] = [];
 		for (let start = 0; start < items.length; start += DETAIL_CONCURRENCY) {
-			await Promise.all(
+			const batch = await Promise.all(
 				items.slice(start, start + DETAIL_CONCURRENCY).map(async (item, offset) => {
-					const itemIndex = start + offset;
-					const id = readId(getPath(item, 'id'));
-					if (!id) return;
-
-					const { fetchResult, data } = await fetchJson(DETAIL_URL, {
-						method: 'POST',
-						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({ opportunityId: Number(id) }),
-						timeoutMs: 10_000
-					});
-					const synopsis = getPath(data, 'data.synopsis');
-					const forecast = getPath(data, 'data.forecast');
-					if (
-						!fetchResult.success ||
-						Number(getPath(data, 'errorcode') ?? 0) !== 0 ||
-						(!synopsis && !forecast)
-					) {
-						errors.push({
-							itemIndex,
-							message: `Grants.gov opportunity ${id}: ${fetchResult.errorMessage ?? 'No opportunity details returned'}`,
-							context: 'grants-gov.detail'
-						});
-						return;
+					const id = readId(item.id);
+					let message = 'Missing opportunity ID';
+					if (id) {
+						for (let attempt = 0; attempt < 2; attempt += 1) {
+							const { fetchResult, data } = await fetchJson(DETAIL_URL, {
+								method: 'POST',
+								headers: { 'Content-Type': 'application/json' },
+								body: JSON.stringify({ opportunityId: Number(id) }),
+								timeoutMs: 10_000
+							});
+							const synopsis = getPath(data, 'data.synopsis');
+							const forecast = getPath(data, 'data.forecast');
+							if (
+								fetchResult.success &&
+								Number(getPath(data, 'errorcode') ?? 0) === 0 &&
+								(synopsis || forecast)
+							) {
+								return mergeDetails(item, synopsis, forecast);
+							}
+							message = fetchResult.errorMessage ?? 'No opportunity details returned';
+						}
 					}
-
-					const detail = {
-						synopsis: getPath(synopsis, 'synopsisDesc') ?? getPath(forecast, 'forecastDesc'),
-						eligibleApplicants:
-							getPath(synopsis, 'applicantEligibilityDesc') ??
-							getPath(forecast, 'applicantEligibilityDesc'),
-						awardFloor: getPath(synopsis ?? forecast, 'awardFloor'),
-						awardCeiling: getPath(synopsis ?? forecast, 'awardCeiling'),
-						estimatedFunding: getPath(synopsis ?? forecast, 'estimatedTotalProgramFunding'),
-						closeDate:
-							getPath(synopsis, 'responseDate') ?? getPath(forecast, 'estimatedApplicationDueDate'),
-						closeDateExplanation:
-							getPath(synopsis, 'responseDateDesc') ??
-							getPath(forecast, 'estimatedApplicationDueDateExplanation')
-					};
-					items[itemIndex] = {
-						...(item as Record<string, unknown>),
-						...Object.fromEntries(
-							Object.entries(detail).filter(
-								([, value]) => readString(value) || typeof value === 'number'
-							)
-						)
-					};
+					errors.push({
+						itemIndex: start + offset,
+						message: `Grants.gov opportunity ${id ?? '(unknown)'}: ${message}`,
+						context: 'grants-gov.detail'
+					});
+					return null;
 				})
 			);
+			enriched.push(...batch.filter((item) => item !== null));
 		}
 
 		errors.sort((a, b) => (a.itemIndex ?? 0) - (b.itemIndex ?? 0));
-		const rawContent = JSON.stringify({ items, errors });
+		const rawContent = JSON.stringify({ items: enriched, errors });
 		return {
 			success: true,
 			status: 'success',
@@ -147,27 +130,15 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 
 	async parse(rawContent, config): Promise<ParseResult> {
 		try {
-			const { exclude_agencies = [], native_title_agencies = [] } = config as GrantsGovConfig;
 			const payload = JSON.parse(rawContent) as {
 				items?: unknown[];
 				errors?: ParseResult['errors'];
 			};
-			const items = (payload.items ?? [])
-				.filter(
-					(entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object'
-				)
-				.filter((entry) => {
-					const from = (codes: string[]) =>
-						codes.some((code) => readString(entry.agencyCode)?.startsWith(code));
-					if (from(exclude_agencies)) return false;
-					const title = readString(entry.opportunityTitle) ?? readString(entry.title) ?? '';
-					return !from(native_title_agencies) || NATIVE_TITLE.test(title);
-				})
-				.map((entry) => ({
-					fields: entry,
-					sourceItemId: readString(entry.opportunityNumber) ?? readId(entry.id),
-					sourceItemUrl: normalizeUrl(opportunityUrl(entry))
-				}));
+			const items = filterHits(payload.items ?? [], config as GrantsGovConfig).map((entry) => ({
+				fields: entry,
+				sourceItemId: readString(entry.opportunityNumber) ?? readId(entry.id),
+				sourceItemUrl: normalizeUrl(opportunityUrl(entry))
+			}));
 			return { success: true, items, totalFound: items.length, errors: payload.errors ?? [] };
 		} catch (error) {
 			return {
@@ -195,7 +166,12 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 				// older payloads use opportunityTitle, opportunityNumber and agencyName.
 				const agency = readString(fields.agencyName) ?? readString(fields.agency);
 				const link = normalizeUrl(opportunityUrl(fields));
-				const closeDate = parseDateLike(fields.closeDate);
+				const status = opportunityStatus(fields.oppStatus);
+				const closeDate = status === 'upcoming' ? null : parseDateLike(fields.closeDate);
+				const description = cleanText(
+					readString(fields.synopsis) ?? readString(fields.description)
+				);
+				const deadlineNote = cleanText(readString(fields.closeDateExplanation));
 				records.push({
 					coil: 'funding',
 					title:
@@ -203,14 +179,9 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 						readString(fields.synopsisTitle) ??
 						readString(fields.title) ??
 						'Untitled funding',
-					description: cleanText(
-						[
-							readString(fields.synopsis) ?? readString(fields.description),
-							fields.closeDateExplanation
-						]
-							.filter((value) => typeof value === 'string' && value.trim())
-							.join(' ')
-					),
+					description: deadlineNote
+						? [description, 'Deadline note: ' + deadlineNote].filter(Boolean).join('\n\n')
+						: description,
 					url: link,
 					organization_name: agency,
 					organization_id: null,
@@ -224,11 +195,12 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 						parseNumberLike(fields.estimatedFunding) === 0 ||
 						/^none$/i.test(readString(fields.estimatedFunding) ?? '')
 							? null
-							: (readString(fields.estimatedFunding) ?? readId(fields.estimatedFunding)),
+							: (readString(fields.estimatedFundingFormatted) ?? readId(fields.estimatedFunding)),
 					deadline: closeDate,
 					// search2 has no rolling field, and a blank close date (usual on a
 					// forecast) means only that none is given.
 					is_rolling:
+						status !== 'upcoming' &&
 						!closeDate &&
 						statesRolling(
 							[fields.closeDate, fields.closeDateExplanation],
@@ -240,7 +212,7 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 					application_url: link,
 					opportunity_number: readString(fields.opportunityNumber) ?? readString(fields.number),
 					cfda_number: readString(fields.cfdaNumber) ?? readStringList(fields.cfdaList),
-					status: opportunityStatus(fields.oppStatus)
+					status
 				});
 			} catch (error) {
 				errors.push({
@@ -264,6 +236,45 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 		return { valid: errors.length === 0, errors, warnings: [] };
 	}
 };
+
+function filterHits(items: unknown[], config: GrantsGovConfig): Record<string, unknown>[] {
+	const { exclude_agencies = [], native_title_agencies = [] } = config;
+	return items
+		.filter(
+			(entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object'
+		)
+		.filter((entry) => {
+			const from = (codes: string[]) =>
+				codes.some((code) => readString(entry.agencyCode)?.startsWith(code));
+			if (from(exclude_agencies)) return false;
+			const title = readString(entry.opportunityTitle) ?? readString(entry.title) ?? '';
+			return !from(native_title_agencies) || NATIVE_TITLE.test(title);
+		});
+}
+
+function mergeDetails(item: Record<string, unknown>, synopsis: unknown, forecast: unknown) {
+	const details = synopsis ?? forecast;
+	const detail = {
+		synopsis: getPath(synopsis, 'synopsisDesc') ?? getPath(forecast, 'forecastDesc'),
+		eligibleApplicants: getPath(details, 'applicantEligibilityDesc'),
+		awardFloor: getPath(details, 'awardFloor'),
+		awardCeiling: getPath(details, 'awardCeiling'),
+		estimatedFunding: getPath(details, 'estimatedFunding'),
+		estimatedFundingFormatted: getPath(details, 'estimatedFundingFormatted'),
+		// The API's responseDate includes a time zone even though the deadline is a day.
+		closeDate:
+			readString(item.closeDate) ?? readString(getPath(synopsis, 'responseDateStr'))?.slice(0, 10),
+		closeDateExplanation: getPath(synopsis, 'responseDateDesc'),
+		estApplicationResponseDate: getPath(forecast, 'estApplicationResponseDate'),
+		oppStatus: forecast ? 'forecasted' : undefined
+	};
+	return {
+		...item,
+		...Object.fromEntries(
+			Object.entries(detail).filter(([, value]) => readString(value) || typeof value === 'number')
+		)
+	};
+}
 
 function getPath(data: unknown, path: string) {
 	return path.split('.').reduce<unknown>((current, segment) => {

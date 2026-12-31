@@ -7,12 +7,16 @@ import { launchDevServer } from './dev-server';
 export default async function setup() {
 	let shared: ReturnType<typeof launchDevServer> | undefined;
 	const control = createServer(async (_request, response) => {
+		if (!shared) {
+			shared = launchDevServer(4173);
+			// Printed once, here. The test files are told where to look.
+			shared.catch((error) => console.error('The shared dev server did not start:', error));
+		}
 		try {
-			shared ??= launchDevServer(4173);
 			response.end((await shared).baseUrl);
-		} catch (error) {
+		} catch {
 			response.statusCode = 500;
-			response.end(String(error));
+			response.end('The shared dev server did not start. See the test run output for the cause.');
 		}
 	});
 	await new Promise<void>((resolve) => control.listen(0, '127.0.0.1', resolve));

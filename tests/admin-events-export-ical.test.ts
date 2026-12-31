@@ -33,7 +33,9 @@ it('the staff calendar export folds long lines and ends with a line break', asyn
 	for (const line of lines) expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
 	// Unfolding gives the whole value back, with no character split.
 	const unfolded = body.replace(/\r\n /g, '');
-	expect(unfolded).toContain('SUMMARY:' + title.replace(/,/g, '\\,'));
+	expect(unfolded).toContain(
+		'SUMMARY:Gathering of basket weavers\\, singers and language keepers — ' + 'é'.repeat(60)
+	);
 	expect(unfolded).toContain('URL:https://example.test/' + 'a'.repeat(90));
 });
 

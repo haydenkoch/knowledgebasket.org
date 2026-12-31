@@ -25,6 +25,31 @@ describe('toolbox presentation helpers', () => {
 		expect(getToolboxProvider('https://example.org/resource')).toBe('generic');
 	});
 
+	it('matches a provider by its host or a subdomain of it', () => {
+		for (const [host, provider] of [
+			['pbs.org', 'pbs'],
+			['video.pbs.org', 'pbs'],
+			['WWW.PBS.ORG.', 'pbs'],
+			['m.youtube.com', 'youtube'],
+			['youtu.be', 'youtube'],
+			['player.vimeo.com', 'vimeo'],
+			['storymaps.arcgis.com', 'arcgis'],
+			['web.stanford.edu', 'stanford']
+		])
+			expect(getToolboxProvider(`https://${host}/item`), host).toBe(provider);
+		for (const domain of [
+			'pbs.org',
+			'youtube.com',
+			'youtu.be',
+			'vimeo.com',
+			'podcasts.apple.com',
+			'arcgis.com',
+			'stanford.edu'
+		])
+			for (const host of [`not${domain}`, `${domain}.example.com`])
+				expect(getToolboxProvider(`https://${host}/item`), host).toBe('generic');
+	});
+
 	it('formats source host labels for humans', () => {
 		expect(getToolboxHostLabel('https://www.pbs.org/video/example')).toBe('PBS');
 		expect(getToolboxHostLabel('https://storymaps.arcgis.com/stories/example')).toBe(

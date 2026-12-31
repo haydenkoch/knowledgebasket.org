@@ -129,9 +129,9 @@ pnpm tsx scripts/seed-sources.ts
 
 With no arguments it reads `source-ops/data/coil-sources.json` and, when present, the `kb-data` starter file. Pass file paths to seed only those. `pnpm db:seed` runs it too.
 
-The [30 catalog sources](../source-ops/data/coil-sources.json) load first. The first entry for a slug or URL wins. Imports run in one transaction. A matching row keeps its settings and edits, even if paused or retired. New entries require review with automatic publication off. A source that needs configuration starts in `configuring`.
+The [149 catalog sources](../source-ops/data/coil-sources.json) load first. The first entry for a slug or URL wins. Imports run in one transaction. A matching row keeps its settings and edits, even if paused or retired. New entries require review with automatic publication off. A source that needs configuration starts in `configuring`. Entries without an adapter are visited by a person.
 
-Each seed entry's `stewardNotes` records how the source was verified and its caveats. Read them before enabling a source. Every entry in `coil-sources.json` is validated by `tests/seed-sources.test.ts`: the adapter exists and supports the coils, and the adapter config passes validation.
+Each seed entry's `stewardNotes` records how the source was verified and its caveats. Read them before enabling a source. Every entry in `coil-sources.json` is validated by `tests/seed-sources.test.ts`: the adapter, where there is one, exists and supports the coils, and the adapter config passes validation.
 
 Switching a seeded source on:
 

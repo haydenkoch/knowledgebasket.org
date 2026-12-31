@@ -37,7 +37,7 @@ import {
 import { adapterRegistry } from './registry';
 import { createSourceRun, recordSourceRunStages, updateSourceRun } from './source-runs';
 import { computeCandidatePriority, computeHealthStatus, computeNextCheckAt } from './status';
-import { buildAdapterConfig } from './validation';
+import { applyFixedValues, buildAdapterConfig, validateSourceConfig } from './validation';
 import type {
 	CandidateConfidence,
 	DedupeLookup,
@@ -849,7 +849,7 @@ export async function normalizeAligned(
 		const single = await adapter.normalize([item], coil, config);
 		errors.push(...single.errors.map((error) => ({ ...error, itemIndex: index })));
 		if (single.records.length === 1) {
-			records.push(single.records[0]!);
+			records.push(applyFixedValues(single.records[0]!, config));
 			aligned.push(item);
 		} else if (single.records.length > 1) {
 			errors.push({
@@ -1725,7 +1725,7 @@ function getAdapterForSource(source: SourceRecord) {
 		throw new Error(`Adapter ${adapter.adapterType} does not support ${source.coils[0]}`);
 	}
 
-	const validation = adapter.validateConfig(buildAdapterConfig(source), source);
+	const validation = validateSourceConfig(source);
 	if (!validation.valid) {
 		throw new Error(validation.errors.join(' '));
 	}

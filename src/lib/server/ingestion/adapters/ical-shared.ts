@@ -1,4 +1,5 @@
 import ical from 'node-ical';
+import { httpUrl } from '../shared';
 import { decodeHtmlEntities, stripHtml } from '$lib/utils/format';
 
 export interface ParsedIcalEvent {
@@ -53,6 +54,8 @@ export function parseIcalEvents(rawContent: string): ParsedIcalEvent[] {
 		const uid = (textOf(value.uid) || key).trim();
 		const summary = textOf(value.summary);
 		const description = textOf(value.description);
+		const url = textOf(value.url).trim() || null;
+		const descriptionUrl = url ? null : httpUrl(description.trim());
 		const dedupeKey = `${uid}|${start.toISOString()}`;
 		if (seen.has(dedupeKey)) continue;
 		seen.add(dedupeKey);
@@ -61,9 +64,9 @@ export function parseIcalEvents(rawContent: string): ParsedIcalEvent[] {
 			uid,
 			// Some calendars encode titles as HTML (&#39;, &amp;).
 			summary: (summary ? stripHtml(summary) : '') || 'Untitled event',
-			description: description ? stripHtml(description) : null,
+			description: description && !descriptionUrl ? stripHtml(description) : null,
 			location: textOf(value.location).trim() || null,
-			url: textOf(value.url).trim() || null,
+			url: url ?? descriptionUrl,
 			attachments: normalizeAttachments(value.attach),
 			start,
 			end,

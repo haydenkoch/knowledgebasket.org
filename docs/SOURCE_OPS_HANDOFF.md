@@ -143,6 +143,12 @@ Sources that need setup first:
 - `jobs-usajobs-indian-country-agencies` needs `USAJOBS_API_KEY` and `USAJOBS_USER_AGENT` (the email registered with the key).
 - Two active sources cannot share a source URL or a fetch URL. When two sources query the same API endpoint, put the endpoint in `adapterConfig.fetchUrl` on the second one, as `funding-grants-gov-indian-health-service` does.
 
+Reader settings:
+
+- All adapters accept optional text values in `fixedValues`. Region, city, state and timezone fill gaps.
+- JSON job sources need `fieldMap` entries for `title` and `url`. Map a field with a path or with paths in braces inside a template. URL templates encode each inserted value.
+- HTML field rules can read job department and pay, read funding `rolling` prose, and use `find_date` to extract a date with a year from text.
+
 ### Update sources that are already seeded
 
 ```bash

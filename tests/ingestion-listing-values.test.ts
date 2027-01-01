@@ -186,7 +186,7 @@ it("never stores a site's logo as the item's picture", () => {
 	).toBeNull();
 });
 
-it('drops a sentence left pointing at a removed contact', () => {
+it('drops a sentence that no longer says who to call or where to write', () => {
 	expect(listingText('Apply by Friday. Forms may be emailed to jobs@example.org.')).toBe(
 		'Apply by Friday.'
 	);

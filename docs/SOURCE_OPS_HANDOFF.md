@@ -153,7 +153,7 @@ Reader settings:
 - A funding status that reads "Last Deadline:" or "Most Recent Deadline:" and a past month or date counts as closed.
 - HTML paging reads at most 20 pages.
 - Grants.gov sources ask for `posted` opportunities only. A forecast has no deadline and would queue as open; it comes in once it is posted.
-- A city holds one town. Choices of towns, buildings, counties and words such as `Remote` are left out of it, and `Remote` marks a job remote.
+- A city holds one town. Choices of towns, buildings, counties and words such as `Remote` are left out of it, and `Remote` marks a job remote. A state written after one town ("Sacramento, California") moves to the state field.
 
 What an import leaves out:
 

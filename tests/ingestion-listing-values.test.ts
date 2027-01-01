@@ -44,6 +44,31 @@ it('keeps only one plain town in a city field', () => {
 	expect(place('Grand Example Resort – Dayton', 'OH')).toEqual(['Dayton', 'OH', false]);
 });
 
+it('reads a city field that ends in a state as a town and its state', () => {
+	expect(place('Dayton, Ohio')).toEqual(['Dayton', 'OH', false]);
+	expect(place('Dayton, OH', 'OH')).toEqual(['Dayton', 'OH', false]);
+	expect(place('Dayton, Ohio 45402, United States')).toEqual(['Dayton', 'OH', false]);
+	expect(place('Dayton, OR 97114, USA')).toEqual(['Dayton', 'OR', false]);
+	expect(place('River Center, Dayton, OH')).toEqual(['Dayton', 'OH', false]);
+	expect(place('Washington, DC')).toEqual(['Washington', 'DC', false]);
+	expect(place('Washington, District of Columbia')).toEqual(['Washington', 'DC', false]);
+	expect(place('Washington, D.C. 20001')).toEqual(['Washington', 'DC', false]);
+});
+
+it('leaves the city empty when a state follows anything but one town', () => {
+	expect(place('Dayton, Xenia, OH')).toEqual([null, 'OH', false]);
+	expect(place('Dayton and Xenia, OH')).toEqual([null, 'OH', false]);
+	expect(place('Dayton or Xenia, OH')).toEqual([null, 'OH', false]);
+	expect(place('Dayton, OH, Reno, NV')).toEqual([null, null, false]);
+	expect(place('Dayton, Ohio', 'KY')).toEqual([null, 'KY', false]);
+	expect(place('Example County, CA')).toEqual([null, 'CA', false]);
+	expect(place('All Areas, CA')).toEqual([null, 'CA', false]);
+	expect(place('Remote, CA')).toEqual([null, 'CA', true]);
+	expect(place('Example Dental Clinic, CA')).toEqual([null, 'CA', false]);
+	expect(place('Example Community Center, CA')).toEqual([null, 'CA', false]);
+	expect(place('Board Room, CA')).toEqual([null, 'CA', false]);
+});
+
 it('tidies the spacing of a place and reads a repeated town once', () => {
 	expect(
 		tidyPlaces({

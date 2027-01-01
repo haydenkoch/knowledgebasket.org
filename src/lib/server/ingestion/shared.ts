@@ -347,33 +347,62 @@ const PART_OF_NAME =
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
-/** The one town a city field holds, with its state. The city is null when it is not one town. */
-function townAndState(written: string, state: string | null) {
-	let city: string | null = oneLine(written);
-	if (/^(?:washington,? )?d\.?c\.?$/i.test(city) && (!state || state === 'DC'))
-		return { city: 'Washington', state: 'DC' };
+// Names that are not one town when a state follows them after a comma.
+const NOT_ONE_TOWN =
+	/\s(?:and|&|[-–—])\s|[/|]|\b(?:area|region)$|\b(?:community|cultural|conference|convention|health|tribal|wellness) (?:center|centre)\b/i;
+
+/** The one town in a name, without a venue around it; null when it is not one town. */
+function singleTown(name: string): string | null {
 	// "Truth or Consequences" is one town.
-	if (/(?<!\btruth) or /i.test(city)) {
-		// Two places may be in two states, and then neither state is the listing's.
-		return { city: null, state: state && statedState(`${city}, ${state}`) };
-	}
+	if (/(?<!\btruth) or /i.test(name)) return null;
+	let city: string | null = name;
 	if (VENUE.test(city) || VENUE_THEN_TOWN.test(city)) {
 		const town: string = city.match(VENUE_THEN_TOWN)?.[1]?.trim() ?? '';
 		city = town && !VENUE.test(town) && !ROOM.test(town) && looksLikePlace(town) ? town : null;
 	}
-	if (
-		!city ||
+	return !city ||
 		city.includes(',') ||
 		remoteWithoutPlace(city) ||
 		/\ball areas\b|\bcounty$|^(?:united states(?: of america)?|usa?)$/i.test(city)
+		? null
+		: city;
+}
+
+/** The one town a city field holds, with its state. The city is null when it is not one town. */
+function townAndState(written: string, state: string | null) {
+	const text = oneLine(written).replace(/,\s*(?:usa?|united states(?: of america)?)$/i, '');
+	if (
+		/^(?:washington,? )?d\.?c\.?(?: \d{5}(?:-\d{4})?)?$/i.test(text) &&
+		(!state || state === 'DC')
 	)
-		return { city: null, state };
-	const [, town, name] =
-		city.match(new RegExp(`^(.*\\S) (${Object.keys(US_STATES).join('|')})$`, 'i')) ?? [];
-	const named = stateCode(name);
-	return town && named && (!state || state === named) && !PART_OF_NAME.test(town)
-		? { city: town, state: named }
-		: { city, state };
+		return { city: 'Washington', state: 'DC' };
+	// "Sacramento, California 95814": the state the text ends in, and what comes before it.
+	const [, before, last] = text.match(/^(.*),\s*([^,]+?)(?:\s+\d{5}(?:-\d{4})?)?$/) ?? [];
+	const listed = stateCode(last);
+	const named = listed ? before.trim() : text;
+	const city = singleTown(named);
+
+	if (listed) {
+		if (
+			city &&
+			(!state || stateCode(state) === listed) &&
+			looksLikePlace(city) &&
+			!ROOM.test(city) &&
+			!NOT_ONE_TOWN.test(city)
+		)
+			return { city, state: listed };
+	} else if (city) {
+		const [, town, name] =
+			city.match(new RegExp(`^(.*\\S) (${Object.keys(US_STATES).join('|')})$`, 'i')) ?? [];
+		const code = stateCode(name);
+		return town && code && (!state || state === code) && !PART_OF_NAME.test(town)
+			? { city: town, state: code }
+			: { city, state };
+	}
+	// Two places may be in two states, and then neither state is the listing's.
+	if (state && /(?<!\btruth) or /i.test(named))
+		return { city: null, state: statedState(`${text}, ${state}`) };
+	return { city: null, state: state ?? (listed && statedState(text)) };
 }
 
 /**

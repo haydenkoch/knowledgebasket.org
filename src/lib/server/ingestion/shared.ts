@@ -776,7 +776,10 @@ export function statesRolling(
 		values.some(
 			(value) =>
 				typeof value === 'string' &&
-				value.split(/[.!?;\n]/).some((clause) => pattern.test(clause.replace(NEGATED_ROLLING, '')))
+				// Each clause is tested with its negated phrases cut out.
+				value
+					.split(/[.!?;\n]/)
+					.some((clause) => pattern.test(clause.split(NEGATED_ROLLING).join('')))
 		);
 	return (
 		has(labels, ROLLING_LABEL) ||

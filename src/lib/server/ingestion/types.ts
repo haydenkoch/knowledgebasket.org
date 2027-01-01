@@ -206,7 +206,9 @@ export type DetailEnrichmentField =
 	| 'location_state'
 	| 'location_zip'
 	| 'cost'
-	| 'registration_url';
+	| 'registration_url'
+	| 'salary_description'
+	| 'job_type';
 
 export type DetailEnrichmentSelector =
 	| string
@@ -214,6 +216,10 @@ export type DetailEnrichmentSelector =
 			selector: string;
 			extract?: 'text' | 'html' | 'href' | 'src' | 'attribute';
 			attribute?: string;
+			/** Keeps only the first capture group of this pattern, matched on the element's text. */
+			pattern?: string;
+			/** Parts inside the element that are not listing text. */
+			remove?: string;
 	  };
 
 export type DetailEnrichmentConfig = {
@@ -221,6 +227,8 @@ export type DetailEnrichmentConfig = {
 	fetchFrom?: 'sourceItemUrl' | 'normalizedUrl';
 	selectors?: Partial<Record<DetailEnrichmentField, DetailEnrichmentSelector>>;
 	preferPageFields?: DetailEnrichmentField[];
+	/** Fills fields from the selectors alone: no page metadata, whole-page guesses, images or links. */
+	selectorsOnly?: boolean;
 };
 
 export interface ParsedItem {
@@ -470,6 +478,8 @@ export interface PreviewCandidate {
 	sourceContentHash: string;
 	/** sourceContentHash as earlier imports may have written it for the same listing. */
 	legacyContentHashes?: string[];
+	/** sourceContentHash from the list's values alone, before the listing's own page was read. */
+	listedContentHashes?: string[];
 	compositeKeyRaw: string;
 	compositeKeyHash: string;
 	dedupe: DedupeCheckResult;

@@ -46,6 +46,8 @@ export function buildFetchUrl(
 
 // The Crawl-delay each site asks for in its robots.txt.
 const CRAWL_DELAY_MS: Record<string, number> = {
+	'elk-valley.com': 10_000,
+	'indianhealthcenter.org': 30_000,
 	'nafoa.org': 20_000,
 	'www.toiyabe.us': 10_000
 };
@@ -54,7 +56,7 @@ const nextRequestAt = new Map<string, number>();
 export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Several sources can read one host in the same pass, so its delay is kept here, not per source. */
-async function waitForCrawlDelay(url: string) {
+export async function waitForCrawlDelay(url: string) {
 	const host = URL.parse(url)?.host ?? '';
 	const delay = Object.hasOwn(CRAWL_DELAY_MS, host) ? CRAWL_DELAY_MS[host] : 0;
 	if (!delay) return;

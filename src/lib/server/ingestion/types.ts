@@ -301,7 +301,8 @@ export interface NormalizedEvent extends NormalizedRecordBase {
 
 export interface NormalizedFunding extends NormalizedRecordBase {
 	coil: 'funding';
-	funding_type: 'grant' | 'fellowship' | 'scholarship' | 'loan' | 'award' | 'other';
+	/** Null when the source states its items' types and this one names none. */
+	funding_type: 'grant' | 'fellowship' | 'scholarship' | 'loan' | 'award' | 'other' | null;
 	amount_min: number | null;
 	amount_max: number | null;
 	amount_description: string | null;

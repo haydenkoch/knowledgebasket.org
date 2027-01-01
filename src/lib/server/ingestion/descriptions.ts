@@ -38,6 +38,62 @@ const IN_SENTENCE =
 // "award number 720-555-0134" is not a phone number.
 const OTHER_NUMBER =
 	/\b(?:grant|opportunity|award|contract|permit|reference|case|job|requisition|announcement|solicitation|account)\s*(?:#|no\.?|numbers?)\s*[:#]?\s*$|\bid\s*[:#]?\s*$/i;
+// "Applicants can call." no longer says who to call, so the whole sentence goes.
+const LOST_OBJECT =
+	/\b(?:can|may|might|could|should|must)\s+(?:be\s+)?(?:call|e-?mail|text)(?:ed)?$/i;
+// Marks where a sentence that lost its object ends. No listing text holds this character.
+const CUT = '\uE000';
+// Where a sentence may start: after a line break, a tag or end punctuation and a space, or at a
+// bullet. Decimals and web addresses have no space after their dots.
+const BOUNDARY = /\n|>|(?=•)|[.!?]["'”’)\]]{0,3}(?=\s)/g;
+// The dot of an abbreviation or initial ends a sentence only when an everyday opening word follows.
+const ABBREVIATION =
+	/(?<![\p{L}.])(?:(?:\p{L}\.)*\p{L}|Ph\.D|Mrs?|Ms|Dr|Prof|Rev|Gov|Sen|Rep|St|Mt|Ft|Ave|Rd|Blvd|Jr|Sr|Inc|Corp|Co|Ltd|Dept|Univ|etc|vs|No|approx|Jan|Feb|Mar|Apr|Aug|Sept?|Oct|Nov|Dec)$/u;
+const OPENING_WORD =
+	/^\s+["'“‘([]?(?:A|An|All|Any|Applicants?|Applications?|At|Each|Eligible|For|Forms|If|In|Interested|It|On|Only|Our|Please|Proposals|Questions|Resumes|Send|Staff|Submit|The|These|They|This|Those|To|We|You)\s/;
+// These lead into an example, so their dot never ends a sentence.
+const LEADS_ON = /(?<![\p{L}.])(?:e\.g|i\.e)$/iu;
+// The longest sentence that is dropped. The start of a longer one is not searched for.
+const LONGEST = 300;
+
+function sentenceStart(text: string): number {
+	let start = text.length <= LONGEST ? 0 : undefined;
+	BOUNDARY.lastIndex = Math.max(0, text.length - LONGEST);
+	for (const match of text.matchAll(BOUNDARY)) {
+		const end = match.index + match[0].length;
+		if (match[0].startsWith('.')) {
+			const word = text.slice(Math.max(0, match.index - 12), match.index);
+			if (LEADS_ON.test(word)) continue;
+			if (ABBREVIATION.test(word) && !OPENING_WORD.test(text.slice(end, end + 20))) continue;
+		}
+		start = end;
+	}
+	// With no start in reach, the whole text stays.
+	if (start === undefined) return text.length;
+	while (/\s/.test(text.charAt(start))) start++;
+	return start;
+}
+
+// Drops each marked sentence and keeps the ones before and after it.
+function dropCutSentences(text: string): string {
+	const parts = text.split(CUT);
+	let rest: RegExp | undefined;
+	return parts
+		.map((part, index) => {
+			const kept = rest ? part.replace(rest, '') : part;
+			if (index === parts.length - 1) return kept;
+			const start = sentenceStart(kept);
+			// The dropped sentence's own punctuation goes with it, and its closing quote or bracket.
+			rest =
+				start === kept.length
+					? undefined
+					: /["'“‘([]/.test(kept.charAt(start))
+						? /^[ \t]*[.!?]?["'”’)\]]{0,3}[ \t]*/
+						: /^[ \t]*[.!?]?[ \t]*/;
+			return kept.slice(0, start);
+		})
+		.join('');
+}
 const CONTACT_LINK =
 	/<a\s[^<>]{0,500}?\bhref\s?=\s?["']?\s?(?:mailto|tel|sms):[^<>]{0,500}>([\s\S]{0,500}?)<\/a\s?>/gi;
 
@@ -58,6 +114,9 @@ export function listingText(description: string | null): string | null {
 		// A word the sentence needs stays: "call for details", "register by phone".
 		const inSentence = !please && /^\s*$/.test(lead) && IN_SENTENCE.test(before);
 		const kept = inSentence || (goesOn && VERB.test(label)) ? label.replace(/\s?[:.]$/, '') : '';
+		const ends = tail === '.' || (!tail && /^\s*(?:[.!?]|$)/.test(after));
+		if (ends && LOST_OBJECT.test((before + (kept && lead + please + kept)).trimEnd()))
+			return (kept && lead + please + kept) + CUT + tail + next;
 		if (kept) return lead + please + kept + tail + next;
 
 		// Nothing is left of the clause, so the marks that joined it go too. The space or line break
@@ -68,7 +127,7 @@ export function listingText(description: string | null): string | null {
 		return (mark ? ' ' + mark : '') + tail + next;
 	});
 	if (text === description) return description;
-	const tidy = text
+	const tidy = dropCutSentences(text)
 		.replace(/[ \t]?\([\s,;|/]{0,8}\)/g, '')
 		.replace(/(?<![ \t])[ \t]+$/gm, '')
 		.replace(/^[\s,;|]+|(?<![\s,;:|–—-])[\s,;:|–—-]+$/g, '');

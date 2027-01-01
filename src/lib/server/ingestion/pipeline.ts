@@ -27,7 +27,7 @@ import {
 import { applyAiEnrichment, enrichmentKey, shouldRunAiEnrichment } from './ai-enrichment';
 import { listingText } from './descriptions';
 import { enrichNormalizedRecords } from './detail-enrichment';
-import { UNDATED_EVENT_MESSAGE } from './shared';
+import { tidyPlaces, UNDATED_EVENT_MESSAGE } from './shared';
 import {
 	compositeKey,
 	contentFingerprint,
@@ -874,7 +874,7 @@ export function leaveOutReason(
 
 function withListingText(record: NormalizedRecord): NormalizedRecord {
 	const description = listingText(record.description);
-	return description === record.description ? record : { ...record, description };
+	return tidyPlaces(description === record.description ? record : { ...record, description });
 }
 
 /**

@@ -198,6 +198,7 @@ export type DetailEnrichmentField =
 	| 'description'
 	| 'image_url'
 	| 'organization_name'
+	| 'deadline'
 	| 'start_date'
 	| 'location_name'
 	| 'location_address'

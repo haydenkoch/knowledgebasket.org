@@ -11,7 +11,8 @@
 		"sourceCategory": "news_media",
 		"adapterType": "ical_generic",
 		"adapterConfig": {
-			"defaultTimezone": "America/Los_Angeles"
+			"defaultTimezone": "America/Los_Angeles",
+			"skipTitles": ["canceled", "cancelled", "untitled event"]
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from News from Native California",
@@ -256,10 +257,11 @@
 			},
 			"pagination": {
 				"url_template": "https://www.ncai.org/resources/job-listings/page/{page}/sort/newest",
-				"max_pages": 6
+				"max_pages": 10,
+				"delay_ms": 2100
 			},
 			"baseUrl": "https://www.ncai.org",
-			"maxItems": 60
+			"maxItems": 70
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from National Congress of American Indians",
@@ -362,14 +364,20 @@
 					"selector": "time",
 					"extract": "text",
 					"transform": "trim"
+				},
+				"employer": {
+					"selector": ".elementor-widget-text-editor",
+					"extract": "text",
+					"pattern": "^\\s*([^.!?,:;]{2,90}?) is (?:currently )?(?:seeking|hiring)\\b"
 				}
 			},
 			"pagination": {
 				"url_template": "https://nnahra.org/open-positions/{page}/",
-				"max_pages": 6
+				"max_pages": 10,
+				"delay_ms": 2100
 			},
 			"baseUrl": "https://nnahra.org",
-			"maxItems": 60
+			"maxItems": 100
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from National Native American Human Resources Association",
@@ -459,7 +467,8 @@
 			"fieldMap": {
 				"employer": "job_listing:company",
 				"location": "job_listing:location"
-			}
+			},
+			"skipTitles": ["RFP"]
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from Native American Finance Officers Association",
@@ -485,7 +494,8 @@
 			"fieldMap": {
 				"employer": "job_listing:company",
 				"location": "job_listing:location"
-			}
+			},
+			"skipTitles": ["nursing assignment helper", "embroidery services"]
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from NativeHire",
@@ -779,6 +789,11 @@
 				"application_url": {
 					"selector": "td.views-field-field-website a",
 					"extract": "href"
+				},
+				"status": {
+					"selector": "td.views-field-field-description-formatted",
+					"extract": "text",
+					"pattern": "^\\s*(Deadline passed|Rolling Deadline|Deadline is ongoing|Applications accepted (?:continuously|year[ -]round)|This program accepts applications on a continuous basis)\\b"
 				}
 			}
 		},
@@ -915,7 +930,8 @@
 			"fixedValues": {
 				"publisher": "National Indian Health Board",
 				"organization_name": "National Indian Health Board"
-			}
+			},
+			"skipTitles": ["we went to climate week", "annual report", "newsletter", "news roundup"]
 		},
 		"fetchCadence": "weekly",
 		"attributionText": "Resources from the National Indian Health Board",
@@ -1159,6 +1175,11 @@
 					"selector": "[class*='_label']",
 					"extract": "text",
 					"transform": "trim"
+				},
+				"end_date": {
+					"selector": "[class*='_description']",
+					"extract": "text",
+					"pattern": "\\s[–—-]\\s((?:[A-Z]{3,9})\\s+\\d{1,2},\\s+\\d{4})\\s*$"
 				}
 			},
 			"baseUrl": "https://www.ncai.org",
@@ -1204,6 +1225,20 @@
 					"selector": ".event-meta__address-lines",
 					"extract": "text",
 					"transform": "trim"
+				},
+				"end_date": {
+					"selector": "[itemprop=\"endDate\"]",
+					"extract": "text"
+				},
+				"location_name": {
+					"selector": ".event-title a",
+					"extract": "text",
+					"pattern": "^NEI\\s+(.+?,\\s*[A-Z]{2})\\s*$"
+				},
+				"location_state": {
+					"selector": ".event-title a:contains(\"NEI \"), .event-meta__address-lines",
+					"extract": "text",
+					"pattern": ",\\s*([A-Z]{2})(?:\\s+\\d{5}(?:-\\d{4})?(?:\\s+US)?)?\\s*$"
 				}
 			},
 			"baseUrl": "https://ncaied.org",
@@ -1295,13 +1330,17 @@
 				},
 				"date": {
 					"selector": "time",
-					"extract": "attribute",
-					"attribute": "datetime"
+					"extract": "text"
 				},
 				"location": {
 					"selector": ".tribe-events-calendar-list__event-venue",
 					"extract": "text",
 					"transform": "trim"
+				},
+				"location_state": {
+					"selector": ".tribe-events-calendar-list__event-venue-title",
+					"extract": "text",
+					"pattern": ",\\s*([A-Z]{2})\\s+\\d{5}\\b"
 				}
 			},
 			"baseUrl": "https://indianhealthcenter.org",
@@ -1503,14 +1542,24 @@
 					"extract": "href"
 				},
 				"description": {
-					"selector": "p",
+					"selector": "p:not([class])",
 					"extract": "text",
 					"transform": "strip_html"
+				},
+				"funder": {
+					"selector": "p:not([class])",
+					"extract": "text",
+					"pattern": "^\\s*(?:The\\s+)?(California State Coastal Conservancy)\\s+\\(Conservancy\\) announces the Explore the Coast grants"
 				}
 			},
 			"fixedValues": {
-				"funder_name": "California State Coastal Conservancy",
 				"region": "CA"
+			},
+			"detailEnrichment": {
+				"enabled": true,
+				"selectors": {
+					"deadline": "article li:contains(\"Applications Due\"), article p:contains(\"must be received by\")"
+				}
 			}
 		},
 		"fetchCadence": "weekly",
@@ -1540,7 +1589,7 @@
 				"title": {
 					"selector": ".position h3",
 					"extract": "text",
-					"transform": "trim"
+					"pattern": "^\\s*(.+?)(?:\\s+-\\s+(?:(?:Temporary|Permanent),\\s*)?(?:Artist Calls|Grants))?\\s*$"
 				},
 				"url": {
 					"selector": ".position a",
@@ -1549,7 +1598,12 @@
 				"deadline": {
 					"selector": ".location",
 					"extract": "text",
+					"pattern": "\\bDeadline:\\s*(\\d{1,2}/\\d{1,2}/\\d{4})",
 					"transform": "parse_date"
+				},
+				"funder": {
+					"selector": ".position .job_company",
+					"extract": "text"
 				}
 			},
 			"fixedValues": {
@@ -1590,11 +1644,21 @@
 					"extract": "href"
 				},
 				"rolling": {
-					"selector": ":scope",
+					"selector": ".source",
+					"extract": "text"
+				},
+				"funder": {
+					"selector": ".source",
 					"extract": "text",
-					"transform": "trim"
+					"pattern": "\\bSponsors?:\\s*([^\\r\\n]+)"
 				}
-			}
+			},
+			"skipTitles": [
+				"training and technical assistance",
+				"training institutes",
+				"certification courses",
+				"technical assistance for tribal domestic violence programs"
+			]
 		},
 		"fetchCadence": "weekly",
 		"attributionText": "Listings from the Rural Health Information Hub",
@@ -2418,7 +2482,7 @@
 				"title": {
 					"selector": "td.column-1",
 					"extract": "text",
-					"transform": "trim"
+					"transform": "strip_html"
 				},
 				"url": {
 					"selector": "td.column-5 a",
@@ -2611,7 +2675,8 @@
 			"fixedValues": {
 				"organization_name": "Hoopa Valley Tribe",
 				"location_state": "CA"
-			}
+			},
+			"skipTitles": ["download employment application", "download board and committee application"]
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from Hoopa Valley Tribe",
@@ -2991,6 +3056,11 @@
 					"extract": "attribute",
 					"attribute": "datetime",
 					"transform": "parse_date"
+				},
+				"employer": {
+					"selector": ".entry-content",
+					"extract": "text",
+					"pattern": "^\\s*([^.!?,:;]{2,90}?) is (?:currently )?(?:seeking|hiring)\\b"
 				}
 			},
 			"baseUrl": "https://fireecology.org",
@@ -3034,6 +3104,21 @@
 					"selector": ".post-content",
 					"extract": "text",
 					"transform": "strip_html"
+				},
+				"employer": {
+					"selector": ".post-content-inner > p:first-child:has(+ p:contains(\"Location:\"))",
+					"extract": "text"
+				},
+				"location": {
+					"selector": ".post-content-inner > p:contains(\"Location:\")",
+					"extract": "text",
+					"pattern": "^\\s*Location:\\s*(.+)"
+				},
+				"deadline": {
+					"selector": ".post-content-inner > p:contains(\"Closing Date:\")",
+					"extract": "text",
+					"pattern": "^\\s*Closing Date:\\s*((?!Open Until Filled\\b)\\S.*)",
+					"transform": "find_date"
 				}
 			},
 			"baseUrl": "https://indigenousfoodandag.com",
@@ -3344,7 +3429,10 @@
 				}
 			},
 			"baseUrl": "https://www.doi.gov",
-			"maxItems": 20
+			"maxItems": 20,
+			"fixedValues": {
+				"location_state": "CA"
+			}
 		},
 		"fetchCadence": "monthly",
 		"attributionText": "Listed in the Source Directory of the Indian Arts and Crafts Board, U.S. Department of the Interior",
@@ -3379,7 +3467,10 @@
 				}
 			},
 			"baseUrl": "https://www.doi.gov",
-			"maxItems": 20
+			"maxItems": 20,
+			"fixedValues": {
+				"location_state": "CA"
+			}
 		},
 		"fetchCadence": "monthly",
 		"attributionText": "Listed in the Source Directory of the Indian Arts and Crafts Board, U.S. Department of the Interior",
@@ -3414,7 +3505,10 @@
 				}
 			},
 			"baseUrl": "https://www.doi.gov",
-			"maxItems": 20
+			"maxItems": 20,
+			"fixedValues": {
+				"location_state": "CA"
+			}
 		},
 		"fetchCadence": "monthly",
 		"attributionText": "Listed in the Source Directory of the Indian Arts and Crafts Board, U.S. Department of the Interior",
@@ -3449,7 +3543,10 @@
 				}
 			},
 			"baseUrl": "https://www.doi.gov",
-			"maxItems": 20
+			"maxItems": 20,
+			"fixedValues": {
+				"location_state": "CA"
+			}
 		},
 		"fetchCadence": "monthly",
 		"attributionText": "Listed in the Source Directory of the Indian Arts and Crafts Board, U.S. Department of the Interior",
@@ -3481,6 +3578,11 @@
 				"url": {
 					"selector": "a[aria-label=\"Visit Website\"]",
 					"extract": "href"
+				},
+				"city_state": {
+					"selector": "p",
+					"extract": "text",
+					"pattern": "\\b(?:based|located) in\\s+([^,.!?]{1,45},\\s*[a-z]+(?: [a-z]+){0,2})(?=[.,!?]|$)"
 				}
 			},
 			"baseUrl": "https://www.indianagfoods.org",
@@ -3519,6 +3621,10 @@
 				"url": {
 					"selector": "h3 a[href]",
 					"extract": "href"
+				},
+				"city_state": {
+					"selector": "td:has(img[alt=\"Location icon\"]) + td",
+					"extract": "text"
 				}
 			},
 			"baseUrl": "https://olderindians.acl.gov",
@@ -3554,6 +3660,12 @@
 				"url": {
 					"selector": "a.grant-card__org-link",
 					"extract": "href"
+				},
+				"city_state": {
+					"selector": ".grant-card__location",
+					"extract": "html",
+					"pattern": "</i>\\s*([^<]+)",
+					"transform": "strip_html"
 				}
 			},
 			"baseUrl": "https://www.firstnations.org",
@@ -3592,7 +3704,10 @@
 				}
 			},
 			"baseUrl": "https://lanaic.lacounty.gov",
-			"maxItems": 60
+			"maxItems": 60,
+			"fixedValues": {
+				"location_state": "CA"
+			}
 		},
 		"fetchCadence": "monthly",
 		"attributionText": "Listed by the Los Angeles City/County Native American Indian Commission",
@@ -3716,7 +3831,8 @@
 			"fixedValues": {
 				"publisher": "Native Nations Institute",
 				"organization_name": "Native Nations Institute"
-			}
+			},
+			"descriptionSelector": ".field--name-field-az-body"
 		},
 		"fetchCadence": "weekly",
 		"attributionText": "From the Indigenous Governance Database, Native Nations Institute",
@@ -3743,7 +3859,8 @@
 			"fixedValues": {
 				"publisher": "First Peoples' Cultural Council",
 				"organization_name": "First Peoples' Cultural Council"
-			}
+			},
+			"skipTitles": ["annual report", "newsletter", "news roundup", "news release"]
 		},
 		"fetchCadence": "weekly",
 		"attributionText": "From the First Peoples' Cultural Council",
@@ -3796,7 +3913,8 @@
 			"maxItems": 50,
 			"fixedValues": {
 				"publisher": "Healthy Native Youth",
-				"organization_name": "Healthy Native Youth"
+				"organization_name": "Healthy Native Youth",
+				"resource_type": "training"
 			}
 		},
 		"fetchCadence": "monthly",
@@ -3824,7 +3942,13 @@
 			"fixedValues": {
 				"publisher": "Local Contexts",
 				"organization_name": "Local Contexts"
-			}
+			},
+			"skipTitles": [
+				"GBIF pilot using TK and BC Labels",
+				"Science Magazine Explores",
+				"annual report",
+				"newsletter"
+			]
 		},
 		"fetchCadence": "weekly",
 		"attributionText": "From Local Contexts (CC BY-NC-ND 4.0)",
@@ -3904,7 +4028,8 @@
 			"maxItems": 50,
 			"fixedValues": {
 				"publisher": "Native Lands Advocacy Project",
-				"organization_name": "Native Lands Advocacy Project"
+				"organization_name": "Native Lands Advocacy Project",
+				"resource_type": "data_portal"
 			}
 		},
 		"fetchCadence": "weekly",
@@ -4194,7 +4319,13 @@
 			"defaultTimezone": "America/Los_Angeles",
 			"fixedValues": {
 				"organization_name": "Wiyot Tribe"
-			}
+			},
+			"skipTitles": [
+				"tribal office closed",
+				"tribal offices closed",
+				"council meeting",
+				"committee meeting"
+			]
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Wiyot Tribe",
@@ -4219,7 +4350,14 @@
 			"defaultTimezone": "America/Los_Angeles",
 			"fixedValues": {
 				"organization_name": "Tolowa Dee-ni' Nation"
-			}
+			},
+			"skipTitles": [
+				"tribal office closed",
+				"tribal offices closed",
+				"council meeting",
+				"committee meeting",
+				"TERO Commission"
+			]
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Tolowa Dee-ni' Nation",

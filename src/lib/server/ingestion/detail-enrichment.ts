@@ -1,4 +1,5 @@
 import { load } from 'cheerio';
+import { isDeadlinePast } from '$lib/utils/deadline';
 import {
 	addFieldProvenance,
 	addImageCandidate,
@@ -18,7 +19,7 @@ import type {
 	UrlRole,
 	UrlRoleMap
 } from './types';
-import { absoluteUrl } from './shared';
+import { absoluteUrl, findDate, parseDateLike } from './shared';
 import { normalizeUrl } from './dedupe';
 import {
 	fetchSafeOutboundResource,
@@ -167,6 +168,16 @@ function extractDetailArtifacts(
 	let imageCandidates: ImageCandidate[] = [];
 
 	const extractedFields: Partial<Record<DetailEnrichmentField, string | null>> = {};
+	const deadlineText = extractField($, config.selectors?.deadline)?.value;
+	const deadline = deadlineText ? parseDateLike(findDate(deadlineText)) : null;
+	if (deadline) {
+		extractedFields.deadline = deadline;
+		fieldProvenance = addFieldProvenance(fieldProvenance, 'deadline', {
+			value: deadline,
+			source: 'detail_page',
+			confidence: 0.9
+		});
+	}
 
 	const description =
 		extractField($, config.selectors?.description)?.value ??
@@ -707,6 +718,7 @@ function applyExtractedFields(
 		[DetailEnrichmentField, string | null | undefined]
 	>) {
 		if (!value) continue;
+		if (field === 'deadline' && (next.coil !== 'funding' || next.is_rolling)) continue;
 		const currentValue = next[field as keyof NormalizedRecord];
 		const shouldReplace =
 			prefer.has(field) ||
@@ -714,6 +726,8 @@ function applyExtractedFields(
 			(typeof currentValue === 'string' && currentValue.trim().length === 0);
 		if (shouldReplace) {
 			(next as Record<string, unknown>)[field] = value;
+			if (field === 'deadline' && next.coil === 'funding' && isDeadlinePast(value))
+				next.status = 'closed';
 			// A timed event at midnight would leave "upcoming" as its own day began.
 			if (field === 'start_date' && next.coil === 'events') next.is_all_day = true;
 		}

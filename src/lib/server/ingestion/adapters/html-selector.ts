@@ -8,6 +8,7 @@ import {
 	extractPath,
 	fetchText,
 	findDate,
+	jobLocation,
 	parseDateDetail,
 	parseDateField,
 	parseDateLike,
@@ -38,6 +39,8 @@ type FieldRule = {
 	selector: string;
 	extract?: 'text' | 'href' | 'src' | 'attribute' | 'html';
 	attribute?: string;
+	/** A case-insensitive pattern whose first capture is the field value. */
+	pattern?: string;
 	transform?:
 		| 'trim'
 		| 'lowercase'
@@ -202,6 +205,14 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 		if (!htmlConfig.fieldRules || Object.keys(htmlConfig.fieldRules).length === 0) {
 			warnings.push('No field rules configured; generic field extraction fallback will be used.');
 		}
+		for (const [field, rule] of Object.entries(htmlConfig.fieldRules ?? {})) {
+			if (rule.pattern === undefined) continue;
+			try {
+				new RegExp(rule.pattern, 'iu');
+			} catch {
+				errors.push(`Invalid field pattern for ${field}.`);
+			}
+		}
 		const nextPages = htmlConfig.pagination?.url_template;
 		if (htmlConfig.pagination && !(nextPages?.includes('{page}') && URL.canParse(nextPages)))
 			errors.push('Paging needs a full web address with {page} in it.');
@@ -281,7 +292,11 @@ function extractItem($: CheerioAPI, element: HtmlNode, config: HtmlSelectorConfi
 				rule.selector === ':scope' || rule.selector === 'self'
 					? root
 					: root.find(rule.selector).first();
-			const raw = extractRuleValue(target, rule);
+			const value = extractRuleValue(target, rule);
+			const raw =
+				rule.pattern && value !== null
+					? (value.match(new RegExp(rule.pattern, 'iu'))?.[1] ?? null)
+					: value;
 			fields[key] = applyTransform(raw, rule.transform);
 			// Keep words such as "Ongoing" that are not a date.
 			if (key === 'deadline' && typeof raw === 'string') {
@@ -371,6 +386,8 @@ function normalizeEvent(item: ParsedItem, config?: AdapterConfig): NormalizedEve
 	const title = readString(item.fields.title) ?? 'Untitled event';
 	const date = parseDateDetail(item.fields.date);
 	const startDate = requireEventDate(date?.iso ?? null, config);
+	const end = parseDateDetail(item.fields.end_date);
+	const endDate = end && end.iso >= startDate ? end.iso : null;
 	const location = readString(item.fields.location);
 	return {
 		coil: 'events',
@@ -383,15 +400,15 @@ function normalizeEvent(item: ParsedItem, config?: AdapterConfig): NormalizedEve
 		region: null,
 		image_url: null,
 		start_date: startDate,
-		end_date: null,
+		end_date: endDate,
 		start_time: startDate || null,
-		end_time: null,
+		end_time: endDate,
 		is_all_day: Boolean(date?.dateOnly),
 		timezone: null,
-		location_name: location,
+		location_name: readString(item.fields.location_name) ?? location,
 		location_address: location,
 		location_city: null,
-		location_state: null,
+		location_state: stateCode(readString(item.fields.location_state)),
 		location_zip: null,
 		// A missing location is unknown, not online.
 		is_virtual: false,
@@ -405,7 +422,19 @@ function normalizeEvent(item: ParsedItem, config?: AdapterConfig): NormalizedEve
 }
 
 function normalizeFunding(item: ParsedItem): NormalizedFunding {
-	const deadline = parseDateLike(item.fields.deadline ?? item.fields.date);
+	const status = readString(item.fields.status)?.toLowerCase();
+	const closed = status === 'closed' || status === 'deadline passed';
+	const declaredRolling = !closed && statesRolling([status]);
+	const deadline = declaredRolling ? null : parseDateLike(item.fields.deadline ?? item.fields.date);
+	const isRolling =
+		!closed &&
+		(declaredRolling ||
+			(deadline === null &&
+				statesRolling(
+					[item.fields.deadline_text ?? item.fields.deadline, ...splitTags(item.fields.category)],
+					[item.fields.title, item.fields.description, item.fields.rolling],
+					item.fields.deadline_prose
+				)));
 	const funder = cleanText(readString(item.fields.funder));
 	const url = normalizeUrl(readString(item.fields.url));
 	return {
@@ -423,24 +452,20 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 		amount_max: null,
 		amount_description: null,
 		deadline,
-		is_rolling:
-			deadline === null &&
-			statesRolling(
-				[item.fields.deadline_text ?? item.fields.deadline, ...splitTags(item.fields.category)],
-				[item.fields.title, item.fields.description, item.fields.rolling],
-				item.fields.deadline_prose
-			),
+		is_rolling: isRolling,
 		eligibility: null,
 		funder_name: funder,
 		funder_url: normalizeUrl(readString(item.fields.funder_url)),
 		application_url: normalizeUrl(readString(item.fields.application_url)) ?? url,
 		opportunity_number: item.sourceItemId,
 		cfda_number: null,
-		status: isDeadlinePast(deadline) ? 'closed' : 'open'
+		status: closed || isDeadlinePast(deadline) ? 'closed' : 'open'
 	};
 }
 
 function normalizeRedPages(item: ParsedItem): NormalizedRedPagesEntry {
+	// Directory rules may supply a city and state separately from a street address.
+	const { location_city: city, location_state: state } = jobLocation(item.fields.city_state);
 	return {
 		coil: 'red_pages',
 		title: readString(item.fields.title) ?? 'Untitled listing',
@@ -453,8 +478,8 @@ function normalizeRedPages(item: ParsedItem): NormalizedRedPagesEntry {
 		image_url: null,
 		organization_type: 'other',
 		address: readString(item.fields.location),
-		city: null,
-		state: null,
+		city: city?.includes(',') ? null : city,
+		state,
 		zip: null,
 		phone: null,
 		email: null,

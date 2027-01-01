@@ -237,7 +237,9 @@ export function cleanText(value: string | null | undefined) {
 	if (!value) return null;
 	const normalized = stripHtml(
 		value.replace(/<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
-	);
+	)
+		.replace(/\uFEFF/g, '')
+		.trim();
 	return normalized || null;
 }
 
@@ -632,7 +634,7 @@ export function statedJobType(
 }
 
 const ROLLING_LABEL =
-	/\b(?:rolling|ongoing|continuous(?:ly)?|continuing basis|open until|no (?:application )?deadlines?)\b/i;
+	/\b(?:rolling|ongoing|continuous(?:ly)?|continuing basis|year[- ]round|open until|no (?:application )?deadlines?)\b/i;
 const ROLLING_PROSE =
 	/\b(?:(?:rolling|ongoing|continuous|continuing) (?:basis|deadlines?|applications?|submissions?)|(?:applications?|proposals?|submissions?|requests?) (?:are |will be )?(?:accepted|reviewed|received) (?:continuously|on a rolling|on an ongoing)|(?:deadline|due date)s?\s*:\s*(?:rolling|ongoing|continuous|continuing basis)|open until (?:all )?(?:funds|funding)|no (?:application|proposal|submission) deadlines?|no deadlines? (?:to (?:apply|submit)|for (?:applications?|proposals?|submissions?))|(?:applications?|proposals?|submissions?) (?:have|has) no deadlines?)\b/i;
 const NEGATED_ROLLING =

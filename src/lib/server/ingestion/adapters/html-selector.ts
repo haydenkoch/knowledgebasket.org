@@ -42,6 +42,8 @@ type FieldRule = {
 	attribute?: string;
 	/** A case-insensitive pattern whose first capture is the field value. */
 	pattern?: string;
+	/** Fixed text put before the value, to build an id from the part a pattern captured. */
+	prefix?: string;
 	transform?:
 		| 'trim'
 		| 'lowercase'
@@ -299,7 +301,8 @@ function extractItem($: CheerioAPI, element: HtmlNode, config: HtmlSelectorConfi
 				rule.pattern && value !== null
 					? (value.trim().match(new RegExp(rule.pattern, 'iu'))?.[1] ?? null)
 					: value;
-			fields[key] = applyTransform(raw, rule.transform);
+			const prefixed = rule.prefix && raw ? rule.prefix + raw : raw;
+			fields[key] = applyTransform(prefixed, rule.transform);
 			// Keep words such as "Ongoing" that are not a date.
 			if (key === 'deadline' && typeof raw === 'string') {
 				const textField = rule.transform === 'find_date' ? 'deadline_prose' : 'deadline_text';

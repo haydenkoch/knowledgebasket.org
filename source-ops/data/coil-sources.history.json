@@ -3256,5 +3256,54 @@
 		"enabled": false,
 		"autoApprove": false,
 		"reviewRequired": true
+	},
+	{
+		"name": "Round Valley Indian Tribes jobs",
+		"slug": "jobs-round-valley-indian-tribes",
+		"description": "Tribal government jobs at the Round Valley Indian Tribes in Covelo.",
+		"sourceUrl": "https://www.rvit.org/job-categories/round-valley-indian-tribes-jobs",
+		"homepageUrl": "https://www.rvit.org",
+		"fetchUrl": "https://www.rvit.org/job-categories/round-valley-indian-tribes-jobs",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_tribal",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": ".w-dyn-item:has(h1.team-name)",
+			"fieldRules": {
+				"title": {
+					"selector": "h1.team-name",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a[href*='/job-categories/']",
+					"extract": "href"
+				},
+				"description": {
+					"selector": ".rich-text-block",
+					"extract": "text",
+					"transform": "strip_html"
+				},
+				"deadline": {
+					"selector": ".flex-details p:nth-of-type(2)",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://www.rvit.org",
+			"maxItems": 50,
+			"fixedValues": {
+				"organization_name": "Round Valley Indian Tribes",
+				"location_state": "CA"
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Round Valley Indian Tribes",
+		"stewardNotes": "Checked 2026-12-27: 4 records, 1 with a closing date (20 October 2026, already past, so staff should skip it). Health center, housing and casino jobs sit under other categories; the health category had none this day. The list says when a job closes; 'open until filled' is stored as no date.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
 	}
 ]

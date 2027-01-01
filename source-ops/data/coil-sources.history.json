@@ -1418,5 +1418,1194 @@
 		"autoApprove": false,
 		"reviewRequired": true,
 		"dedupeStrategies": ["external_id", "url_match"]
+	},
+	{
+		"name": "News from Native California – Events Calendar",
+		"slug": "events-news-from-native-california",
+		"description": "California-wide calendar of Native-led events (powwows, Native arts markets, cultural gatherings, exhibits, workshops, webinars) curated by News from Native California.",
+		"sourceUrl": "https://newsfromnativecalifornia.com/events/",
+		"homepageUrl": "https://newsfromnativecalifornia.com/",
+		"fetchUrl": "https://newsfromnativecalifornia.com/events/list/?ical=1",
+		"coils": ["events"],
+		"ingestionMethod": "ical_import",
+		"sourceCategory": "news_media",
+		"adapterType": "ical_generic",
+		"adapterConfig": {
+			"defaultTimezone": "America/Los_Angeles"
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from News from Native California",
+		"stewardNotes": "Relevance: high. Fetched 2026-12-02 with a browser UA and with the pipeline UA (KnowledgeBasket-SourceOps/1.0): HTTP 200, text/calendar; charset=UTF-8, 37.8 KB. node-ical (the parser the adapter uses) parsed 30 VEVENTs, all current or upcoming (Dec 2026 to Jan 2027, plus long-running exhibits). Samples: 'Native Holiday Market' (San Gabriel, 2026-12-05), 'UIHS American Indian Arts & Crafts Fair' (Arcata, 2026-12-05), '2026 Holiday Market' (Wanaaha Casino, Bishop, 2026-12-12), 'Pechanga Pow Wow' (2027-01-08). Events carry TZID America/Los_Angeles, URL, LOCATION and rich CATEGORIES (Powwow, Native Arts, Market, Gathering, Webinar). This is The Events Calendar's list export, so each fetch returns about the next 30 events; a daily cadence keeps up. robots.txt has no rules covering /events. The URL passes ical validateConfig because the query contains 'ical'. CAVEAT: the same URL is already hard-coded as ICS_FEED_URL in src/lib/server/ical-feed.ts, so registering it as a source may duplicate that path. Coordinate before enabling it. The admin Events import page pulls this same feed by hand. Once this source is enabled, prefer it and let url_match dedupe the overlap.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NCAI Working in Indian Country job listings",
+		"slug": "jobs-ncai-working-in-indian-country",
+		"description": "Job listings that the National Congress of American Indians gathers from tribal governments, tribal organizations and Native nonprofits across the country.",
+		"sourceUrl": "https://www.ncai.org/resources/job-listings",
+		"homepageUrl": "https://www.ncai.org",
+		"fetchUrl": "https://www.ncai.org/resources/job-listings",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "professional_association",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article[class*='jobCardContainer']",
+			"fieldRules": {
+				"title": {
+					"selector": "h4",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a[href]",
+					"extract": "href"
+				},
+				"employer": {
+					"selector": "h5",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"location": {
+					"selector": "small",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"pageData": {
+				"selector": "#__NEXT_DATA__",
+				"items_path": "props.pageProps.jobs",
+				"fields": {
+					"date": "_createdAt",
+					"deadline": "closeDate"
+				}
+			},
+			"pagination": {
+				"url_template": "https://www.ncai.org/resources/job-listings/page/{page}/sort/newest",
+				"max_pages": 6
+			},
+			"baseUrl": "https://www.ncai.org",
+			"maxItems": 60
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from National Congress of American Indians",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. 41 open jobs, 7 to a page. The card class has a build prefix that changes, so the selector matches only the stable part. Posted and closing dates are in the page's __NEXT_DATA__ script, matched to each card by order and title. robots.txt returns 404, so nothing is disallowed.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NNAHRA open positions",
+		"slug": "jobs-nnahra-open-positions",
+		"description": "Open positions at tribal governments, tribal enterprises and tribal health programs, posted by the National Native American Human Resources Association.",
+		"sourceUrl": "https://nnahra.org/open-positions/",
+		"homepageUrl": "https://nnahra.org",
+		"fetchUrl": "https://nnahra.org/open-positions/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "professional_association",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": ".e-loop-item.type-job-posting",
+			"fieldRules": {
+				"title": {
+					"selector": "h3",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a.elementor-button",
+					"extract": "href"
+				},
+				"description": {
+					"selector": ".elementor-widget-text-editor",
+					"extract": "text",
+					"transform": "strip_html"
+				},
+				"location": {
+					"selector": "a.elementor-button",
+					"extract": "attribute",
+					"attribute": "href",
+					"transform": "state_from_url"
+				},
+				"date": {
+					"selector": "time",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"pagination": {
+				"url_template": "https://nnahra.org/open-positions/{page}/",
+				"max_pages": 6
+			},
+			"baseUrl": "https://nnahra.org",
+			"maxItems": 60
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from National Native American Human Resources Association",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. The site was rebuilt: 10 jobs to a page over 14 pages, newest first. Only the first 6 pages are read. Many jobs share the date November 10, 2026, probably the day they were moved to the new site. The page does not name the employer in a field of its own, so a reviewer adds it. The state comes from the start of each link. robots.txt disallows only /wp-admin/.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NAFOA job board",
+		"slug": "jobs-nafoa-job-board",
+		"description": "Finance, accounting, economic development and executive jobs at tribal governments and tribal enterprises, posted on the Native American Finance Officers Association job board.",
+		"sourceUrl": "https://nafoa.org/jobs/",
+		"homepageUrl": "https://nafoa.org",
+		"fetchUrl": "https://nafoa.org/?feed=job_feed&posts_per_page=50",
+		"coils": ["jobs"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "professional_association",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"maxItems": 50,
+			"fieldMap": {
+				"employer": "job_listing:company",
+				"location": "job_listing:location"
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Native American Finance Officers Association",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. The WP Job Manager feed gives the employer, location, posted date and a short description. Job pages carry a closing date, but the site fills it in by default, so it is not used. The board also lists requests for proposals. robots.txt asks for 20 seconds between requests, which the importer keeps across every NAFOA source.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NativeHire tribal employment database",
+		"slug": "jobs-nativehire-tribal-employment-database",
+		"description": "Tribal Employment Database job board with jobs at tribal nations, tribal enterprises and Native-serving organizations, many in Southern and Central California.",
+		"sourceUrl": "https://www.nativehire.org/",
+		"homepageUrl": "https://www.nativehire.org",
+		"fetchUrl": "https://www.nativehire.org/?feed=job_feed&posts_per_page=50",
+		"coils": ["jobs"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "aggregator",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"maxItems": 50,
+			"fieldMap": {
+				"employer": "job_listing:company",
+				"location": "job_listing:location"
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from NativeHire",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. The WP Job Manager feed gives the employer, location, posted date and full description. Job pages carry a closing date, but the site fills it in by default, so it is not used. robots.txt disallows only /wp-admin/.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Tribal Climate Change Funding Guide",
+		"slug": "funding-tribal-climate-funding-guide",
+		"description": "A curated guide to grants and programs that can help tribes address climate change, maintained by the University of Oregon Tribal Climate Change Project.",
+		"sourceUrl": "https://tribalclimateguide.uoregon.edu/",
+		"homepageUrl": "https://tribalclimate.uoregon.edu/",
+		"fetchUrl": "https://tribalclimateguide.uoregon.edu/",
+		"coils": ["funding"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "academic",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "table.views-table tbody tr",
+			"baseUrl": "https://tribalclimateguide.uoregon.edu",
+			"maxItems": 50,
+			"fieldRules": {
+				"title": {
+					"selector": "td.views-field-title a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "td.views-field-title a",
+					"extract": "href"
+				},
+				"description": {
+					"selector": "td.views-field-field-description-formatted",
+					"extract": "text",
+					"transform": "strip_html"
+				},
+				"deadline": {
+					"selector": "td.views-field-field-grant-deadline",
+					"extract": "text",
+					"transform": "parse_date"
+				},
+				"category": {
+					"selector": "td.views-field-field-geography",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"funder": {
+					"selector": "td.views-field-field-organization-text",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"funder_url": {
+					"selector": "td.views-field-field-website a",
+					"extract": "href"
+				},
+				"application_url": {
+					"selector": "td.views-field-field-website a",
+					"extract": "href"
+				}
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from the Tribal Climate Change Funding Guide (University of Oregon)",
+		"stewardNotes": "Relevance: medium. Checked 2026-12-31. The first page holds every entry with a deadline; the 21 pages after it are undated, so they are not read. December 31 looks like a placeholder for rolling programs, and undated entries can name programs from past years, so check both. robots.txt disallows only Drupal system paths.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "National Indian Health Board – Resources",
+		"slug": "toolbox-nihb-resources",
+		"description": "NIHB resource library: tribal health data reports, budget books (National Tribal Budget Formulation Workgroup), Medicaid and CMS policy reports, and health equity reports for tribal health programs.",
+		"sourceUrl": "https://www.nihb.org/category/resources/",
+		"homepageUrl": "https://www.nihb.org",
+		"fetchUrl": "https://www.nihb.org/feed/?post_type=resource",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://www.nihb.org/feed/?post_type=resource",
+			"maxItems": 50,
+			"fixedValues": {
+				"publisher": "National Indian Health Board",
+				"organization_name": "National Indian Health Board"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Resources from the National Indian Health Board",
+		"stewardNotes": "Relevance: medium. Fetched 2026-12-02 with the browser UA and the pipeline UA. HTTP 200, application/rss+xml, 10 items, 3 from the last 12 months. Repo parser feed title: 'Resources Archive - National Indian Health Board'. Samples: 'FY 2028 NTBFWG Budget Book' (2026-04-28), 'Tribal Health Data Symposium 2025 Report' (2025-12-04), '2025 State Health Insurance Status Report' (2025-09-05). Items carry topic categories (for example 'Tribal Health Data', 'Indian Health Service (IHS) Budget'), which map to tags and topics. NIHB's separate 'reports' post type is meeting recaps last updated December 2024, so I left it out. robots.txt: all allowed. Rated medium because the focus is health policy, with data sovereignty and tribal budget content.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NCAI Indian Country events",
+		"slug": "events-ncai-indian-country",
+		"description": "National conferences, summits and conventions listed by the National Congress of American Indians, its own and those of other Native organizations.",
+		"sourceUrl": "https://www.ncai.org/events",
+		"homepageUrl": "https://www.ncai.org",
+		"fetchUrl": "https://www.ncai.org/events",
+		"coils": ["events"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "professional_association",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "a[href^='/event/'][class*='_card']",
+			"fieldRules": {
+				"title": {
+					"selector": "[class*='_title']",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": ":scope",
+					"extract": "href"
+				},
+				"date": {
+					"selector": "[class*='_description']",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"category": {
+					"selector": "[class*='_label']",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://www.ncai.org",
+			"maxItems": 50
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "National Congress of American Indians (NCAI)",
+		"stewardNotes": "One page that gathers the main national conferences (UNITY, RES, NICWA, Tribal Self-Governance, AIHEC, ATNI, gaming), so it replaces several separate sources. No place or end date: open the link to add them. The page repeats some cards; the link is the same, so url matching removes the repeats. Class names carry a build suffix, so the selectors match on the stable part and could break after a redesign. robots.txt returns 404, so nothing is disallowed (checked 2026-12-27).",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "National Center for American Indian Enterprise Development events",
+		"slug": "events-ncaied",
+		"description": "The Reservation Economic Summit and Native Edge Institute business training days around the country.",
+		"sourceUrl": "https://ncaied.org/events/upcoming-events.html",
+		"homepageUrl": "https://ncaied.org",
+		"fetchUrl": "https://ncaied.org/events/upcoming-events.html",
+		"coils": ["events"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "nonprofit",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "div.event[itemtype='https://schema.org/Event']",
+			"fieldRules": {
+				"title": {
+					"selector": ".event-title a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": ".event-title a",
+					"extract": "href"
+				},
+				"date": {
+					"selector": ".event-date, .event-date-time-range__date",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"location": {
+					"selector": ".event-meta__address-lines",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://ncaied.org",
+			"maxItems": 50,
+			"fixedValues": {
+				"organization_name": "National Center for American Indian Enterprise Development"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "National Center for American Indian Enterprise Development",
+		"stewardNotes": "Titles use the short form NEI: write out Native Edge Institute at review. Keep the California dates (Hoopa Valley, April 15, 2027), RES and any virtual ones; the rest are out of state. The place is in the title for NEI days. robots.txt allows everything (read 2026-12-27).",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Indian Health Center of Santa Clara Valley events",
+		"slug": "events-indian-health-center-santa-clara-valley",
+		"description": "Community gatherings, classes and wellness groups at the Indian Health Center in San Jose.",
+		"sourceUrl": "https://indianhealthcenter.org/events/list/",
+		"homepageUrl": "https://indianhealthcenter.org",
+		"fetchUrl": "https://indianhealthcenter.org/events/list/",
+		"coils": ["events"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "nonprofit",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article.tribe-events-calendar-list__event",
+			"fieldRules": {
+				"title": {
+					"selector": ".tribe-events-calendar-list__event-title-link",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": ".tribe-events-calendar-list__event-title-link",
+					"extract": "href"
+				},
+				"date": {
+					"selector": "time",
+					"extract": "attribute",
+					"attribute": "datetime"
+				},
+				"location": {
+					"selector": ".tribe-events-calendar-list__event-venue",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://indianhealthcenter.org",
+			"maxItems": 50,
+			"fixedValues": {
+				"organization_name": "Indian Health Center of Santa Clara Valley"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Indian Health Center of Santa Clara Valley",
+		"stewardNotes": "Read the web page, never the calendar feed: robots.txt blocks the iCal and paging addresses and keeps the plain /events/list/ page open, with a 30-second crawl delay (read 2026-12-27). One page a week respects that. Many items are repeating wellness groups for clients: keep only what is open to the community. Do not use the iCal feed unless the center allows it.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "State Coastal Conservancy: requests for proposals",
+		"slug": "funding-scc-requests-for-proposals",
+		"description": "Open grant calls announced by the California State Coastal Conservancy, including Explore the Coast, which tribes and California Native American communities can apply for.",
+		"sourceUrl": "https://scc.ca.gov/category/grants/?orderby=date",
+		"homepageUrl": "https://scc.ca.gov/",
+		"coils": ["funding"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_state",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article:has(h3 a:contains(\"RFP\")), article:has(h3 a:contains(\"Request for\"))",
+			"baseUrl": "https://scc.ca.gov",
+			"maxItems": 10,
+			"fieldRules": {
+				"title": {
+					"selector": "h3 a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "h3 a",
+					"extract": "href"
+				},
+				"description": {
+					"selector": "p",
+					"extract": "text",
+					"transform": "strip_html"
+				}
+			},
+			"fixedValues": {
+				"funder_name": "California State Coastal Conservancy",
+				"region": "CA"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from the California State Coastal Conservancy",
+		"stewardNotes": "Checked 2026-12-27. The state grants portal was missing the 2027 Explore the Coast round, whose page names federally recognized tribes and lets non-federally recognized California Native communities apply with a fiscal sponsor. It is due 2027-01-29, up to $100,000. The selector keeps only posts with RFP or Request for in the title and drops award announcements. State government page; use the facts and link back. The listing shows no deadline: open the page to set it, and reject calls that have closed.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true,
+		"dedupeStrategies": ["url_match"]
+	},
+	{
+		"name": "California Arts Council Collective: Native artist calls",
+		"slug": "funding-cac-collective-native-calls",
+		"description": "Artist calls and arts grants on the California Arts Council's Collective board that match the search word \"native\".",
+		"sourceUrl": "https://arts.ca.gov/opportunities/?fwp_job_what=native",
+		"homepageUrl": "https://arts.ca.gov/",
+		"coils": ["funding"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_state",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "li.job_listing:has(h3:contains(\"Artist Calls\")), li.job_listing:has(h3:contains(\"Grants\"))",
+			"baseUrl": "https://arts.ca.gov",
+			"maxItems": 30,
+			"fieldRules": {
+				"title": {
+					"selector": ".position h3",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": ".position a",
+					"extract": "href"
+				},
+				"deadline": {
+					"selector": ".location",
+					"extract": "text",
+					"transform": "parse_date"
+				}
+			},
+			"fixedValues": {
+				"region": "CA"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from the California Arts Council Collective",
+		"stewardNotes": "Checked 2026-12-27. The board is posted by outside organizations and searched here for \"native\"; the selector keeps only Artist Calls and Grants, not jobs. The search also catches calls that only mention native plants or are open to everyone, so check each one. Some calls charge an entry fee. Small but on target: Call for Native Artists: Yoomen (Maidu Museum, due 2027-01-20) and Call for Art: Native California (ACCI Gallery, due 2027-02-22). robots.txt blocks only wp-admin. Use the facts and link back; do not copy pictures.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true,
+		"dedupeStrategies": ["url_match"]
+	},
+	{
+		"name": "Rural Health Information Hub: rolling tribal funding",
+		"slug": "funding-rhihub-tribal-rolling",
+		"description": "Nationwide tribal health and community programs that take applications all year, listed by the Rural Health Information Hub.",
+		"sourceUrl": "https://www.ruralhealthinfo.org/topics/rural-tribal-health/funding?pageSize=0",
+		"homepageUrl": "https://www.ruralhealthinfo.org/",
+		"coils": ["funding"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "aggregator",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": ".doc_short:contains(\"ongoing basis\"):contains(\"Nationwide\")",
+			"baseUrl": "https://www.ruralhealthinfo.org",
+			"maxItems": 50,
+			"fieldRules": {
+				"title": {
+					"selector": "a.fw-bold",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a.fw-bold",
+					"extract": "href"
+				},
+				"rolling": {
+					"selector": ":scope",
+					"extract": "text",
+					"transform": "trim"
+				}
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from the Rural Health Information Hub",
+		"stewardNotes": "Checked 2026-12-27. The page lists 118 tribal programs. Only the nationwide ones marked \"accepted on an ongoing basis\" are taken, because those are truly rolling. Several are training, technical help, equipment or loans rather than grants, so set the type in review. Read those by eye until that is fixed. The page also keeps closed programs with their last deadline, which makes it the best single page for yearly cycles. robots.txt allows the page. Copyright University of North Dakota, all rights reserved: use the facts and link back, and rewrite descriptions before publishing.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true,
+		"dedupeStrategies": ["url_match"]
+	},
+	{
+		"name": "San Pasqual Band of Mission Indians jobs",
+		"slug": "jobs-san-pasqual-band",
+		"description": "Tribal government, fire, education and gaming office jobs at the San Pasqual Band of Mission Indians in Valley Center.",
+		"sourceUrl": "https://sanpasqualbandofmissionindians.org/careers/",
+		"homepageUrl": "https://sanpasqualbandofmissionindians.org",
+		"fetchUrl": "https://sanpasqualbandofmissionindians.org/careers/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_tribal",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "table tr:has(td.column-5 a)",
+			"fieldRules": {
+				"title": {
+					"selector": "td.column-1",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "td.column-5 a",
+					"extract": "href"
+				},
+				"category": {
+					"selector": "td.column-3",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"date": {
+					"selector": "td.column-4",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://sanpasqualbandofmissionindians.org",
+			"maxItems": 50,
+			"fixedValues": {
+				"organization_name": "San Pasqual Band of Mission Indians",
+				"location_state": "CA"
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from San Pasqual Band of Mission Indians",
+		"stewardNotes": "Checked 2026-12-27: 22 records with department and posted date. Some are old (the oldest August 2025), so staff should check they are still open. A few titles carry a hidden character from the site. Links are PDFs. No closing date.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Hoopa Valley Tribe jobs",
+		"slug": "jobs-hoopa-valley-tribe",
+		"description": "Tribal government, court, education and resource jobs at the Hoopa Valley Tribe in Hoopa.",
+		"sourceUrl": "https://www.hoopa-nsn.gov/careers/",
+		"homepageUrl": "https://www.hoopa-nsn.gov",
+		"fetchUrl": "https://www.hoopa-nsn.gov/careers/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_tribal",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": ".fl-rich-text p > a[href*='/uploads/']",
+			"fieldRules": {
+				"title": {
+					"selector": ":scope",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": ":scope",
+					"extract": "href"
+				}
+			},
+			"baseUrl": "https://www.hoopa-nsn.gov",
+			"maxItems": 50,
+			"fixedValues": {
+				"organization_name": "Hoopa Valley Tribe",
+				"location_state": "CA"
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Hoopa Valley Tribe",
+		"stewardNotes": "Checked 2026-12-27: 16 records. Links are PDF job descriptions. Closing dates are only in the tribe's separate vacancy list PDF, so staff should open it before publishing.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Fire Ecology tribal stewardship crew jobs",
+		"slug": "jobs-fire-ecology-tribal-stewardship",
+		"description": "Cultural fire, stewardship crew and land restoration jobs at Tribal EcoRestoration Alliance, Cultural Fire Management Council and Klamath partners.",
+		"sourceUrl": "https://fireecology.org/jobs-posts/category/California",
+		"homepageUrl": "https://fireecology.org",
+		"fetchUrl": "https://fireecology.org/jobs-posts/category/California",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "professional_association",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article:has(h1 a[href*='/jobs-posts/tera-']), article:has(h1 a[href*='/jobs-posts/cfmc-']), article:has(h1 a[href*='/jobs-posts/mkwc-']), article:has(h1 a[href*='/jobs-posts/wkrp-'])",
+			"fieldRules": {
+				"title": {
+					"selector": "h1.entry-title a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "h1.entry-title a",
+					"extract": "href"
+				},
+				"description": {
+					"selector": ".entry-content",
+					"extract": "text",
+					"transform": "strip_html"
+				},
+				"date": {
+					"selector": "time.dt-published",
+					"extract": "attribute",
+					"attribute": "datetime",
+					"transform": "parse_date"
+				}
+			},
+			"baseUrl": "https://fireecology.org",
+			"maxItems": 50,
+			"fixedValues": {
+				"location_state": "CA"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from Fire Ecology tribal stewardship crew",
+		"stewardNotes": "Checked 2026-12-27: 6 records with posted dates (July to October 2026), so staff should check they are still open. The board is run by the Association for Fire Ecology and lists 20 California jobs; this entry keeps only four groups by link name: TERA, Cultural Fire Management Council, Mid Klamath Watershed Council and Western Klamath Restoration Partnership. The last two are partners of tribes, not tribal bodies. New groups need adding by hand. robots.txt allows the page.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Indigenous Food and Agriculture Initiative jobs",
+		"slug": "jobs-ifai-indigenous-food-agriculture",
+		"description": "National and remote jobs in Indigenous food, farming, policy and law, gathered by the Indigenous Food and Agriculture Initiative at the University of Arkansas.",
+		"sourceUrl": "https://indigenousfoodandag.com/jobs/",
+		"homepageUrl": "https://indigenousfoodandag.com",
+		"fetchUrl": "https://indigenousfoodandag.com/jobs/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "academic",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article.et_pb_post:has(h3.entry-title a[href*='/jobs/'])",
+			"fieldRules": {
+				"title": {
+					"selector": "h3.entry-title a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "h3.entry-title a",
+					"extract": "href"
+				},
+				"description": {
+					"selector": ".post-content",
+					"extract": "text",
+					"transform": "strip_html"
+				}
+			},
+			"baseUrl": "https://indigenousfoodandag.com",
+			"maxItems": 50
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from Indigenous Food and Agriculture Initiative",
+		"stewardNotes": "Checked 2026-12-27: 7 records. None is in California; some are remote.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Indian Arts and Crafts Board directory: California",
+		"slug": "red-pages-iacb-california",
+		"description": "California artists, shops and museums listed in the US Interior Department Source Directory of American Indian and Alaska Native owned arts businesses.",
+		"sourceUrl": "https://www.doi.gov/iacb/artisans?field_locations=175",
+		"homepageUrl": "https://www.doi.gov/iacb",
+		"fetchUrl": "https://www.doi.gov/iacb/artisans?field_locations=175",
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_federal",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article.node--type-artisan",
+			"fieldRules": {
+				"title": {
+					"selector": "h3 a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "h3 a",
+					"extract": "href"
+				}
+			},
+			"baseUrl": "https://www.doi.gov",
+			"maxItems": 20
+		},
+		"fetchCadence": "monthly",
+		"attributionText": "Listed in the Source Directory of the Indian Arts and Crafts Board, U.S. Department of the Interior",
+		"stewardNotes": "Relevance: high. Checked 2026-12-27: HTTP 200, 10 items a page, 39 California listings over 4 pages. WHO VERIFIES: the Board. It asks for a copy of tribal enrolment documents or proof of tribal ownership, and a statement that most goods are Native-made. Federally recognized tribes only, so many California Native people cannot be listed. TERMS: doi.gov/copyright says federal material is generally public domain, except donated or third-party items; do not copy pictures. robots.txt allows the path with a 1 second delay. CONSENT: people applied to be in the federal directory, not in ours. Only name and link are taken; descriptions, addresses, phones and emails are left out on purpose. REVIEW RULE: approve shops, museums and trading names. Where the title is a person's own name, do not publish. This entry reads one page of four because the adapter has no paging; the other pages have their own entries.",
+		"coils": ["red_pages"],
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Indian Arts and Crafts Board directory: California (page 2)",
+		"slug": "red-pages-iacb-california-page-2",
+		"description": "California artists, shops and museums listed in the US Interior Department Source Directory of American Indian and Alaska Native owned arts businesses.",
+		"sourceUrl": "https://www.doi.gov/iacb/artisans?field_locations=175&page=1",
+		"homepageUrl": "https://www.doi.gov/iacb",
+		"fetchUrl": "https://www.doi.gov/iacb/artisans?field_locations=175&page=1",
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_federal",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article.node--type-artisan",
+			"fieldRules": {
+				"title": {
+					"selector": "h3 a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "h3 a",
+					"extract": "href"
+				}
+			},
+			"baseUrl": "https://www.doi.gov",
+			"maxItems": 20
+		},
+		"fetchCadence": "monthly",
+		"attributionText": "Listed in the Source Directory of the Indian Arts and Crafts Board, U.S. Department of the Interior",
+		"stewardNotes": "Relevance: high. Checked 2026-12-27: HTTP 200, 10 items a page, 39 California listings over 4 pages. WHO VERIFIES: the Board. It asks for a copy of tribal enrolment documents or proof of tribal ownership, and a statement that most goods are Native-made. Federally recognized tribes only, so many California Native people cannot be listed. TERMS: doi.gov/copyright says federal material is generally public domain, except donated or third-party items; do not copy pictures. robots.txt allows the path with a 1 second delay. CONSENT: people applied to be in the federal directory, not in ours. Only name and link are taken; descriptions, addresses, phones and emails are left out on purpose. REVIEW RULE: approve shops, museums and trading names. Where the title is a person's own name, do not publish. Exists only because the adapter has no paging. Retire it when paging is added. An empty result means the list got shorter.",
+		"coils": ["red_pages"],
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Indian Arts and Crafts Board directory: California (page 3)",
+		"slug": "red-pages-iacb-california-page-3",
+		"description": "California artists, shops and museums listed in the US Interior Department Source Directory of American Indian and Alaska Native owned arts businesses.",
+		"sourceUrl": "https://www.doi.gov/iacb/artisans?field_locations=175&page=2",
+		"homepageUrl": "https://www.doi.gov/iacb",
+		"fetchUrl": "https://www.doi.gov/iacb/artisans?field_locations=175&page=2",
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_federal",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article.node--type-artisan",
+			"fieldRules": {
+				"title": {
+					"selector": "h3 a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "h3 a",
+					"extract": "href"
+				}
+			},
+			"baseUrl": "https://www.doi.gov",
+			"maxItems": 20
+		},
+		"fetchCadence": "monthly",
+		"attributionText": "Listed in the Source Directory of the Indian Arts and Crafts Board, U.S. Department of the Interior",
+		"stewardNotes": "Relevance: high. Checked 2026-12-27: HTTP 200, 10 items a page, 39 California listings over 4 pages. WHO VERIFIES: the Board. It asks for a copy of tribal enrolment documents or proof of tribal ownership, and a statement that most goods are Native-made. Federally recognized tribes only, so many California Native people cannot be listed. TERMS: doi.gov/copyright says federal material is generally public domain, except donated or third-party items; do not copy pictures. robots.txt allows the path with a 1 second delay. CONSENT: people applied to be in the federal directory, not in ours. Only name and link are taken; descriptions, addresses, phones and emails are left out on purpose. REVIEW RULE: approve shops, museums and trading names. Where the title is a person's own name, do not publish. Exists only because the adapter has no paging. Retire it when paging is added. An empty result means the list got shorter.",
+		"coils": ["red_pages"],
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Indian Arts and Crafts Board directory: California (page 4)",
+		"slug": "red-pages-iacb-california-page-4",
+		"description": "California artists, shops and museums listed in the US Interior Department Source Directory of American Indian and Alaska Native owned arts businesses.",
+		"sourceUrl": "https://www.doi.gov/iacb/artisans?field_locations=175&page=3",
+		"homepageUrl": "https://www.doi.gov/iacb",
+		"fetchUrl": "https://www.doi.gov/iacb/artisans?field_locations=175&page=3",
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_federal",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article.node--type-artisan",
+			"fieldRules": {
+				"title": {
+					"selector": "h3 a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "h3 a",
+					"extract": "href"
+				}
+			},
+			"baseUrl": "https://www.doi.gov",
+			"maxItems": 20
+		},
+		"fetchCadence": "monthly",
+		"attributionText": "Listed in the Source Directory of the Indian Arts and Crafts Board, U.S. Department of the Interior",
+		"stewardNotes": "Relevance: high. Checked 2026-12-27: HTTP 200, 10 items a page, 39 California listings over 4 pages. WHO VERIFIES: the Board. It asks for a copy of tribal enrolment documents or proof of tribal ownership, and a statement that most goods are Native-made. Federally recognized tribes only, so many California Native people cannot be listed. TERMS: doi.gov/copyright says federal material is generally public domain, except donated or third-party items; do not copy pictures. robots.txt allows the path with a 1 second delay. CONSENT: people applied to be in the federal directory, not in ours. Only name and link are taken; descriptions, addresses, phones and emails are left out on purpose. REVIEW RULE: approve shops, museums and trading names. Where the title is a person's own name, do not publish. Exists only because the adapter has no paging. Retire it when paging is added. An empty result means the list got shorter.",
+		"coils": ["red_pages"],
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "American Indian Foods trademark directory",
+		"slug": "red-pages-iac-american-indian-foods",
+		"description": "Food, farm and craft producers licensed by the Intertribal Agriculture Council to use the Made/Produced by American Indians trademark.",
+		"sourceUrl": "https://www.indianagfoods.org/directory",
+		"homepageUrl": "https://www.indianagfoods.org",
+		"fetchUrl": "https://www.indianagfoods.org/directory",
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "nonprofit",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": ".wixui-repeater__item:has(a[aria-label=\"Visit Website\"]:not([href*=\"@\"]))",
+			"fieldRules": {
+				"title": {
+					"selector": "h2",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a[aria-label=\"Visit Website\"]",
+					"extract": "href"
+				}
+			},
+			"baseUrl": "https://www.indianagfoods.org",
+			"maxItems": 100,
+			"fixedValues": {
+				"organization_type": "business"
+			}
+		},
+		"fetchCadence": "monthly",
+		"attributionText": "Listed in the Intertribal Agriculture Council American Indian Foods trademark directory",
+		"stewardNotes": "Relevance: high. Checked 2026-12-27: HTTP 200, server-rendered Wix page. 21 producers on the page; the selector keeps the 18 with a real website. National list: 4 are in California (Coachella Valley Grown, FaceMojo Designs, Paskenta Mad River Brewery, Temalpakh Farm). WHO VERIFIES: the Council. Needs a tribal ID or enrolment card, or tribal council papers, or a controlling 51% share, for a federally recognized tribe. TERMS: no terms of use found on the site; robots.txt allows all and signals search=yes, ai-input=yes. Only name and website are taken; the descriptions are the Council's or the maker's writing and some hold a postal address or phone. CONSENT: producers applied for the mark and are promoted under it; whether the form asks about being listed elsewhere was not verified, so tell the Council before enabling. REVIEW RULE: approve California first, others only if they ship to or serve California. If Wix rebuilds the page the selector may need fixing.",
+		"coils": ["red_pages"],
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Native Food Directory (Administration for Community Living)",
+		"slug": "red-pages-acl-native-food-directory",
+		"description": "Native food producers who applied to be listed in a free public directory run by the US Administration for Community Living.",
+		"sourceUrl": "https://olderindians.acl.gov/nativefooddirectory",
+		"homepageUrl": "https://olderindians.acl.gov",
+		"fetchUrl": "https://olderindians.acl.gov/nativefooddirectory",
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_federal",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": ".card-list.alink:has(h3 a[href])",
+			"fieldRules": {
+				"title": {
+					"selector": "h3",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "h3 a[href]",
+					"extract": "href"
+				}
+			},
+			"baseUrl": "https://olderindians.acl.gov",
+			"maxItems": 100
+		},
+		"fetchCadence": "monthly",
+		"attributionText": "Listed in the Native Food Directory, U.S. Administration for Community Living",
+		"stewardNotes": "Relevance: medium, small but the cleanest consent found. Checked 2026-12-27: HTTP 200. National; two California producers, Seka Hills (Yocha Dehe Wintun Nation) and Temalpakh Farm (Augustine Band of Cahuilla Indians). WHO VERIFIES: nobody. The application form says the agency does not verify, promote or endorse any producer; ownership is self-declared. CONSENT: the form says \"By submitting this application, you agree to be published in the Native Food Directory\", and producers can ask for removal. TERMS: federal agency page; no separate reuse notice checked. The host has no robots.txt (it returns a web page). Owner names, phones and emails are on the page and are left out on purpose. REVIEW RULE: approve California first; label as self-declared.",
+		"coils": ["red_pages"],
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "First Nations California Tribal Fund grantees",
+		"slug": "red-pages-first-nations-california-tribal-fund",
+		"description": "California Native organizations that have received a California Tribal Fund grant from First Nations Development Institute.",
+		"sourceUrl": "https://www.firstnations.org/programs/california-tribal-fund/",
+		"homepageUrl": "https://www.firstnations.org",
+		"fetchUrl": "https://www.firstnations.org/programs/california-tribal-fund/",
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "foundation",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article.grant-card:has(a.grant-card__org-link):not(:has(a.grant-card__org-link:contains(\"Tribe\"))):not(:has(a.grant-card__org-link:contains(\"Rancheria\"))):not(:has(a.grant-card__org-link:contains(\"Band of\"))):not(:has(a.grant-card__org-link:contains(\"Nation\"))):not(:has(a.grant-card__org-link:contains(\"Tribal Council\"))):not(:has(a.grant-card__org-link:contains(\"Indian Community\"))), article.grant-card:has(a.grant-card__org-link:contains(\"Corporation\"))",
+			"fieldRules": {
+				"title": {
+					"selector": "a.grant-card__org-link",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a.grant-card__org-link",
+					"extract": "href"
+				}
+			},
+			"baseUrl": "https://www.firstnations.org",
+			"maxItems": 400
+		},
+		"fetchCadence": "monthly",
+		"attributionText": "Named as a California Tribal Fund grantee by First Nations Development Institute",
+		"stewardNotes": "Relevance: high. Checked 2026-12-27: HTTP 200, 154 matching grant rows that collapse to 64 organizations; the page lists 307 grants from 2020 to 2026. WHO VERIFIES: First Nations. Its 2026 call for proposals defines \"California Native controlled\" as an organization where most of the board and of the leadership team are California Native. Tribal organizations can also be eligible, so read each one. Some grantees may be fiscal sponsors: confirm before approving. TERMS: no terms of use found; footer says all rights reserved; robots.txt allows the page. Only name and link are taken, never the grant descriptions, which may mention cultural gatherings. CONSENT: these are organizations, not private people, but they did not ask to be in our directory, so tell First Nations and offer each a way to edit or be removed. REVIEW RULE: the link goes to the First Nations grantee page; replace it with the organization's own site. A grant is not a ruling on who speaks for a people; do not write it up as one. Names containing Tribe, Rancheria, Band of, Nation, Tribal Council or Indian Community are skipped (tribal governments sit in the reference data); tribal corporations are kept.",
+		"coils": ["red_pages"],
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Los Angeles Native American Indian Commission: organizations",
+		"slug": "red-pages-lanaic-organizations",
+		"description": "Native organizations serving Los Angeles, listed by the Los Angeles City/County Native American Indian Commission.",
+		"sourceUrl": "https://lanaic.lacounty.gov/resources/indian-organizations/",
+		"homepageUrl": "https://lanaic.lacounty.gov",
+		"fetchUrl": "https://lanaic.lacounty.gov/resources/indian-organizations/",
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_state",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "p:has(> strong):has(> a[href^=\"http\"])",
+			"fieldRules": {
+				"title": {
+					"selector": "strong",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a[href^=\"http\"]",
+					"extract": "href"
+				}
+			},
+			"baseUrl": "https://lanaic.lacounty.gov",
+			"maxItems": 60
+		},
+		"fetchCadence": "monthly",
+		"attributionText": "Listed by the Los Angeles City/County Native American Indian Commission",
+		"stewardNotes": "Relevance: medium. Checked 2026-12-27: HTTP 200, 14 organizations. WHO VERIFIES: nobody checks ownership. The Commission, a joint City and County body, chose the list. Label entries \"serves Native people\", not \"Native-owned\": the list includes a county library collection and a state park museum. TERMS: no reuse terms found; robots.txt allows the path. CONSENT: organizations and public bodies, not private people. Phones are on the page and are left out. REVIEW RULE: open every link first; some are old, and the AICC of California site had an expired certificate on that date.",
+		"coils": ["red_pages"],
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Native Nations Institute – Indigenous Governance Database",
+		"slug": "toolbox-nni-governance-database",
+		"description": "New webinars, podcasts, papers and toolkits on tribal governance, land return, Native finance and Indigenous data, from the Native Nations Institute at the University of Arizona.",
+		"sourceUrl": "https://nnigovernance.arizona.edu/",
+		"homepageUrl": "https://nnigovernance.arizona.edu",
+		"fetchUrl": "https://nnigovernance.arizona.edu/rss.xml",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "academic",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://nnigovernance.arizona.edu/rss.xml",
+			"maxItems": 50,
+			"fixedValues": {
+				"publisher": "Native Nations Institute",
+				"organization_name": "Native Nations Institute"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "From the Indigenous Governance Database, Native Nations Institute",
+		"stewardNotes": "Relevance: high; fills Data Sovereignty and Tribal Governance. Tested 2026-12-27: HTTP 200, 10 items, newest 10 Aug 2026. Samples: \"Rising Tides Episode 1 | Harvard Project ... Landback Team\", \"The World's First Indigenous Data Standard: IEEE 2890-2025 ...\". Descriptions repeat the title and an author name: rewrite. Copyright Arizona Board of Regents; link only.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "First Peoples' Cultural Council – Resource Library",
+		"slug": "toolbox-fpcc-resource-library",
+		"description": "Handbooks, toolkits and research on language revitalization, Indigenous arts and heritage from the First Peoples' Cultural Council in British Columbia.",
+		"sourceUrl": "https://fpcc.ca/resource",
+		"homepageUrl": "https://fpcc.ca",
+		"fetchUrl": "https://fpcc.ca/feed/?post_type=resource",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://fpcc.ca/feed/?post_type=resource",
+			"maxItems": 50,
+			"fixedValues": {
+				"publisher": "First Peoples' Cultural Council",
+				"organization_name": "First Peoples' Cultural Council"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "From the First Peoples' Cultural Council",
+		"stewardNotes": "Relevance: high; best steady source for Language Revitalization. Tested 2026-12-27: HTTP 200, 10 items, newest 1 Dec 2026. Samples: \"AI for Indigenous Language Revitalization\", \"Annual Report to Communities 2025-26\", \"FPCC Newsletter – Spring 2026\". Decline newsletters and annual reports. British Columbia, Canada: grant and legal details do not apply in California. All rights reserved; link only.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Healthy Native Youth – Curricula",
+		"slug": "toolbox-healthy-native-youth-curricula",
+		"description": "Culturally based health and life-skills curricula for Native youth, for tribal schools, clinics and youth programs.",
+		"sourceUrl": "https://healthynativeyouth.npaihb.org/curriculum/",
+		"homepageUrl": "https://healthynativeyouth.npaihb.org",
+		"fetchUrl": "https://healthynativeyouth.npaihb.org/feed/?post_type=curricula",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://healthynativeyouth.npaihb.org/feed/?post_type=curricula",
+			"maxItems": 50,
+			"fixedValues": {
+				"publisher": "Healthy Native Youth",
+				"organization_name": "Healthy Native Youth"
+			}
+		},
+		"fetchCadence": "monthly",
+		"attributionText": "From Healthy Native Youth, Northwest Portland Area Indian Health Board",
+		"stewardNotes": "Relevance: high quality, slow. Tested 2026-12-27: HTTP 200, 10 items, newest 16 Jul 2025. Samples: \"We Are Here Now\", \"Mind4Health Training\", \"Native Sisters Informing Sisters\". Some lessons cover sexual health; say so in the listing. WordPress feed; robots.txt allows it. Terms vary by curriculum; link only.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Local Contexts – Resources",
+		"slug": "toolbox-local-contexts-resources",
+		"description": "Guides and recordings on Indigenous data, cultural property, and the labels communities use to mark how their knowledge may be used.",
+		"sourceUrl": "https://localcontexts.org/category/resources/",
+		"homepageUrl": "https://localcontexts.org",
+		"fetchUrl": "https://localcontexts.org/category/resources/feed/?orderby=date",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://localcontexts.org/category/resources/feed/?orderby=date",
+			"maxItems": 50,
+			"fixedValues": {
+				"publisher": "Local Contexts",
+				"organization_name": "Local Contexts"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "From Local Contexts (CC BY-NC-ND 4.0)",
+		"stewardNotes": "Relevance: high; fills Data Sovereignty. Tested 2026-12-27: HTTP 200, 10 items, newest 9 Sep 2026. Samples: \"New Guidance for Indigenous Collections and Data\", \"Data Do's and Don'ts: A Primer on Indigenous Data Sovereignty\". Terms page: public material CC BY-NC-ND 4.0.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Native Land Information System – Dashboards",
+		"slug": "toolbox-nlis-dashboards",
+		"description": "Interactive data on agriculture, water, soil and tribal colleges across US Native lands.",
+		"sourceUrl": "https://nativeland.info/dashboards/",
+		"homepageUrl": "https://nativeland.info",
+		"fetchUrl": "https://nativeland.info/feed/?post_type=dashboard",
+		"coils": ["toolbox"],
+		"ingestionMethod": "rss_import",
+		"sourceCategory": "nonprofit",
+		"adapterType": "rss_generic",
+		"adapterConfig": {
+			"fetchUrl": "https://nativeland.info/feed/?post_type=dashboard",
+			"maxItems": 50,
+			"fixedValues": {
+				"publisher": "Native Lands Advocacy Project",
+				"organization_name": "Native Lands Advocacy Project"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "From the Native Land Information System, Native Lands Advocacy Project",
+		"stewardNotes": "Relevance: medium to high. Tested 2026-12-27: HTTP 200, 10 items, newest 12 Nov 2026. Samples: \"Agriculture Sovereignty on US Native Lands\", \"Sovereign Education: Tribal Colleges in the US\". Uses public federal data; tribes may hold better figures of their own. WordPress feed; robots.txt allows it. All rights reserved; link only.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Wiyot Tribe events",
+		"slug": "events-wiyot-tribe",
+		"description": "Public events, meetings and classes from the Wiyot Tribe.",
+		"sourceUrl": "https://www.wiyot.us/calendar.aspx",
+		"homepageUrl": "https://www.wiyot.us",
+		"fetchUrl": "https://www.wiyot.us/common/modules/iCalendar/iCalendar.aspx?catID=14&feed=calendar",
+		"coils": ["events"],
+		"ingestionMethod": "ical_import",
+		"sourceCategory": "government_tribal",
+		"adapterType": "ical_generic",
+		"adapterConfig": {
+			"defaultTimezone": "America/Los_Angeles",
+			"fixedValues": {
+				"organization_name": "Wiyot Tribe"
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Wiyot Tribe",
+		"stewardNotes": "Checked 2026-12-27: the tribe's own calendar feed; robots.txt allows this address. The same calendar holds closures and citizens-only meetings: publish only what the tribe opens to the public, and skip ceremonies unless the tribe advertises them.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Tolowa Dee-ni' Nation events",
+		"slug": "events-tolowa-dee-ni-nation",
+		"description": "Public events, meetings and classes from the Tolowa Dee-ni' Nation.",
+		"sourceUrl": "https://www.tolowa.gov/calendar.aspx",
+		"homepageUrl": "https://www.tolowa.gov",
+		"fetchUrl": "https://www.tolowa.gov/common/modules/iCalendar/iCalendar.aspx?catID=14&feed=calendar",
+		"coils": ["events"],
+		"ingestionMethod": "ical_import",
+		"sourceCategory": "government_tribal",
+		"adapterType": "ical_generic",
+		"adapterConfig": {
+			"defaultTimezone": "America/Los_Angeles",
+			"fixedValues": {
+				"organization_name": "Tolowa Dee-ni' Nation"
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Tolowa Dee-ni' Nation",
+		"stewardNotes": "Checked 2026-12-27: the tribe's own calendar feed; robots.txt allows this address. The same calendar holds closures and citizens-only meetings: publish only what the tribe opens to the public, and skip ceremonies unless the tribe advertises them.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
 	}
 ]

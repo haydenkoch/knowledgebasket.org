@@ -295,9 +295,9 @@ describe('reading further pages', () => {
 		vi.unstubAllGlobals();
 	});
 
-	async function run() {
+	async function run(source = ncai) {
 		const started = Date.now();
-		const reading = adapter.fetch(ncai);
+		const reading = adapter.fetch(source);
 		await vi.runAllTimersAsync();
 		const result = await reading;
 		return { result, urls: fetchMock.mock.calls.map(([url]) => url), took: Date.now() - started };
@@ -335,15 +335,23 @@ describe('reading further pages', () => {
 	});
 
 	it('never reads past the page limit', async () => {
+		const maxPages = 6;
+		const adapterConfig = ncai.adapterConfig as { pagination: { url_template: string } };
 		let number = 0;
 		fetchMock.mockImplementation(async () =>
 			page(
 				`<article class="x_jobCardContainer"><h4>Job</h4><a href="/job/${++number}">More</a></article>`
 			)
 		);
-		const { result, urls } = await run();
-		expect(urls).toHaveLength(6);
-		expect(await read(ncai.slug, result.rawContent!)).toHaveLength(6);
+		const { result, urls } = await run({
+			...ncai,
+			adapterConfig: {
+				...adapterConfig,
+				pagination: { ...adapterConfig.pagination, max_pages: maxPages }
+			}
+		});
+		expect(urls).toHaveLength(maxPages);
+		expect(await read(ncai.slug, result.rawContent!)).toHaveLength(maxPages);
 	});
 
 	it('fails the run when a later page fails, rather than report a short list', async () => {

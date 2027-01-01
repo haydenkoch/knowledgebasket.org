@@ -2,7 +2,7 @@ import type { AdapterConfig, ConfigValidationResult, IngestionAdapter, ParsedIte
 import type { NormalizeResult, ParseResult, FetchResult, NormalizedEvent } from '../types';
 import { normalizeUrl } from '../dedupe';
 import { parseIcalEvents, type ParsedIcalEvent } from './ical-shared';
-import { fetchText, selectSourceUrl } from '../shared';
+import { fetchText, selectSourceUrl, stateCode } from '../shared';
 
 type ICalAdapterConfig = AdapterConfig & {
 	startDateFilter?: string;
@@ -258,11 +258,6 @@ function asStringArray(value: unknown): string[] {
 	return [];
 }
 
-const US_STATES =
-	'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR GU'.split(
-		' '
-	);
-
 /** Reads the city, state and zip from the end of an address, where US addresses put them. */
 function parseLocation(location: string | null): {
 	city: string | null;
@@ -273,14 +268,17 @@ function parseLocation(location: string | null): {
 		.replace(/\n+/g, ', ')
 		.replace(/\s+/g, ' ')
 		.replace(/,\s*(?:USA?|U\.S\.(?:A\.)?|United States(?: of America)?)\s*$/i, '')
-		.replace(/,\s*California(?=,?\s*(?:\d{5}(?:-\d{4})?)?\s*$)/i, ', CA')
 		.trim();
 	const zip = address.match(/(?:^|\s)(\d{5}(?:-\d{4})?)$/)?.[1] ?? null;
 	const beforeZip = (zip ? address.slice(0, -zip.length) : address).replace(/[,\s]+$/, '');
-	const state = beforeZip.match(/\b[A-Z]{2}$/)?.[0] ?? null;
-	if (!state || !US_STATES.includes(state)) return { city: null, state: null, zip };
+	const lastPart = beforeZip.split(',').at(-1)?.trim();
+	const code = beforeZip.match(/\b[A-Z]{2}$/)?.[0];
+	const stateText = stateCode(lastPart) ? lastPart : code;
+	const state =
+		stateCode(stateText) ?? (stateText === 'PR' || stateText === 'GU' ? stateText : null);
+	if (!state || !stateText) return { city: null, state: null, zip };
 
-	const beforeState = beforeZip.slice(0, -2);
+	const beforeState = beforeZip.slice(0, -stateText.length);
 	const city = beforeState
 		.split(',')
 		.map((part) => part.trim())

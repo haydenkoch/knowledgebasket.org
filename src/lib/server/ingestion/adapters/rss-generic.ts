@@ -1,5 +1,6 @@
 import { isDeadlinePast } from '../../../utils/deadline';
 import { decodeHtmlEntities } from '$lib/utils/format';
+import { load } from 'cheerio';
 import { XMLParser } from 'fast-xml-parser';
 import { normalizeUrl } from '../dedupe';
 import {
@@ -37,6 +38,7 @@ type RssAdapterConfig = AdapterConfig & {
 	maxItems?: number;
 	itemsPath?: string;
 	fieldMap?: Record<string, string | string[]>;
+	descriptionSelector?: string;
 	sourceItemIdPath?: string | string[];
 	/** For a feed that lists one employer's own jobs. */
 	defaultEmployer?: string;
@@ -236,7 +238,7 @@ function toParsedItem(
 		readString(item.description)
 	]
 		.map((value) =>
-			cleanFeedText(value)?.replace(
+			cleanFeedText(selectDescription(value, config.descriptionSelector))?.replace(
 				/(?:^|\s+)The post (?:(?!\bThe post ).)+? appeared first on .+\.\s*$/i,
 				''
 			)
@@ -273,6 +275,13 @@ function toParsedItem(
 		sourceItemId: mappedId ? decodeHtmlEntities(mappedId) : (guid ?? link),
 		sourceItemUrl: link
 	};
+}
+
+function selectDescription(value: string | null, selector?: string) {
+	if (!value || !selector) return value;
+	// Feed markup can come wrapped in CDATA or escaped as XML text.
+	const $ = load(value.includes('<') ? value : decodeHtmlEntities(value));
+	return $(selector).first().html() ?? null;
 }
 
 function readMappedValue(record: Record<string, unknown>, mapping: string | string[] | undefined) {

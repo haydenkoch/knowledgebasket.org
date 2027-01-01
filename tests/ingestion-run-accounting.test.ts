@@ -297,7 +297,7 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('ingestion run accounting (dat
 		expect(run!.metrics).toMatchObject({ endedEventsSkipped: 1 });
 	});
 
-	it('spends no AI allowance on an event that will be skipped', async () => {
+	it('spends no AI allowance on an item that will be left out', async () => {
 		const source = await insertSource('ended-ai', {
 			adapterType: 'ical_generic',
 			adapterConfig: {
@@ -330,5 +330,123 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('ingestion run accounting (dat
 		}
 		expect(asked).toHaveLength(1);
 		expect(asked[0]).toContain('Upcoming');
+	});
+
+	const lastRun = async (sourceId: string) =>
+		(
+			await database
+				.select()
+				.from(schema.sourceRuns)
+				.where(eq(schema.sourceRuns.sourceId, sourceId))
+				.orderBy(desc(schema.sourceRuns.startedAt))
+				.limit(1)
+		)[0]!;
+	const queue = async (sourceId: string) =>
+		(
+			await database
+				.select()
+				.from(schema.importedCandidates)
+				.where(eq(schema.importedCandidates.sourceId, sourceId))
+		).sort((left, right) => left.sourceItemId!.localeCompare(right.sourceItemId!));
+
+	it('leaves new closed listings out, but updates the ones already brought in', async () => {
+		const { approveCandidate } = await import('../src/lib/server/import-candidates');
+		const source = await insertSource('closed');
+		const list = (...items: object[]) => bodies.set(source.fetchUrl, JSON.stringify({ items }));
+		const past = { deadline: '2020-06-30' };
+		list(grant('open'), grant('published'), { ...grant('over'), ...past });
+		expect((await pipeline.ingestSource(source.id)).candidatesCreated).toBe(2);
+		expect((await queue(source.id)).map((row) => row.sourceItemId)).toEqual([
+			'grant-open',
+			'grant-published'
+		]);
+		expect((await lastRun(source.id)).metrics).toMatchObject({
+			endedEventsSkipped: 0,
+			closedListingsSkipped: 1,
+			titlesSkipped: 0
+		});
+
+		const reviewer = crypto.randomUUID();
+		await database
+			.insert(schema.user)
+			.values({ id: reviewer, name: 'Reviewer', email: reviewer + '@example.test' });
+		try {
+			await approveCandidate((await queue(source.id))[1]!.id, reviewer);
+			list({ ...grant('open'), ...past }, { ...grant('published'), ...past });
+			await pipeline.ingestSource(source.id);
+			const rows = await queue(source.id);
+			expect(rows.map((row) => [row.sourceItemId, row.status, row.dedupeResult])).toEqual(
+				expect.arrayContaining([
+					['grant-open', 'pending_review', 'new'],
+					['grant-published', 'approved', 'new'],
+					['grant-published', 'pending_review', 'update']
+				])
+			);
+			expect(rows).toHaveLength(3);
+			expect(rows[0]!.normalizedData).toMatchObject({ deadline: '2020-06-30T00:00:00.000Z' });
+			expect((await lastRun(source.id)).metrics).toMatchObject({ closedListingsSkipped: 0 });
+		} finally {
+			await database
+				.delete(schema.importedCandidates)
+				.where(eq(schema.importedCandidates.sourceId, source.id));
+			await database
+				.delete(schema.funding)
+				.where(eq(schema.funding.title, grant('published').title));
+			await database.delete(schema.user).where(eq(schema.user.id, reviewer));
+		}
+	});
+
+	it('leaves out new items by title, but updates one already brought in', async () => {
+		const source = await insertSource('titles', {
+			adapterConfig: { items_path: 'items', skipTitles: ['CANCELED'] }
+		});
+		const list = (...items: object[]) => bodies.set(source.fetchUrl, JSON.stringify({ items }));
+		list(grant('kept'), { ...grant('cut'), title: `Canceled: ${tag} grant cut` });
+		await pipeline.ingestSource(source.id);
+		expect((await queue(source.id)).map((row) => row.sourceItemId)).toEqual(['grant-kept']);
+		expect((await lastRun(source.id)).metrics).toMatchObject({ titlesSkipped: 1 });
+
+		list({ ...grant('kept'), title: `Canceled: ${tag} grant kept` });
+		await pipeline.ingestSource(source.id);
+		const [row] = await queue(source.id);
+		expect(row!.normalizedData).toMatchObject({ title: `Canceled: ${tag} grant kept` });
+		expect((await lastRun(source.id)).metrics).toMatchObject({ titlesSkipped: 0 });
+	});
+
+	it('keeps descriptions to the listing text without reopening rejected listings', async () => {
+		const { sourceChangeHash } = await import('../src/lib/server/ingestion/dedupe');
+		const source = await insertSource('text');
+		const description = 'Support for artists. Email: grants@example.org';
+		bodies.set(source.fetchUrl, JSON.stringify({ items: [grant('t', description)] }));
+		await pipeline.ingestSource(source.id);
+		const [row] = await queue(source.id);
+		const saved = row!.normalizedData as Parameters<typeof sourceChangeHash>[0];
+		expect(saved.description).toBe('Support for artists.');
+
+		// The version as an earlier import saved it.
+		await database
+			.update(schema.importedCandidates)
+			.set({ status: 'rejected', sourceContentHash: sourceChangeHash({ ...saved, description }) })
+			.where(eq(schema.importedCandidates.id, row!.id));
+		expect((await pipeline.ingestSource(source.id)).candidatesCreated).toBe(0);
+		expect(await queue(source.id)).toHaveLength(1);
+	});
+
+	it('records a calendar with no events as a check that worked', async () => {
+		const source = await insertSource('no-events', {
+			adapterType: 'ical_generic',
+			adapterConfig: {},
+			coils: ['events']
+		});
+		bodies.set(
+			source.fetchUrl,
+			'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nEND:VCALENDAR\r\n'
+		);
+		expect(await pipeline.ingestSource(source.id)).toMatchObject({ success: true, errors: [] });
+		expect(await lastRun(source.id)).toMatchObject({ status: 'completed', itemsFetched: 0 });
+		for (const body of ['', '<!doctype html><title>Calendar</title>']) {
+			bodies.set(source.fetchUrl, body);
+			expect((await pipeline.ingestSource(source.id)).success).toBe(false);
+		}
 	});
 });

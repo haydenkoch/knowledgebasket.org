@@ -466,8 +466,8 @@ export interface PreviewCandidate {
 	contentFingerprint: string;
 	/** Fingerprint before AI enrichment; see importedCandidates.sourceContentHash. */
 	sourceContentHash: string;
-	/** sourceContentHash as written before unknown values were left unknown. */
-	legacyContentHash?: string;
+	/** sourceContentHash as earlier imports may have written it for the same listing. */
+	legacyContentHashes?: string[];
 	compositeKeyRaw: string;
 	compositeKeyHash: string;
 	dedupe: DedupeCheckResult;

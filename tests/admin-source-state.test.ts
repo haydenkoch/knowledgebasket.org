@@ -179,6 +179,9 @@ it('counts events that were already over apart from new ones', () => {
 	};
 	const read = (metrics: object) => sourceChecks([{ ...run, metrics }], [], ['events'])[0].read;
 	expect(read({ endedEventsSkipped: 12 })).toMatch(/: 28 new, 12 already over\.$/);
+	expect(read({ endedEventsSkipped: 12, closedListingsSkipped: 3, titlesSkipped: 5 })).toMatch(
+		/: 20 new, 12 already over, 3 already closed, 5 left out by title\.$/
+	);
 	expect(read({})).toMatch(/: 40 new\.$/);
 });
 

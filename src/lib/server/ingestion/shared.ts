@@ -264,9 +264,48 @@ export function stateCode(value: string | null | undefined): string | null {
 	return Object.hasOwn(US_STATES, text.toLowerCase()) ? US_STATES[text.toLowerCase()] : null;
 }
 
+const STATE_NAME = new RegExp(
+	`\\bWashington,? D\\.?C\\b|\\b(?:${Object.keys(US_STATES)
+		.sort((left, right) => right.length - left.length)
+		.join('|')})\\b`,
+	'gi'
+);
+// A code counts only where a state would be written, so that "IN PERSON" is not Indiana.
+const STATE_CODE =
+	/(?<=(?:^|[,(/–-]|\b(?:in|or|and)\s)\s*)[A-Z]{2}(?=\s*(?:$|[,;.)/])|\s+(?:[-–]|\d{5}|\p{Ll}))/gu;
+
+/** The one state a sentence names, or null when it names none, several or one to rule out. */
+function statedState(text: string): string | null {
+	if (/\b(?:not|except|excluding|outside)\b/i.test(text)) return null;
+	const names = [...text.matchAll(STATE_NAME)]
+		// "Kansas City" is not Kansas.
+		.filter((match) => !/^\s+\p{Lu}/u.test(text.slice(match.index + match[0].length)))
+		.map(([name]) => (/^washington\W+d/i.test(name) ? 'DC' : stateCode(name)));
+	const codes = [...text.matchAll(STATE_CODE)].map(([code]) => stateCode(code));
+	const states = new Set([...names, ...codes].filter(Boolean));
+	return states.size === 1 ? [...states][0]! : null;
+}
+
+const NOT_A_PLACE =
+	/[;:!?@$%]|\d|\b(?:remote(?:ly)?|hybrid|on-?site|in-person|tele(?:work|commute)|office|must|days?\s+(?:a|per)|weeks?|work(?:ing|place)?|travel|required|candidates?|applicants?|positions?|various|multiple|locations?|statewide|nationwide|anywhere|flexible|hours|schedule|within|based|located|reside(?:nts?|nce)?|eligible|available|negotiable|see|description|determined|tbd|n\/a)\b/i;
+const NAME_WORD =
+	/^(?:[("'‘’ʻʼ]*\p{Lu}|[('‘’ʻʼ]*(?:of|the|and|or|de|la|del|los|las|du|des|on|by|in|at|near|area|region|county|d['’]\p{Lu}.*)[),.]*$|[&/–-]+$)/u;
+
+/** "Cloquet" or "Longmont, CO or Albuquerque", not a sentence about where the work is done. */
+function looksLikePlace(text: string): boolean {
+	const plain = text
+		.replace(/^\d{1,2}(?= \p{L})/u, '')
+		.replace(/\b([A-Z]{2}) \d{5}(?:-\d{4})?\b/g, '$1');
+	if (plain.length > 80 || NOT_A_PLACE.test(plain)) return false;
+	const words = plain.trim().split(/\s+/);
+	return (
+		words.every((word) => NAME_WORD.test(word)) || (words.length <= 3 && !/\p{Lu}/u.test(plain))
+	);
+}
+
 /**
  * Splits a job's location as the source writes it ("Cloquet, MN 55720", "Arizona") into the city and
- * state a listing stores. Text that is not one city and state stays whole in the city.
+ * state a listing stores. A sentence gives no city, only the state it clearly names.
  */
 export function jobLocation(value: unknown, defaultState?: unknown) {
 	const text = typeof value === 'string' ? cleanText(value) : null;
@@ -274,9 +313,17 @@ export function jobLocation(value: unknown, defaultState?: unknown) {
 	const [, before, last] = (text ?? '')
 		.replace(/\s+\d{5}(-\d{4})?$/, '')
 		.match(/^(?:(.*),)?\s*([^,]+)$/) ?? [null, undefined, ''];
-	const state = stateCode(last);
+	const listed = stateCode(last);
+	const place = listed ? (before?.trim() ?? null) : text;
+	// The town in "100 Main Street, Loleta" is the last part.
+	const town =
+		place && /^\d+\s.*,/.test(place) ? place.slice(place.lastIndexOf(',') + 1).trim() : '';
+	const city =
+		[place, town].find((name) => name && (remoteWithoutPlace(name) || looksLikePlace(name))) ??
+		null;
+	const state = listed ?? (city ? null : statedState(text ?? ''));
 	return {
-		location_city: state ? (before?.trim() ?? null) : text,
+		location_city: city,
 		location_state: state ?? fallback,
 		is_remote: /^remote\b/i.test(text ?? '')
 	};

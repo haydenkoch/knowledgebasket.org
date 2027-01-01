@@ -150,7 +150,8 @@ function normalizeEventItem(item: ParsedItem, config: ICalAdapterConfig): Normal
 	if (!startDate) throw new Error('Event is missing a valid start date');
 
 	const endDate = asIsoString(item.fields.dtend);
-	const location = getString(item.fields.location);
+	// Some calendars write an empty place as "-", or start a place with "- ".
+	const location = getString(item.fields.location)?.replace(/^-(?:\s+|$)/, '') || null;
 	const url = normalizeUrl(getString(item.fields.url));
 	const description = getString(item.fields.description);
 	const categories = asStringArray(item.fields.categories);

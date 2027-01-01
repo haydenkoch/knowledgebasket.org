@@ -61,6 +61,45 @@ it('leaves a timed iCal event as an instant', async () => {
 	});
 });
 
+it.each([
+	['-', null, null, false],
+	['- ', null, null, false],
+	[
+		'- 1000 Example Drive, Loleta, CA 95551',
+		'1000 Example Drive, Loleta, CA 95551',
+		'Loleta',
+		false
+	],
+	['- Zoom', 'Zoom', null, true],
+	['Example Hall - Room 5', 'Example Hall - Room 5', null, false],
+	['-Annex', '-Annex', null, false]
+])('reads the iCal place %j', async (written, place, city, online) => {
+	const record = await normalize(
+		calendar('UID:place-1', 'DTSTART:20270115T180000Z', 'SUMMARY:Talk', `LOCATION:${written}`)
+	);
+	expect(record).toMatchObject({
+		location_name: place,
+		location_address: place,
+		location_city: city,
+		location_state: city && 'CA',
+		location_zip: city && '95551',
+		is_virtual: online
+	});
+});
+
+it('reads a dash-only place as none, so the description can say it is online', async () => {
+	const record = await normalize(
+		calendar(
+			'UID:place-2',
+			'DTSTART:20270115T180000Z',
+			'SUMMARY:Talk',
+			'LOCATION:-',
+			'DESCRIPTION:Join via Zoom'
+		)
+	);
+	expect(record).toMatchObject({ location_name: null, is_virtual: true });
+});
+
 it('a page that is not a calendar is a failed read, not a check with nothing new', async () => {
 	const page = await icalGenericAdapter.parse('<!doctype html><title>Events</title>', {});
 	expect(page.success).toBe(false);

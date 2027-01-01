@@ -194,3 +194,45 @@ it('drops a sentence that no longer says who to call or where to write', () => {
 		'Forms are due Friday.'
 	);
 });
+
+it('keeps the sentence before a dropped one, however the dropped one starts', () => {
+	const kept = 'Awards up to $5,000.';
+	for (const dropped of [
+		'501(c)(3) organizations may email grants@example.org.',
+		'"Late" applicants may email grants@example.org."',
+		'(Nonprofits may email grants@example.org.)',
+		'eligible groups can call 707-555-0134.',
+		'• Tribes may email grants@example.org'
+	])
+		expect(listingText(`${kept} ${dropped}`)).toBe(kept);
+});
+
+it('does not end a sentence at an abbreviation, a decimal or a web address', () => {
+	const kept = 'Grants reach $1.5 million.';
+	for (const dropped of [
+		'Groups in the U.S. Southwest may email grants@example.org.',
+		'Partners of Dr. Lee at St. Mary Inc. may email grants@example.org.',
+		'Small projects, e.g. The Garden, may email grants@example.org.',
+		'Visitors after 9 a.m. or on example.org/apply.html may call 707-555-0134.'
+	])
+		expect(listingText(`${kept} ${dropped}`)).toBe(kept);
+	expect(listingText('Doors open at 9 a.m. Applicants may email grants@example.org.')).toBe(
+		'Doors open at 9 a.m.'
+	);
+});
+
+it('keeps the sentences after a dropped one', () => {
+	expect(
+		listingText(
+			'Apply now. Tribes may email a@example.org. Staff can call 707-555-0134. 2027 only.'
+		)
+	).toBe('Apply now. 2027 only.');
+	expect(listingText('Tribes may email a@example.org. awards are small.')).toBe(
+		'awards are small.'
+	);
+});
+
+it('keeps a sentence too long to find the start of', () => {
+	const long = `Groups ${'and their partners '.repeat(40)}may email`;
+	expect(listingText(`${long} grants@example.org.`)).toBe(`${long}.`);
+});

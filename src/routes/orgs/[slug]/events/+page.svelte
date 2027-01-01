@@ -4,6 +4,7 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
+	import { statusLabel } from '$lib/admin/labels';
 
 	let { data, form } = $props();
 </script>
@@ -30,7 +31,12 @@
 					<Field.Field>
 						<Field.Label for="startDate">Start</Field.Label>
 						<Field.Content
-							><Input id="startDate" name="startDate" type="datetime-local" /></Field.Content
+							><Input
+								id="startDate"
+								name="startDate"
+								required
+								type="datetime-local"
+							/></Field.Content
 						>
 					</Field.Field>
 					<Field.Field>
@@ -49,7 +55,7 @@
 					<Field.Content><Input id="eventUrl" name="eventUrl" type="url" /></Field.Content>
 				</Field.Field>
 				{#if form?.error}
-					<p class="text-sm text-destructive">{form.error}</p>
+					<p class="text-sm text-destructive" role="alert">{form.error}</p>
 				{/if}
 				<Button type="submit">Submit event for review</Button>
 			</form>
@@ -60,14 +66,16 @@
 		<Card.Header>
 			<Card.Title>Organization events</Card.Title>
 		</Card.Header>
-		<Card.Content class="space-y-3">
+		<Card.Content class="divide-y divide-border">
 			{#if data.events.length === 0}
 				<p class="text-sm text-muted-foreground">No organization-linked events yet.</p>
 			{:else}
-				{#each data.events as event}
-					<div class="rounded-xl border border-border/70 p-4">
+				{#each data.events as event (event.id)}
+					<div class="py-3 first:pt-0 last:pb-0">
 						<p class="font-medium">{event.title}</p>
-						<p class="text-sm text-muted-foreground">Status: {event.status ?? 'draft'}</p>
+						<p class="text-sm text-muted-foreground">
+							{statusLabel[event.status ?? 'draft'] ?? event.status}
+						</p>
 					</div>
 				{/each}
 			{/if}

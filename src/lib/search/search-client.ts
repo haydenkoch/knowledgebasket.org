@@ -1,7 +1,6 @@
 import type {
 	SearchGroup,
 	SearchFilters,
-	SearchRequest,
 	SearchResponse,
 	SearchScope,
 	SearchSort,
@@ -89,18 +88,4 @@ export function searchGroupsWithResults(groups: SearchGroup[]): SearchGroup[] {
 
 export function buildScopedSearchHref(term: string, scope: SearchScope = 'all'): string {
 	return buildSearchHref({ q: term, scope });
-}
-
-export function toSearchLinkOptions(request: Partial<SearchRequest>): SearchLinkOptions {
-	return {
-		q: request.q,
-		scope: request.scope,
-		sort: request.sort,
-		page: request.page,
-		limit: request.limit,
-		surface: request.surface,
-		dateFrom: request.dateFrom,
-		dateTo: request.dateTo,
-		filters: request.filters
-	};
 }

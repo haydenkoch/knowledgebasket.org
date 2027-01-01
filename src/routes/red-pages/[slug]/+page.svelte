@@ -2,17 +2,17 @@
 	import { browser } from '$app/environment';
 	import { trackContentViewed, trackExternalLinkClicked } from '$lib/insights/events';
 	import SeoHead from '$lib/components/SeoHead.svelte';
-	import { resolveAbsoluteUrl } from '$lib/config/public-assets';
+	import { isAbsoluteHttpUrl, resolveAbsoluteUrl } from '$lib/config/public-assets';
 	import type { RedPagesItem } from '$lib/data/kb';
 	import { resolveSeoSocialImage } from '$lib/seo/images';
-	import { buildOgImagePath } from '$lib/seo/metadata';
-	import { stripHtml } from '$lib/utils/format';
+	import { buildOgImagePath, toMetaDescription } from '$lib/seo/metadata';
+	import { mainFirst, stripHtml } from '$lib/utils/format';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import * as Tooltip from '$lib/components/ui/tooltip/index.js';
 	import CoilDetailActionRail from '$lib/components/organisms/CoilDetailActionRail.svelte';
 	import CoilDetailHero from '$lib/components/organisms/CoilDetailHero.svelte';
+	import LogoBadge from '$lib/components/molecules/LogoBadge.svelte';
 	import LocationMap from '$lib/components/molecules/LocationMap.svelte';
-	import MapPinIcon from '@lucide/svelte/icons/map-pin';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import PhoneIcon from '@lucide/svelte/icons/phone';
@@ -20,7 +20,10 @@
 
 	let { data } = $props();
 	let item = $derived(data.item as RedPagesItem | null);
+	// Only a web address becomes a link: a stored javascript: or data: value would run when clicked.
+	const website = $derived(isAbsoluteHttpUrl(item?.website) ? item?.website : null);
 	const origin = $derived((data.seoOrigin ?? data.origin ?? '') as string);
+	const hasMap = $derived(item?.lat != null && item?.lng != null);
 	const isBookmarked = $derived(Boolean(data.isBookmarked));
 	const loginHref = $derived(
 		item?.slug
@@ -46,7 +49,7 @@
 	const metaDescription = $derived(
 		item
 			? item.description
-				? stripHtml(String(item.description)).slice(0, 160)
+				? toMetaDescription(stripHtml(String(item.description)))
 				: `${item.title}${item.tribalAffiliation ? `, ${item.tribalAffiliation}` : ''}${item.serviceType ? `. ${item.serviceType}` : ''}.`
 			: ''
 	);
@@ -100,9 +103,7 @@
 				: ''
 	);
 
-	const serviceTypesDisplay = $derived(
-		item?.serviceTypes?.length ? item.serviceTypes : item?.serviceType ? [item.serviceType] : []
-	);
+	const serviceTypesDisplay = $derived(mainFirst(item?.serviceType, item?.serviceTypes));
 
 	const galleryImages = $derived(
 		item
@@ -112,7 +113,6 @@
 			: []
 	);
 	let selectedGalleryIndex = $state(0);
-	const heroBanner = $derived(galleryImages[selectedGalleryIndex] ?? null);
 
 	const jsonLd = $derived.by(() => {
 		if (!item) return null;
@@ -121,7 +121,7 @@
 			'@type': 'LocalBusiness',
 			name: item.title,
 			description: metaDescription,
-			url: item.website ?? canonicalUrl
+			url: website ?? canonicalUrl
 		};
 		if (coverImageUrl) ld.image = coverImageUrl;
 		if (item.phone) ld.telephone = item.phone;
@@ -158,7 +158,7 @@
 		? `${item.title} | Red Pages | Knowledge Basket`
 		: 'Listing not found | Knowledge Basket'}
 	description={item ? metaDescription : 'This listing is no longer available.'}
-	robotsMode={item ? 'index' : 'noindex-nofollow'}
+	robotsMode={!item ? 'noindex-nofollow' : item.unlisted ? 'noindex-follow' : 'index'}
 	ogImage={socialImage}
 	ogImageAlt={`${item?.title ?? 'Red Pages'} social preview`}
 	jsonLd={jsonLd ? [jsonLd] : []}
@@ -169,7 +169,7 @@
 	<div class="mx-auto max-w-3xl px-4 py-12 sm:px-6">
 		<p class="text-[var(--muted-foreground)]">This listing is no longer available.</p>
 		<Button variant="outline" href="/red-pages" class="mt-4"
-			><ArrowLeft class="inline h-4 w-4" /> Back to Red Pages</Button
+			><ArrowLeft class="size-4" /> Back to Red Pages</Button
 		>
 	</div>
 {:else}
@@ -191,15 +191,16 @@
 			{/each}
 		{/snippet}
 		{#snippet logo()}
-			{#if item.logoUrl}
-				<img src={item.logoUrl} alt="{item.title} logo" class="kb-rp-logo" />
-			{:else}
-				<div class="kb-rp-initials" aria-hidden="true">{initials(item.title)}</div>
-			{/if}
+			<LogoBadge
+				src={item.logoUrl}
+				alt="{item.title} logo"
+				fallbackText={initials(item.title)}
+				size="hero"
+			/>
 		{/snippet}
 	</CoilDetailHero>
 
-	<div class="kb-rp-wrap">
+	<div class="kb-detail-wrap">
 		<CoilDetailActionRail
 			isAuthed={!!data.user}
 			{isBookmarked}
@@ -208,7 +209,6 @@
 			contentSlug={item.slug}
 			saveLabel="listing"
 			accent="var(--red)"
-			hasLogoOverhang
 		>
 			{#snippet actions()}
 				{#if item.phone}
@@ -218,7 +218,7 @@
 								<Button
 									{...props}
 									href="tel:{item.phone}"
-									variant="ghost"
+									variant="outline"
 									size="icon-sm"
 									aria-label="Call {item.phone}"
 									onclick={() =>
@@ -244,7 +244,7 @@
 								<Button
 									{...props}
 									href="mailto:{item.email}"
-									variant="ghost"
+									variant="outline"
 									size="icon-sm"
 									aria-label="Email {item.email}"
 									onclick={() =>
@@ -265,9 +265,9 @@
 				{/if}
 			{/snippet}
 			{#snippet primary()}
-				{#if item.website}
+				{#if website}
 					<Button
-						href={item.website}
+						href={website}
 						target="_blank"
 						rel="noopener"
 						size="sm"
@@ -276,7 +276,7 @@
 								contentType: 'redpage',
 								slug: item.slug,
 								action: 'visit_site',
-								href: item.website,
+								href: website,
 								signedIn: Boolean(data.user)
 							})}
 					>
@@ -286,15 +286,13 @@
 			{/snippet}
 		</CoilDetailActionRail>
 
-		<div class="kb-rp-grid">
+		<div class="kb-detail-grid">
 			<!-- Main content -->
 			<div class="min-w-0">
 				{#if item.description}
-					<section class="kb-rp-section">
-						<h2 class="kb-rp-section-title">About</h2>
-						<div
-							class="prose prose-sm text-[var(--muted-foreground)] [&_a]:text-[var(--teal)] [&_a]:no-underline [&_a:hover]:underline"
-						>
+					<section class="kb-detail-section">
+						<h2 class="kb-detail-heading">About</h2>
+						<div class="prose">
 							{@html item.description}
 						</div>
 					</section>
@@ -302,9 +300,67 @@
 			</div>
 
 			<!-- Sidebar -->
-			<aside class="flex flex-col gap-4">
-				<!-- Prominent locator: red-pages is a directory, the map IS the value -->
-				{#if item.lat != null && item.lng != null}
+			<aside class="kb-detail-aside">
+				<div class="kb-detail-panel">
+					<h2>Details</h2>
+					<dl>
+						{#if item.tribalAffiliation}
+							<div>
+								<dt>Tribal affiliation</dt>
+								<dd>{item.tribalAffiliation}</dd>
+							</div>
+						{/if}
+						{#if serviceTypesDisplay.length}
+							<div>
+								<dt>Service type</dt>
+								<dd>{serviceTypesDisplay.join(', ')}</dd>
+							</div>
+						{/if}
+						{#if item.region}
+							<div>
+								<dt>Service area</dt>
+								<dd>{item.region}</dd>
+							</div>
+						{/if}
+						{#if item.phone}
+							<div>
+								<dt>Phone</dt>
+								<dd><a href="tel:{item.phone}" class="kb-text-link">{item.phone}</a></dd>
+							</div>
+						{/if}
+						{#if item.email}
+							<div>
+								<dt>Email</dt>
+								<dd><a href="mailto:{item.email}" class="kb-text-link">{item.email}</a></dd>
+							</div>
+						{/if}
+						{#if addressLine && !hasMap}
+							<div>
+								<dt>Address</dt>
+								<dd>
+									{addressLine}
+									<a href={mapsUrl} target="_blank" rel="noopener" class="kb-text-link block"
+										>Get directions</a
+									>
+								</dd>
+							</div>
+						{/if}
+						{#if item.certifications?.length}
+							<div>
+								<dt>Certifications</dt>
+								<dd>{item.certifications.join(', ')}</dd>
+							</div>
+						{/if}
+						{#if item.ownerName}
+							<div>
+								<dt>Owner</dt>
+								<dd>{item.ownerName}</dd>
+							</div>
+						{/if}
+					</dl>
+				</div>
+
+				{#if hasMap}
 					<LocationMap
 						lat={item.lat}
 						lng={item.lng}
@@ -313,200 +369,27 @@
 						searchText={addressLine || item.title}
 						token={data.mapboxToken}
 						accent="var(--red)"
-						eyebrow="Business location"
 						height={300}
 					/>
 				{/if}
 
-				<!-- Contact actions -->
-				{#if item.phone || item.email}
-					<div class="flex flex-col gap-2">
-						{#if item.phone}
-							<Button variant="outline" href="tel:{item.phone}" class="w-full">
-								<PhoneIcon class="mr-1.5 size-4" />
-								{item.phone}
-							</Button>
-						{/if}
-						{#if item.email}
-							<Button variant="outline" href="mailto:{item.email}" class="w-full">
-								<MailIcon class="mr-1.5 size-4" /> Email
-							</Button>
-						{/if}
-					</div>
-				{/if}
-
-				<div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
-					<h3
-						class="mb-3 font-sans text-xs font-bold tracking-wider text-[var(--muted-foreground)] uppercase"
-					>
-						Details
-					</h3>
-					<dl class="flex flex-col gap-3 text-sm">
-						{#if item.tribalAffiliation}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Tribal affiliation
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{item.tribalAffiliation}</dd>
-							</div>
-						{/if}
-						{#if serviceTypesDisplay.length}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Service type
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{serviceTypesDisplay.join(', ')}</dd>
-							</div>
-						{/if}
-						{#if item.region}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Service area
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{item.region}</dd>
-							</div>
-						{/if}
-						{#if addressLine}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Address
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">
-									<span class="flex items-start gap-1.5">
-										<MapPinIcon class="mt-0.5 size-3.5 shrink-0 text-[var(--muted-foreground)]" />
-										<span>
-											{addressLine}
-											{#if mapsUrl}
-												<a
-													href={mapsUrl}
-													target="_blank"
-													rel="noopener"
-													class="mt-0.5 block text-xs text-[var(--teal)]">Get directions</a
-												>
-											{/if}
-										</span>
-									</span>
-								</dd>
-							</div>
-						{/if}
-						{#if item.certifications?.length}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Certifications
-								</dt>
-								<dd class="mt-1 flex flex-wrap gap-1">
-									{#each item.certifications as cert}
-										<span
-											class="inline-block rounded bg-[var(--muted)] px-2 py-0.5 text-[11px] text-[var(--muted-foreground)]"
-											>{cert}</span
-										>
-									{/each}
-								</dd>
-							</div>
-						{/if}
-						{#if item.ownerName}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Owner
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{item.ownerName}</dd>
-							</div>
-						{/if}
-					</dl>
-				</div>
-
 				{#if item.socialLinks && Object.keys(item.socialLinks).length > 0}
-					<div class="rounded-xl border border-[var(--border)] bg-[var(--card)] px-5 py-4">
-						<h3
-							class="mb-2 font-sans text-xs font-bold tracking-wider text-[var(--muted-foreground)] uppercase"
-						>
-							Social
-						</h3>
-						<div class="flex flex-wrap gap-2">
+					<div class="kb-detail-panel">
+						<h2>Social media</h2>
+						<div class="flex flex-wrap gap-x-4 gap-y-1">
 							{#each Object.entries(item.socialLinks) as [platform, url]}
-								<a
-									href={url}
-									target="_blank"
-									rel="noopener"
-									class="text-xs font-medium text-[var(--teal)] capitalize">{platform}</a
+								<a href={url} target="_blank" rel="noopener" class="kb-text-link capitalize"
+									>{platform}</a
 								>
 							{/each}
 						</div>
 					</div>
 				{/if}
 
-				<Button variant="outline" href="/red-pages" class="w-full"
-					><ArrowLeft class="inline h-4 w-4" /> Back to Red Pages</Button
+				<Button variant="ghost" href="/red-pages" class="self-start"
+					><ArrowLeft class="size-4" /> Back to Red Pages</Button
 				>
 			</aside>
 		</div>
 	</div>
 {/if}
-
-<style>
-	.kb-rp-wrap {
-		max-width: 1200px;
-		margin: 0 auto;
-		padding: 0 1.5rem 3rem;
-	}
-	.kb-rp-logo {
-		display: block;
-		width: 112px;
-		height: 112px;
-		object-fit: contain;
-		border-radius: 50%;
-		background: white;
-		padding: 10px;
-		box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
-		border: 3px solid var(--background);
-	}
-	.kb-rp-initials {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 112px;
-		height: 112px;
-		border-radius: 50%;
-		background: var(--color-elderberry-950, #3f0d16);
-		color: white;
-		font-family: var(--font-serif);
-		font-size: 2.25rem;
-		font-weight: 700;
-		box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
-		border: 3px solid var(--background);
-	}
-	.kb-rp-grid {
-		display: grid;
-		gap: 2rem;
-		margin-top: 2rem;
-	}
-	@media (min-width: 1024px) {
-		.kb-rp-grid {
-			grid-template-columns: minmax(0, 1fr) 340px;
-			gap: 2.5rem;
-			align-items: start;
-		}
-	}
-	.kb-rp-section {
-		margin-bottom: 1.75rem;
-	}
-	.kb-rp-section-title {
-		font-family: var(--font-serif);
-		font-size: 1.0625rem;
-		font-weight: 600;
-		margin: 0 0 0.625rem 0;
-		color: var(--foreground);
-	}
-</style>

@@ -1,93 +1,95 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { getPlaceholderImageSrcset, DEFAULT_SIZES_HERO } from '$lib/data/placeholders';
+	import { heroes } from '$lib/assets/heroes';
 
 	interface Props {
-		coil?: 'home' | 'events' | 'funding' | 'redpages' | 'jobs' | 'toolbox';
-		eyebrow?: string;
+		coil?: keyof typeof heroes;
 		title?: string;
 		description?: string;
-		weave?: Snippet;
+		actionHref?: string;
+		actionLabel?: string;
 		stats?: Snippet;
-		bgImage?: string;
 	}
 
-	let { coil = 'home', eyebrow, title, description, weave, stats, bgImage }: Props = $props();
+	let { coil = 'home', title, description, actionHref, actionLabel, stats }: Props = $props();
 
-	const gradients: Record<string, string> = {
-		home: 'linear-gradient(135deg, var(--color-lakebed-950), var(--color-lakebed-800))',
-		events: 'linear-gradient(135deg, var(--color-lakebed-950), var(--color-lakebed-800))',
-		funding: 'linear-gradient(135deg, var(--color-flicker-900), var(--color-flicker-100))',
-		redpages: 'linear-gradient(135deg, var(--color-salmonberry-900), var(--color-salmonberry-100))',
-		jobs: 'linear-gradient(135deg, var(--color-pinyon-800), var(--color-pinyon-200))',
-		toolbox: 'linear-gradient(135deg, var(--color-glacier-600), var(--color-glacier-200))'
-	};
-
-	const coilLandscapeIndex: Record<string, number> = {
-		home: 7,
-		events: 3,
-		funding: 4,
-		jobs: 2,
-		redpages: 6,
-		toolbox: 9
-	};
-
-	const bgGradient = $derived(gradients[coil] ?? gradients.home);
-
-	const resolvedBgImage = $derived.by(() => {
-		if (bgImage) return { src: bgImage, srcSet: undefined, sizes: undefined };
-		const index = coilLandscapeIndex[coil] ?? 7;
-		return getPlaceholderImageSrcset(index, { sizes: DEFAULT_SIZES_HERO });
-	});
+	const photo = $derived(heroes[coil]);
 </script>
 
 <section
-	class="relative flex flex-col justify-end overflow-hidden px-4 pt-14 pb-12 sm:px-6 lg:px-10"
+	class="hero relative flex flex-col justify-end overflow-hidden px-4 py-7 sm:px-6 sm:py-9 lg:px-10"
+	style:--shade={photo.shade}
+	style:--tint={photo.tint}
 >
 	<img
-		src={resolvedBgImage.src}
-		srcset={resolvedBgImage.srcSet}
-		sizes={resolvedBgImage.sizes}
+		src={photo.src}
+		srcset={`${photo.small} 640w, ${photo.src} 1280w`}
+		sizes="100vw"
 		alt=""
-		aria-hidden="true"
-		class="pointer-events-none absolute inset-0 h-full w-full object-cover"
-		loading="eager"
+		class="absolute inset-0 h-full w-full object-cover"
+		style:object-position={`center ${photo.position}%`}
 		fetchpriority="high"
 	/>
+
 	<div
-		class="pointer-events-none absolute inset-0 opacity-[0.82]"
-		style="background: {bgGradient}"
-	></div>
-
-	{#if weave}
-		<div
-			class="pointer-events-none absolute top-0 right-0 h-full w-[340px] opacity-[0.12]"
-			aria-hidden="true"
-		>
-			{@render weave()}
+		class="relative z-[1] mx-auto flex w-full flex-col gap-4 sm:flex-row sm:items-center sm:justify-between {coil ===
+		'home'
+			? 'max-w-6xl'
+			: 'max-w-[1472px]'}"
+	>
+		<div class="min-w-0">
+			{#if title}
+				<h1 class="font-display my-0 text-3xl leading-[1.15] font-bold text-white sm:text-[38px]">
+					{title}
+				</h1>
+			{/if}
+			{#if description}
+				<p class="mt-3 max-w-[34rem] text-base leading-relaxed text-white">{description}</p>
+			{/if}
+			{#if stats}
+				<div class="mt-4 flex flex-wrap items-center gap-x-6 gap-y-1 text-white">
+					{@render stats()}
+				</div>
+			{/if}
 		</div>
-	{/if}
-
-	<div class="relative z-[1] max-w-[680px]">
-		{#if eyebrow}
-			<p
-				class="mb-[10px] font-sans text-[11px] font-bold tracking-[0.12em] text-white uppercase opacity-90"
+		{#if actionHref && actionLabel}
+			<a
+				href={actionHref}
+				class="inline-flex min-h-9 shrink-0 items-center justify-center self-start rounded-[var(--radius)] border border-white/25 bg-[var(--color-alpine-snow-100)] px-3.5 py-1.5 font-sans text-sm font-semibold text-[var(--color-lakebed-950)] no-underline transition-colors hover:bg-white hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:self-center"
 			>
-				{eyebrow}
-			</p>
-		{/if}
-		{#if title}
-			<h1 class="font-display mt-0 mb-3 text-[42px] leading-[1.15] font-bold text-white">
-				{title}
-			</h1>
-		{/if}
-		{#if description}
-			<p class="max-w-[520px] text-base leading-relaxed text-white/95">{description}</p>
-		{/if}
-		{#if stats}
-			<div class="mt-6 flex gap-8">
-				{@render stats()}
-			</div>
+				{actionLabel}
+			</a>
 		{/if}
 	</div>
 </section>
+
+<style>
+	.hero {
+		background: var(--shade);
+	}
+
+	.hero::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background: linear-gradient(
+			to right,
+			color-mix(in srgb, var(--shade) 96%, transparent),
+			color-mix(in srgb, var(--shade) 82%, transparent) 31rem,
+			color-mix(in srgb, var(--tint) 24%, transparent) max(55rem, 90%)
+		);
+	}
+
+	@media (max-width: 48rem) {
+		.hero {
+			padding-top: 4.5rem;
+		}
+		.hero::after {
+			background: linear-gradient(
+				color-mix(in srgb, var(--tint) 12%, transparent),
+				color-mix(in srgb, var(--shade) 76%, transparent) 4.5rem,
+				color-mix(in srgb, var(--shade) 96%, transparent)
+			);
+		}
+	}
+</style>

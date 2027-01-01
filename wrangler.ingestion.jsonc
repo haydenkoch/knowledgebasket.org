@@ -1,0 +1,32 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "knowledgebasket-ingestion",
+	"main": "ingestion/worker.ts",
+	"tsconfig": "ingestion/tsconfig.json",
+	// Shared server code imports `$app/server`, which only exists inside SvelteKit.
+	"alias": { "$app/server": "./ingestion/app-server.ts" },
+	"compatibility_date": "2026-12-12",
+	"compatibility_flags": ["nodejs_compat"],
+	"workers_dev": false,
+	"preview_urls": false,
+	"keep_vars": true,
+	"minify": true,
+	"limits": { "cpu_ms": 300000 },
+	// Ingestion is paused until sources are reviewed; restore "*/15 * * * *" to resume.
+	"triggers": { "crons": [] },
+	"send_email": [{ "name": "EMAIL" }],
+	"observability": { "enabled": true, "traces": { "enabled": true, "head_sampling_rate": 0.01 } },
+	"env": {
+		"staging": {
+			"name": "knowledgebasket-ingestion-staging",
+			"workers_dev": false,
+			"preview_urls": false,
+			"vars": {
+				"ORIGIN": "https://knowledgebasket-staging.ourindigenousfutures.workers.dev",
+				"PUBLIC_ASSET_BASE_URL": "https://knowledgebasket-staging.ourindigenousfutures.workers.dev/uploads"
+			},
+			"triggers": { "crons": [] },
+			"send_email": []
+		}
+	}
+}

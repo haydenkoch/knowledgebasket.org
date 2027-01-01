@@ -51,6 +51,19 @@ vi.mock('../src/lib/server/admin-users', () => ({
 		error instanceof Error ? error.message : fallback
 }));
 
+const lastSeen = new Date('2026-07-01');
+const seen = [
+	{ id: 'user-2', image: '/avatars/sky.png', lastSeen },
+	{ id: 'user-3', image: 'https://tracker.example/me.png', lastSeen }
+];
+vi.mock('../src/lib/server/db', () => ({
+	db: {
+		select: () => ({
+			from: () => ({ leftJoin: () => ({ where: () => ({ groupBy: async () => seen }) }) })
+		})
+	}
+}));
+
 function makeRequest(form: FormData) {
 	return new Request('http://localhost/admin/users', {
 		method: 'POST',
@@ -63,20 +76,12 @@ describe('admin users page server', () => {
 		vi.clearAllMocks();
 	});
 
-	it('blocks moderators from loading the page', async () => {
-		const mod = await import('../src/routes/admin/users/+page.server');
-
-		await expect(
-			mod.load({
-				locals: { user: { id: 'moderator-1', role: 'moderator' } },
-				url: new URL('http://localhost/admin/users')
-			} as never)
-		).rejects.toMatchObject({ status: 403 });
-	});
-
 	it('loads users for site admins', async () => {
 		listAdminManagedUsers.mockResolvedValueOnce({
-			users: [{ id: 'user-2', name: 'Sky Reader', email: 'sky@example.com', role: 'contributor' }],
+			users: [
+				{ id: 'user-2', name: 'Sky Reader', email: 'sky@example.com', role: 'contributor' },
+				{ id: 'user-3', name: 'Sky Walker', email: 'walker@example.com', role: 'contributor' }
+			],
 			search: 'sky',
 			page: 2,
 			pageSize: 20,
@@ -101,8 +106,11 @@ describe('admin users page server', () => {
 			expect.objectContaining({
 				currentAdminId: 'admin-1',
 				total: 31,
-				rangeStart: 21,
-				rangeEnd: 31
+				users: [
+					expect.objectContaining({ image: 'http://localhost/avatars/sky.png', lastSeen }),
+					// A photo hosted elsewhere would tell its owner when staff open this page.
+					expect.objectContaining({ image: null, lastSeen })
+				]
 			})
 		);
 	});

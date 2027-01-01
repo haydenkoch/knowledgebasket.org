@@ -1,819 +1,317 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { toast } from 'svelte-sonner';
-	import * as Tabs from '$lib/components/ui/tabs/index.js';
-	import * as Card from '$lib/components/ui/card/index.js';
-	import * as Table from '$lib/components/ui/table/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
+	import { resolve } from '$app/paths';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import AdminPageHeader from '$lib/components/organisms/admin/AdminPageHeader.svelte';
-	import AdminSectionCard from '$lib/components/organisms/admin/AdminSectionCard.svelte';
-	import AdminStatCard from '$lib/components/organisms/admin/AdminStatCard.svelte';
-	import HealthBadge from '$lib/components/organisms/admin/HealthBadge.svelte';
+	import AdminRow from '$lib/components/organisms/admin/AdminRow.svelte';
+	import Disclosure from '$lib/components/organisms/admin/Disclosure.svelte';
 	import StatusBadge from '$lib/components/organisms/admin/StatusBadge.svelte';
-	import {
-		friendly,
-		pct,
-		timeAgo,
-		ingestionLabel,
-		healthLabel,
-		sourceStatusLabel,
-		curationReasonLabel
-	} from '$lib/admin/labels.js';
+	import { sourceKind } from '$lib/components/organisms/admin/kinds';
+	import { keepFocus, lostText } from '$lib/components/organisms/admin/editor-support';
+	import { Button } from '$lib/components/ui/button/index.js';
+	import { Spinner } from '$lib/components/ui/spinner/index.js';
+	import * as Table from '$lib/components/ui/table/index.js';
+	import { curationReasonLabel, formatDateTime, friendly, pct, timeAgo } from '$lib/admin/labels';
+	import { adapterLabel, checkLost, checksPaused, failureText } from '$lib/admin/source-state';
 
 	let { data, form } = $props();
+	let running = $state<string>();
+	let lost = $state('');
 
-	function friendlyCurationReasons(reasons: string[]): string {
-		return reasons.map((r) => curationReasonLabel[r] ?? r.replace(/_/g, ' ')).join(', ');
-	}
+	const send =
+		(id: string): SubmitFunction =>
+		({ cancel, submitter }) => {
+			if (running) return cancel();
+			running = id;
+			lost = '';
+			return async ({ result, update }) => {
+				// The page stays as it is when no answer comes back.
+				if (result.type === 'error') lost = result.status === 401 ? lostText(result) : checkLost;
+				else await update();
+				running = undefined;
+				void keepFocus(() => submitter);
+			};
+		};
+	const plural = (count: number, one: string, many = one + 's') =>
+		`${count} ${count === 1 ? one : many}`;
+	const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+
+	type Row = { sourceId?: string; name: string; cells: (string | number)[] };
 </script>
 
-<div class="space-y-6">
-	<AdminPageHeader
-		eyebrow="Sources"
-		title="Health monitor"
-		description="Track ingestion health, recent activity, and sources that need attention."
-	>
-		{#snippet actions()}
-			<form
-				method="POST"
-				action="?/runDueNow"
-				use:enhance={() =>
-					async ({ result, update }) => {
-						if (result.type === 'success') toast.success('Run completed');
-						else if (result.type === 'failure')
-							toast.error((result.data as { error?: string })?.error ?? 'Run failed');
-						await update();
-					}}
-			>
-				<Button type="submit" variant="secondary">Run scheduled sources now</Button>
-			</form>
-		{/snippet}
+{#snippet report(title: string, hint: string, columns: string[], rows: Row[], check = false)}
+	<section class="space-y-1">
+		<h3 class="text-sm font-semibold">{title}</h3>
+		<p class="text-[0.8125rem] text-[var(--mid)]">{hint}</p>
+		{#if rows.length}
+			<Table.Root class="report-table">
+				<Table.Header>
+					<Table.Row>
+						{#each columns as column (column)}<Table.Head>{column}</Table.Head>{/each}
+						{#if check}<Table.Head><span class="sr-only">Check again</span></Table.Head>{/if}
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{#each rows as row, i (i)}
+						<Table.Row>
+							<Table.Cell data-label={columns[0]} class="font-medium">
+								{#if row.sourceId}<a
+										class="hover:text-link"
+										href={resolve('/admin/sources/[id]', { id: row.sourceId })}>{row.name}</a
+									>{:else}{row.name}{/if}
+							</Table.Cell>
+							{#each row.cells as cell, c (c)}<Table.Cell
+									data-label={columns[c + 1]}
+									class="text-[var(--mid)] tabular-nums">{cell}</Table.Cell
+								>{/each}
+							{#if check && row.sourceId}
+								<Table.Cell class="text-right">
+									<form method="POST" action="?/retrySource" use:enhance={send(row.sourceId)}>
+										<input type="hidden" name="sourceId" value={row.sourceId} />
+										<Button
+											type="submit"
+											variant="outline"
+											size="sm"
+											aria-label="Check {row.name} again"
+											disabled={!!data.ingestionUnavailable || !!running}
+											>{running === row.sourceId ? 'Checking…' : 'Check again'}</Button
+										>
+									</form>
+								</Table.Cell>
+							{/if}
+						</Table.Row>
+					{/each}
+				</Table.Body>
+			</Table.Root>
+		{:else}<p class="py-2 text-sm">Nothing to show yet.</p>{/if}
+	</section>
+{/snippet}
+
+<div class="space-y-3">
+	<AdminPageHeader title="Needs attention" count={data.attention.length}>
 		{#snippet meta()}
-			<span>{data.summary.total} total sources</span>
-			<span>{data.summary.enabled} enabled</span>
+			{#if data.latestSchedulerRun?.startedAt || !data.ingestionUnavailable}<span
+					>{data.latestSchedulerRun?.startedAt
+						? `Last automatic check ${timeAgo(data.latestSchedulerRun.startedAt).toLowerCase()}`
+						: 'No automatic checks yet'}</span
+				>{/if}
+			{#if data.ingestionUnavailable}<span id="paused">{checksPaused}</span>{/if}
+		{/snippet}
+		{#snippet actions()}
+			<form method="POST" action="?/runDueNow" use:enhance={send('due')}>
+				<Button
+					type="submit"
+					size="sm"
+					aria-describedby={data.ingestionUnavailable ? 'paused' : undefined}
+					disabled={!!data.ingestionUnavailable || !!running}
+					>{#if running === 'due'}<Spinner />Checking…{:else}Check what is due{/if}</Button
+				>
+			</form>
 		{/snippet}
 	</AdminPageHeader>
 
-	{#if form?.runResult}
-		<div
-			class="rounded-2xl border border-[color:color-mix(in_srgb,var(--color-lakebed-300)_50%,transparent)] bg-[color:color-mix(in_srgb,var(--color-lakebed-50)_70%,white)] px-5 py-4 text-sm"
-		>
-			<p class="font-semibold text-[var(--color-lakebed-900)]">Run complete</p>
-			<p class="mt-1 text-[var(--color-lakebed-800)]">
-				Checked {form.runResult.totalProcessed} of {form.runResult.totalSelected} sources ·
-				{form.runResult.totalCandidatesCreated} new items found ·
-				{form.runResult.totalAutoApproved} auto-approved
+	<div role="status" class="text-sm empty:hidden">
+		{#if form?.runResult}
+			{@const run = form.runResult}
+			<p class="rounded-md bg-muted px-3 py-2">
+				{#if run.lockRefused}
+					Another check is already running. Open this page again in a few minutes to see what it
+					found.
+				{:else if !run.totalSelected}
+					Nothing is due right now.
+				{:else}
+					Checked {run.totalProcessed} of {plural(run.totalSelected, 'source')}. Found {plural(
+						run.totalCandidatesCreated,
+						'new or changed item'
+					)}{run.totalAutoApproved ? `, ${run.totalAutoApproved} published by itself` : ''}.
+					{#if run.deferredForBudget}
+						{plural(run.deferredForBudget, 'source')} will be checked on the next pass.{/if}
+					{#if run.staleRunsClosed}
+						{plural(run.staleRunsClosed, 'check')} that had stopped halfway {run.staleRunsClosed ===
+						1
+							? 'was'
+							: 'were'} closed.{/if}
+				{/if}
 			</p>
-		</div>
+		{:else if form?.retryResult?.success}
+			<p class="rounded-md bg-muted px-3 py-2">The source was checked.</p>
+		{/if}
+	</div>
+	{#if lost || form?.error}<p role="alert" class="text-sm text-destructive">
+			{lost
+				? lost
+				: form?.retryResult
+					? 'The check did not work. Open the source to see why.'
+					: data.ingestionUnavailable
+						? checksPaused
+						: form?.error}
+		</p>{/if}
+
+	{#if data.attention.length}
+		<ul class="divide-y divide-border border-y border-border">
+			{#each data.attention as source (source.id)}
+				<AdminRow
+					href={resolve('/admin/sources/[id]', { id: source.id })}
+					title={source.name}
+					kind={sourceKind(source.coils)}
+				>
+					<p class="text-[0.8125rem] text-[var(--dark)]">
+						<span class="mr-1.5 inline-block sm:hidden"
+							><StatusBadge label="" tone={source.state.tone} /></span
+						>{source.problem}. <span class="text-[var(--mid)]">{source.step}</span>
+					</p>
+					{#snippet aside()}
+						{#if source.lastCheckedAt}<span class="hidden lg:inline"
+								>Checked {timeAgo(source.lastCheckedAt).toLowerCase()}</span
+							>{/if}
+						<span class="hidden sm:inline lg:w-36"
+							><StatusBadge label={source.state.label} tone={source.state.tone} /></span
+						>
+					{/snippet}
+				</AdminRow>
+			{/each}
+		</ul>
+	{:else}
+		<p class="py-10 text-center text-sm text-[var(--mid)]">
+			{data.anySource ? 'Every source that is turned on is working.' : 'There are no sources yet.'}
+			<a class="font-medium text-link" href={resolve('/admin/sources')}
+				>{data.anySource ? 'Show all sources' : 'Go to Sources'}</a
+			>
+		</p>
 	{/if}
 
-	<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-		<AdminStatCard
-			label="Total sources"
-			value={data.summary.total}
-			href="/admin/sources"
-			tone="lake"
-		/>
-		<AdminStatCard
-			label="Currently enabled"
-			value={data.summary.enabled}
-			href="/admin/sources?enabled=true"
-			tone="forest"
-		/>
-		<AdminStatCard label="Due for a check" value={data.dueNowCount} tone="gold" />
-		<AdminStatCard
-			label="Quarantined"
-			value={data.summary.quarantined}
-			href="/admin/sources?quarantined=true"
-			tone="ember"
-		/>
-		<AdminStatCard
-			label="Fetch attempts"
-			value={data.fetchSummary.totalAttempts}
-			description="All-time"
-			tone="stone"
-		/>
+	<div>
+		<Disclosure title="Recent checks">
+			<div class="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-6 xl:grid-cols-2">
+				{@render report(
+					'Latest rounds',
+					'Each round checks every source that is due.',
+					['When', 'Sources', 'New', 'Changed'],
+					data.recentSchedulerRuns.map((run) => ({
+						name: formatDateTime(run.startedAt),
+						cells: [run.totalSources, run.totalNew, run.totalUpdated]
+					}))
+				)}
+				{@render report(
+					'Latest failures',
+					'Checks that did not finish, newest first.',
+					['Source', 'What happened', 'When'],
+					data.recentFailures.map(({ log, sourceName }) => ({
+						sourceId: log.sourceId,
+						name: sourceName,
+						cells: [failureText(log.errorCategory), timeAgo(log.attemptedAt)]
+					}))
+				)}
+			</div>
+		</Disclosure>
+		<Disclosure title="How useful each source is">
+			<div class="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-6 xl:grid-cols-2">
+				{#if data.tidy.length}
+					{@render report(
+						'Worth another look',
+						'Settings or results that could be better.',
+						['Source', 'Why'],
+						data.tidy.map((row) => ({
+							sourceId: row.sourceId,
+							name: row.sourceName,
+							cells: [row.reasons.map((reason) => friendly(curationReasonLabel, reason)).join(', ')]
+						}))
+					)}
+				{/if}
+				{@render report(
+					'Few new items',
+					'Pages that rarely have something new.',
+					['Source', 'New', 'Items seen', 'New items'],
+					data.lowYield.map((row) => ({
+						sourceId: row.sourceId,
+						name: row.sourceName,
+						cells: [pct(row.yieldRatio), row.totalFetched, row.totalNew]
+					}))
+				)}
+				{@render report(
+					'Mostly changes',
+					'Pages where most finds change something already listed.',
+					['Source', 'Changes', 'Changed items', 'Items read'],
+					data.updateHeavy.map((row) => ({
+						sourceId: row.sourceId,
+						name: row.sourceName,
+						cells: [pct(row.updateRatio), row.totalUpdated, row.totalNormalized]
+					}))
+				)}
+				{@render report(
+					'Accepted by staff',
+					'How often finds are accepted after review.',
+					['Source', 'Accepted', 'Reviewed', 'Accepted items'],
+					data.approvalRates.map((row) => ({
+						sourceId: row.sourceId,
+						name: row.sourceName,
+						cells: [pct(row.approvalRatio), row.totalReviewed, row.totalApproved]
+					}))
+				)}
+				{@render report(
+					'Already listed',
+					'Pages that mostly repeat items the site already has.',
+					['Source', 'Repeats', 'Repeated items', 'Items read'],
+					data.duplicateHeavy.map((row) => ({
+						sourceId: row.sourceId,
+						name: row.sourceName,
+						cells: [pct(row.duplicateRatio), row.totalDuplicate, row.totalNormalized]
+					})),
+					true
+				)}
+			</div>
+		</Disclosure>
+		<Disclosure title="Technical details">
+			<div class="space-y-6">
+				{@render report(
+					'Import quality',
+					'Failures and missing information in recent checks.',
+					[
+						'Source',
+						'Checks',
+						'Failed',
+						'No picture',
+						'Low confidence',
+						'Details not read',
+						'AI conflicts',
+						'Average time'
+					],
+					data.runHealthMetrics.map((row) => ({
+						sourceId: row.sourceId,
+						name: row.sourceName,
+						cells: [
+							row.totalRuns,
+							row.failedRuns,
+							pct(row.missingImageRate),
+							pct(row.lowConfidenceRate),
+							pct(row.enrichmentFailureRate),
+							pct(row.aiConflictRate),
+							seconds(row.avgDurationMs)
+						]
+					}))
+				)}
+				{@render report(
+					'Import methods',
+					'How each way of reading a page performs.',
+					['Method', 'Sources', 'Worked', 'Failed'],
+					data.adapterStats.map((row) => ({
+						name: friendly(adapterLabel, row.adapterType),
+						cells: [row.totalSources, row.successes, row.failures]
+					}))
+				)}
+				{#if data.repeatedErrors.length}
+					{@render report(
+						'Repeated errors',
+						'The same error from the same source, most often first.',
+						['Source', 'Type', 'Message', 'Times'],
+						data.repeatedErrors.map((row) => ({
+							sourceId: row.sourceId,
+							name: row.sourceName,
+							cells: [row.errorCategory ?? 'unknown', row.errorMessage ?? 'No message', row.count]
+						}))
+					)}
+				{/if}
+			</div>
+		</Disclosure>
 	</div>
-
-	<Tabs.Root value="overview">
-		<Tabs.List class="w-full justify-start overflow-auto">
-			<Tabs.Trigger value="overview">Overview</Tabs.Trigger>
-			<Tabs.Trigger value="performance">Performance</Tabs.Trigger>
-			<Tabs.Trigger value="issues">Issues</Tabs.Trigger>
-			<Tabs.Trigger value="errors">Error log</Tabs.Trigger>
-		</Tabs.List>
-
-		<!-- Overview tab -->
-		<Tabs.Content value="overview" class="mt-6 space-y-6">
-			{#if data.latestSchedulerRun}
-				{@const run = data.latestSchedulerRun}
-				<AdminSectionCard title="Last automated check">
-					{#snippet children()}
-						<div class="grid gap-4 px-5 py-5 md:grid-cols-3">
-							<div
-								class="rounded-xl border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/50 p-4 text-center"
-							>
-								<div class="font-display text-2xl font-bold text-[var(--dark)]">
-									{run.totalSources}
-								</div>
-								<div class="mt-1 text-sm text-[var(--mid)]">Sources checked</div>
-							</div>
-							<div
-								class="rounded-xl border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/50 p-4 text-center"
-							>
-								<div class="font-display text-2xl font-bold text-[var(--dark)]">{run.totalNew}</div>
-								<div class="mt-1 text-sm text-[var(--mid)]">New items found</div>
-							</div>
-							<div
-								class="rounded-xl border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/50 p-4 text-center"
-							>
-								<div class="font-display text-2xl font-bold text-[var(--dark)]">
-									{run.totalUpdated}
-								</div>
-								<div class="mt-1 text-sm text-[var(--mid)]">Updates queued</div>
-							</div>
-						</div>
-						<div class="border-t border-[color:var(--rule)] px-5 py-3">
-							<p class="text-xs text-[var(--mid)]">
-								Last run: {run.startedAt ? timeAgo(run.startedAt) : 'Unknown'}
-							</p>
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-			{/if}
-
-			<!-- Health distribution -->
-			<AdminSectionCard title="Health at a glance" description="Current status across all sources.">
-				{#snippet children()}
-					<div class="flex flex-wrap gap-3 px-5 py-5">
-						{#each Object.entries(data.summary.healthCounts) as [status, count]}
-							<div
-								class="flex items-center gap-2 rounded-xl border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/50 px-4 py-2.5"
-							>
-								<HealthBadge health={status} />
-								<span class="font-display text-lg font-bold text-[var(--dark)]">{count}</span>
-							</div>
-						{/each}
-					</div>
-				{/snippet}
-			</AdminSectionCard>
-
-			<!-- What needs attention now -->
-			{#if data.broken.length > 0 || data.authRequired.length > 0 || data.stale.length > 0 || data.degraded.length > 0}
-				<AdminSectionCard
-					title="Needs attention"
-					description="Sources with active issues that may be blocking fresh content."
-				>
-					{#snippet children()}
-						<div class="divide-y divide-[color:var(--rule)]">
-							{#each data.broken as source}
-								<div class="flex items-center justify-between gap-4 px-5 py-3">
-									<div class="min-w-0">
-										<a href={`/admin/sources/${source.id}`} class="font-medium hover:underline"
-											>{source.name}</a
-										>
-										<p class="text-xs text-[var(--mid)]">
-											{source.consecutiveFailureCount} consecutive failures
-										</p>
-									</div>
-									<HealthBadge health="broken" />
-								</div>
-							{/each}
-							{#each data.authRequired as source}
-								<div class="flex items-center justify-between gap-4 px-5 py-3">
-									<div class="min-w-0">
-										<a href={`/admin/sources/${source.id}`} class="font-medium hover:underline"
-											>{source.name}</a
-										>
-										<p class="text-xs text-[var(--mid)]">
-											{friendly(ingestionLabel, source.ingestionMethod)} · {source.ownerName ??
-												source.ownerEmail ??
-												'No owner'}
-										</p>
-									</div>
-									<HealthBadge health="auth_required" />
-								</div>
-							{/each}
-							{#each data.stale as source}
-								<div class="flex items-center justify-between gap-4 px-5 py-3">
-									<div class="min-w-0">
-										<a href={`/admin/sources/${source.id}`} class="font-medium hover:underline"
-											>{source.name}</a
-										>
-										<p class="text-xs text-[var(--mid)]">
-											Next check: {source.nextCheckAt
-												? timeAgo(source.nextCheckAt)
-												: 'Not scheduled'}
-										</p>
-									</div>
-									<HealthBadge health="stale" />
-								</div>
-							{/each}
-							{#each data.degraded as source}
-								<div class="flex items-center justify-between gap-4 px-5 py-3">
-									<div class="min-w-0">
-										<a href={`/admin/sources/${source.id}`} class="font-medium hover:underline"
-											>{source.name}</a
-										>
-										<p class="text-xs text-[var(--mid)]">
-											Last checked: {timeAgo(source.lastCheckedAt)}
-										</p>
-									</div>
-									<HealthBadge health="degraded" />
-								</div>
-							{/each}
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-			{/if}
-
-			<!-- Recent runs table -->
-			{#if data.recentSchedulerRuns.length > 0}
-				<AdminSectionCard title="Recent automated runs">
-					{#snippet children()}
-						<div class="overflow-x-auto">
-							<Table.Root>
-								<Table.Header>
-									<Table.Row>
-										<Table.Head>When</Table.Head>
-										<Table.Head>Sources checked</Table.Head>
-										<Table.Head>New items</Table.Head>
-										<Table.Head>Updates</Table.Head>
-									</Table.Row>
-								</Table.Header>
-								<Table.Body>
-									{#each data.recentSchedulerRuns as run}
-										<Table.Row>
-											<Table.Cell class="text-[var(--mid)]"
-												>{run.startedAt ? timeAgo(run.startedAt) : '—'}</Table.Cell
-											>
-											<Table.Cell>{run.totalSources}</Table.Cell>
-											<Table.Cell>{run.totalNew}</Table.Cell>
-											<Table.Cell>{run.totalUpdated}</Table.Cell>
-										</Table.Row>
-									{/each}
-								</Table.Body>
-							</Table.Root>
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-			{/if}
-		</Tabs.Content>
-
-		<!-- Performance tab -->
-		<Tabs.Content value="performance" class="mt-6 space-y-6">
-			<div class="grid gap-6 xl:grid-cols-2">
-				<AdminSectionCard
-					title="Import method performance"
-					description="How each import method is performing across all sources."
-				>
-					{#snippet children()}
-						<div class="overflow-x-auto">
-							<Table.Root>
-								<Table.Header>
-									<Table.Row>
-										<Table.Head>Import method</Table.Head>
-										<Table.Head>Sources</Table.Head>
-										<Table.Head>Successes</Table.Head>
-										<Table.Head>Failures</Table.Head>
-									</Table.Row>
-								</Table.Header>
-								<Table.Body>
-									{#each data.adapterStats as row}
-										<Table.Row>
-											<Table.Cell>{friendly(ingestionLabel, row.adapterType)}</Table.Cell>
-											<Table.Cell>{row.totalSources}</Table.Cell>
-											<Table.Cell>{row.successes}</Table.Cell>
-											<Table.Cell>{row.failures}</Table.Cell>
-										</Table.Row>
-									{:else}
-										<Table.Row>
-											<Table.Cell colspan={4} class="h-20 text-center text-[var(--mid)]"
-												>No data yet</Table.Cell
-											>
-										</Table.Row>
-									{/each}
-								</Table.Body>
-							</Table.Root>
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-
-				<AdminSectionCard
-					title="Low-yield sources"
-					description="Sources that rarely find new items."
-				>
-					{#snippet children()}
-						<div class="overflow-x-auto">
-							<Table.Root>
-								<Table.Header>
-									<Table.Row>
-										<Table.Head>Source</Table.Head>
-										<Table.Head>New item rate</Table.Head>
-										<Table.Head>Checked</Table.Head>
-										<Table.Head>Found new</Table.Head>
-									</Table.Row>
-								</Table.Header>
-								<Table.Body>
-									{#each data.lowYield as row}
-										<Table.Row>
-											<Table.Cell>
-												<a
-													href={`/admin/sources/${row.sourceId}`}
-													class="font-medium hover:underline">{row.sourceName}</a
-												>
-											</Table.Cell>
-											<Table.Cell>{pct(row.yieldRatio)}</Table.Cell>
-											<Table.Cell class="text-[var(--mid)]">{row.totalFetched}</Table.Cell>
-											<Table.Cell class="text-[var(--mid)]">{row.totalNew}</Table.Cell>
-										</Table.Row>
-									{:else}
-										<Table.Row>
-											<Table.Cell colspan={4} class="h-20 text-center text-[var(--mid)]"
-												>No data yet</Table.Cell
-											>
-										</Table.Row>
-									{/each}
-								</Table.Body>
-							</Table.Root>
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-
-				<AdminSectionCard
-					title="Mostly updates"
-					description="Sources where most imported items are updates rather than new."
-				>
-					{#snippet children()}
-						<div class="overflow-x-auto">
-							<Table.Root>
-								<Table.Header>
-									<Table.Row>
-										<Table.Head>Source</Table.Head>
-										<Table.Head>Update rate</Table.Head>
-										<Table.Head>Updates</Table.Head>
-										<Table.Head>Total imported</Table.Head>
-									</Table.Row>
-								</Table.Header>
-								<Table.Body>
-									{#each data.updateHeavy as row}
-										<Table.Row>
-											<Table.Cell>
-												<a
-													href={`/admin/sources/${row.sourceId}`}
-													class="font-medium hover:underline">{row.sourceName}</a
-												>
-											</Table.Cell>
-											<Table.Cell>{pct(row.updateRatio)}</Table.Cell>
-											<Table.Cell class="text-[var(--mid)]">{row.totalUpdated}</Table.Cell>
-											<Table.Cell class="text-[var(--mid)]">{row.totalNormalized}</Table.Cell>
-										</Table.Row>
-									{:else}
-										<Table.Row>
-											<Table.Cell colspan={4} class="h-20 text-center text-[var(--mid)]"
-												>No data yet</Table.Cell
-											>
-										</Table.Row>
-									{/each}
-								</Table.Body>
-							</Table.Root>
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-
-				<AdminSectionCard
-					title="Approval rates"
-					description="How often imported items get approved after review."
-				>
-					{#snippet children()}
-						<div class="overflow-x-auto">
-							<Table.Root>
-								<Table.Header>
-									<Table.Row>
-										<Table.Head>Source</Table.Head>
-										<Table.Head>Approval rate</Table.Head>
-										<Table.Head>Reviewed</Table.Head>
-										<Table.Head>Approved</Table.Head>
-									</Table.Row>
-								</Table.Header>
-								<Table.Body>
-									{#each data.approvalRates as row}
-										<Table.Row>
-											<Table.Cell>
-												<a
-													href={`/admin/sources/${row.sourceId}`}
-													class="font-medium hover:underline">{row.sourceName}</a
-												>
-											</Table.Cell>
-											<Table.Cell>{pct(row.approvalRatio)}</Table.Cell>
-											<Table.Cell class="text-[var(--mid)]">{row.totalReviewed}</Table.Cell>
-											<Table.Cell class="text-[var(--mid)]">{row.totalApproved}</Table.Cell>
-										</Table.Row>
-									{:else}
-										<Table.Row>
-											<Table.Cell colspan={4} class="h-20 text-center text-[var(--mid)]"
-												>No data yet</Table.Cell
-											>
-										</Table.Row>
-									{/each}
-								</Table.Body>
-							</Table.Root>
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-			</div>
-
-			<AdminSectionCard
-				title="Run quality signals"
-				description="Recent staged-run quality metrics by source."
-			>
-				{#snippet children()}
-					<div class="overflow-x-auto">
-						<Table.Root>
-							<Table.Header>
-								<Table.Row>
-									<Table.Head>Source</Table.Head>
-									<Table.Head>Runs</Table.Head>
-									<Table.Head>Failures</Table.Head>
-									<Table.Head>Missing image</Table.Head>
-									<Table.Head>Low confidence</Table.Head>
-									<Table.Head>Enrichment failures</Table.Head>
-									<Table.Head>AI conflicts</Table.Head>
-									<Table.Head>Avg duration</Table.Head>
-								</Table.Row>
-							</Table.Header>
-							<Table.Body>
-								{#each data.runHealthMetrics as row}
-									<Table.Row>
-										<Table.Cell>
-											<a href={`/admin/sources/${row.sourceId}`} class="font-medium hover:underline"
-												>{row.sourceName}</a
-											>
-										</Table.Cell>
-										<Table.Cell>{row.totalRuns}</Table.Cell>
-										<Table.Cell>{row.failedRuns}</Table.Cell>
-										<Table.Cell>{pct(row.missingImageRate)}</Table.Cell>
-										<Table.Cell>{pct(row.lowConfidenceRate)}</Table.Cell>
-										<Table.Cell>{pct(row.enrichmentFailureRate)}</Table.Cell>
-										<Table.Cell>{pct(row.aiConflictRate)}</Table.Cell>
-										<Table.Cell class="text-[var(--mid)]"
-											>{Math.round(row.avgDurationMs)} ms</Table.Cell
-										>
-									</Table.Row>
-								{:else}
-									<Table.Row>
-										<Table.Cell colspan={8} class="h-20 text-center text-[var(--mid)]"
-											>No staged run data yet</Table.Cell
-										>
-									</Table.Row>
-								{/each}
-							</Table.Body>
-						</Table.Root>
-					</div>
-				{/snippet}
-			</AdminSectionCard>
-
-			<AdminSectionCard
-				title="Many duplicates"
-				description="Sources that frequently import items already in the database."
-			>
-				{#snippet children()}
-					<div class="overflow-x-auto">
-						<Table.Root>
-							<Table.Header>
-								<Table.Row>
-									<Table.Head>Source</Table.Head>
-									<Table.Head>Duplicate rate</Table.Head>
-									<Table.Head>Duplicates</Table.Head>
-									<Table.Head>Total imported</Table.Head>
-									<Table.Head></Table.Head>
-								</Table.Row>
-							</Table.Header>
-							<Table.Body>
-								{#each data.duplicateHeavy as row}
-									<Table.Row>
-										<Table.Cell>
-											<a href={`/admin/sources/${row.sourceId}`} class="font-medium hover:underline"
-												>{row.sourceName}</a
-											>
-										</Table.Cell>
-										<Table.Cell>{pct(row.duplicateRatio)}</Table.Cell>
-										<Table.Cell class="text-[var(--mid)]">{row.totalDuplicate}</Table.Cell>
-										<Table.Cell class="text-[var(--mid)]">{row.totalNormalized}</Table.Cell>
-										<Table.Cell>
-											<form
-												method="POST"
-												action="?/retrySource"
-												use:enhance={() =>
-													async ({ result, update }) => {
-														if (result.type === 'success') toast.success('Source retried');
-														else
-															toast.error(
-																result.type === 'failure'
-																	? ((result.data as { error?: string })?.error ?? 'Retry failed')
-																	: 'Retry failed'
-															);
-														await update();
-													}}
-											>
-												<input type="hidden" name="sourceId" value={row.sourceId} />
-												<Button type="submit" variant="outline" size="sm">Retry</Button>
-											</form>
-										</Table.Cell>
-									</Table.Row>
-								{:else}
-									<Table.Row>
-										<Table.Cell colspan={5} class="h-20 text-center text-[var(--mid)]"
-											>No data yet</Table.Cell
-										>
-									</Table.Row>
-								{/each}
-							</Table.Body>
-						</Table.Root>
-					</div>
-				{/snippet}
-			</AdminSectionCard>
-		</Tabs.Content>
-
-		<!-- Issues tab -->
-		<Tabs.Content value="issues" class="mt-6 space-y-6">
-			{#if data.needsCuration.length > 0}
-				<AdminSectionCard
-					title="Needs curation"
-					description="Sources with flags that may require manual attention."
-				>
-					{#snippet children()}
-						<div class="overflow-x-auto">
-							<Table.Root>
-								<Table.Header>
-									<Table.Row>
-										<Table.Head>Source</Table.Head>
-										<Table.Head>Import method</Table.Head>
-										<Table.Head>Health</Table.Head>
-										<Table.Head>Issues found</Table.Head>
-									</Table.Row>
-								</Table.Header>
-								<Table.Body>
-									{#each data.needsCuration as row}
-										<Table.Row>
-											<Table.Cell>
-												<a
-													href={`/admin/sources/${row.sourceId}`}
-													class="font-medium hover:underline">{row.sourceName}</a
-												>
-											</Table.Cell>
-											<Table.Cell class="text-[var(--mid)]"
-												>{friendly(ingestionLabel, row.adapterType)}</Table.Cell
-											>
-											<Table.Cell><HealthBadge health={row.healthStatus} /></Table.Cell>
-											<Table.Cell class="text-sm text-[var(--mid)]"
-												>{friendlyCurationReasons(row.reasons)}</Table.Cell
-											>
-										</Table.Row>
-									{/each}
-								</Table.Body>
-							</Table.Root>
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-			{/if}
-
-			<div class="grid gap-6 xl:grid-cols-2">
-				<AdminSectionCard
-					title="Quarantined sources"
-					description="Sources held out of automated runs until they are reviewed."
-				>
-					{#snippet children()}
-						<div class="divide-y divide-[color:var(--rule)]">
-							{#each data.quarantined as source}
-								<div class="flex items-center justify-between gap-3 px-5 py-3">
-									<div>
-										<a href={`/admin/sources/${source.id}`} class="font-medium hover:underline"
-											>{source.name}</a
-										>
-										<p class="text-xs text-[var(--mid)]">
-											{source.quarantineReason ?? 'No quarantine reason recorded'}
-										</p>
-									</div>
-									<span
-										class="inline-flex items-center rounded-full border border-[color:color-mix(in_srgb,var(--color-ember-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-ember-50)_90%,white)] px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] text-[var(--color-ember-900)] uppercase"
-									>
-										Quarantined
-									</span>
-								</div>
-							{:else}
-								<div class="px-5 py-6 text-sm text-[var(--mid)]">No quarantined sources.</div>
-							{/each}
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-
-				<AdminSectionCard
-					title="Broken sources"
-					description="Failing to fetch — may need reconfiguration."
-				>
-					{#snippet children()}
-						<div class="divide-y divide-[color:var(--rule)]">
-							{#each data.broken as source}
-								<div class="flex items-center justify-between gap-3 px-5 py-3">
-									<div>
-										<a href={`/admin/sources/${source.id}`} class="font-medium hover:underline"
-											>{source.name}</a
-										>
-										<p class="text-xs text-[var(--mid)]">
-											{source.consecutiveFailureCount} failures in a row
-										</p>
-									</div>
-									<StatusBadge status={source.status} />
-								</div>
-							{:else}
-								<div class="px-5 py-6 text-sm text-[var(--mid)]">No broken sources.</div>
-							{/each}
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-
-				<AdminSectionCard
-					title="Authentication needed"
-					description="Sources that require updated credentials."
-				>
-					{#snippet children()}
-						<div class="divide-y divide-[color:var(--rule)]">
-							{#each data.authRequired as source}
-								<div class="flex items-center justify-between gap-3 px-5 py-3">
-									<div>
-										<a href={`/admin/sources/${source.id}`} class="font-medium hover:underline"
-											>{source.name}</a
-										>
-										<p class="text-xs text-[var(--mid)]">
-											{friendly(ingestionLabel, source.ingestionMethod)} ·
-											{source.ownerName ?? source.ownerEmail ?? 'No owner assigned'}
-										</p>
-									</div>
-									<HealthBadge health="auth_required" />
-								</div>
-							{:else}
-								<div class="px-5 py-6 text-sm text-[var(--mid)]">No auth issues.</div>
-							{/each}
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-
-				<AdminSectionCard
-					title="Stale sources"
-					description="Overdue for their next scheduled check."
-				>
-					{#snippet children()}
-						<div class="divide-y divide-[color:var(--rule)]">
-							{#each data.stale as source}
-								<div class="flex items-center justify-between gap-3 px-5 py-3">
-									<div>
-										<a href={`/admin/sources/${source.id}`} class="font-medium hover:underline"
-											>{source.name}</a
-										>
-										<p class="text-xs text-[var(--mid)]">
-											Next check: {source.nextCheckAt
-												? timeAgo(source.nextCheckAt)
-												: 'Not scheduled'}
-										</p>
-									</div>
-									<StatusBadge status={source.status} />
-								</div>
-							{:else}
-								<div class="px-5 py-6 text-sm text-[var(--mid)]">No stale sources.</div>
-							{/each}
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-
-				<AdminSectionCard
-					title="Degraded sources"
-					description="Partially working but showing signs of trouble."
-				>
-					{#snippet children()}
-						<div class="divide-y divide-[color:var(--rule)]">
-							{#each data.degraded as source}
-								<div class="flex items-center justify-between gap-3 px-5 py-3">
-									<div>
-										<a href={`/admin/sources/${source.id}`} class="font-medium hover:underline"
-											>{source.name}</a
-										>
-										<p class="text-xs text-[var(--mid)]">
-											Last checked: {timeAgo(source.lastCheckedAt)}
-										</p>
-									</div>
-									<HealthBadge health="degraded" />
-								</div>
-							{:else}
-								<div class="px-5 py-6 text-sm text-[var(--mid)]">No degraded sources.</div>
-							{/each}
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-			</div>
-		</Tabs.Content>
-
-		<!-- Error log tab -->
-		<Tabs.Content value="errors" class="mt-6 space-y-6">
-			{#if data.repeatedErrors.length > 0}
-				<AdminSectionCard
-					title="Repeated errors"
-					description="Sources that keep failing with the same error."
-				>
-					{#snippet children()}
-						<div class="overflow-x-auto">
-							<Table.Root>
-								<Table.Header>
-									<Table.Row>
-										<Table.Head>Source</Table.Head>
-										<Table.Head>Error type</Table.Head>
-										<Table.Head>Error message</Table.Head>
-										<Table.Head>Occurrences</Table.Head>
-									</Table.Row>
-								</Table.Header>
-								<Table.Body>
-									{#each data.repeatedErrors as row}
-										<Table.Row>
-											<Table.Cell>
-												<a
-													href={`/admin/sources/${row.sourceId}`}
-													class="font-medium hover:underline">{row.sourceName}</a
-												>
-											</Table.Cell>
-											<Table.Cell class="text-[var(--mid)]"
-												>{row.errorCategory ?? 'Unknown'}</Table.Cell
-											>
-											<Table.Cell
-												class="max-w-sm text-sm text-[var(--mid)]"
-												title={row.errorMessage ?? ''}
-											>
-												{row.errorMessage
-													? row.errorMessage.slice(0, 120) +
-														(row.errorMessage.length > 120 ? '…' : '')
-													: '—'}
-											</Table.Cell>
-											<Table.Cell>{row.count}</Table.Cell>
-										</Table.Row>
-									{/each}
-								</Table.Body>
-							</Table.Root>
-						</div>
-					{/snippet}
-				</AdminSectionCard>
-			{/if}
-
-			<AdminSectionCard
-				title="Recent failure log"
-				description="The most recent fetch failures across all sources."
-			>
-				{#snippet children()}
-					<div class="overflow-x-auto">
-						<Table.Root>
-							<Table.Header>
-								<Table.Row>
-									<Table.Head>Source</Table.Head>
-									<Table.Head>Status</Table.Head>
-									<Table.Head>Error</Table.Head>
-									<Table.Head>When</Table.Head>
-								</Table.Row>
-							</Table.Header>
-							<Table.Body>
-								{#each data.recentFailures as failure}
-									<Table.Row>
-										<Table.Cell>
-											<a
-												href={`/admin/sources/${failure.log.sourceId}`}
-												class="font-medium hover:underline"
-											>
-												{failure.sourceName}
-											</a>
-										</Table.Cell>
-										<Table.Cell><StatusBadge status={failure.log.status} /></Table.Cell>
-										<Table.Cell
-											class="max-w-sm text-sm text-[var(--mid)]"
-											title={failure.log.errorMessage ?? ''}
-										>
-											{failure.log.errorMessage
-												? failure.log.errorMessage.slice(0, 120) +
-													(failure.log.errorMessage.length > 120 ? '…' : '')
-												: (failure.log.errorCategory ?? '—')}
-										</Table.Cell>
-										<Table.Cell class="text-[var(--mid)]"
-											>{timeAgo(failure.log.attemptedAt)}</Table.Cell
-										>
-									</Table.Row>
-								{:else}
-									<Table.Row>
-										<Table.Cell colspan={4} class="h-20 text-center text-[var(--mid)]"
-											>No recent failures</Table.Cell
-										>
-									</Table.Row>
-								{/each}
-							</Table.Body>
-						</Table.Root>
-					</div>
-				{/snippet}
-			</AdminSectionCard>
-		</Tabs.Content>
-	</Tabs.Root>
 </div>

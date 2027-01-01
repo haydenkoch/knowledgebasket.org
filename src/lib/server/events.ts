@@ -1,3 +1,7 @@
+import { pageTotal } from '$lib/server/page-total';
+import { revisionGuard, type ExpectedRevision } from '$lib/server/edit-revision';
+import { PublicationError, requirePublishable } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 /**
  * Events data layer: single source of truth for reviewed event content.
  */
@@ -7,30 +11,40 @@ import {
 	desc,
 	asc,
 	gte,
+	lte,
 	ilike,
 	or,
 	and,
 	sql,
 	inArray,
 	notInArray,
-	isNull
+	isNull,
+	exists
 } from 'drizzle-orm';
+import { linkedOrganization, matchesWords } from '$lib/server/search-fold';
+import { alias } from 'drizzle-orm/pg-core';
 import { db, type DbExecutor } from '$lib/server/db';
 import {
+	bookmarks,
+	canonicalRecords,
+	eventListItems,
 	events as eventsTable,
 	eventSlugRedirects,
 	organizations,
+	recordImages,
+	recordLinks,
+	siteSettings,
 	venues,
 	user as userTable
 } from '$lib/server/db/schema';
-import { indexEvent, removeDocument } from '$lib/server/meilisearch';
-import { getSourceProvenanceByPublishedRecord } from '$lib/server/source-provenance';
 import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
-import { stripHtml } from '$lib/utils/format';
+import { SITE_TIME_ZONE, dateToSiteTimeInput, siteTimeToDate } from '$lib/utils/deadline';
 import type { EventItem, PricingTier } from '$lib/data/kb';
-import { buildModerationFields } from '$lib/server/admin-content';
+import { readPricingTiers } from '$lib/utils/event-pricing';
+import { buildModerationFields, containsPattern } from '$lib/server/admin-content';
 import { toPublicItem } from '$lib/server/public-item';
+import { toCalendarDate } from '$lib/server/ical';
 
 export type EventRow = typeof eventsTable.$inferSelect;
 export type EventInsert = typeof eventsTable.$inferInsert;
@@ -58,6 +72,14 @@ function rowToEventItem(
 	}
 ): EventItem {
 	const imageUrl = resolveAbsoluteUrl(row.imageUrl) ?? undefined;
+	// The edit form shows the Pacific time that was typed. A day stored at UTC midnight has
+	// no clock, so the form shows that date as it is.
+	const atUtcMidnight = (date: Date | null) =>
+		!date || date.toISOString().endsWith('T00:00:00.000Z');
+	const dayOnly =
+		Boolean(row.startDate) && atUtcMidnight(row.startDate) && atUtcMidnight(row.endDate);
+	const formInput = (date: Date | null) =>
+		date ? (dayOnly ? date.toISOString().slice(0, 16) : dateToSiteTimeInput(date)) : undefined;
 	const imageUrls = Array.isArray(row.imageUrls)
 		? (row.imageUrls as string[]).map((url) => resolveAbsoluteUrl(url) ?? url)
 		: undefined;
@@ -79,9 +101,9 @@ function rowToEventItem(
 		cost: row.cost ?? undefined,
 		eventUrl: row.eventUrl ?? undefined,
 		startDate: row.startDate?.toISOString() ?? undefined,
-		startDateInput: row.startDate?.toISOString().slice(0, 16) ?? undefined,
+		startDateInput: formInput(row.startDate),
 		endDate: row.endDate?.toISOString() ?? undefined,
-		endDateInput: row.endDate?.toISOString().slice(0, 16) ?? undefined,
+		endDateInput: formInput(row.endDate),
 		hostOrg: row.hostOrg ?? undefined,
 		imageUrl,
 		imageUrls,
@@ -92,7 +114,7 @@ function rowToEventItem(
 		venueName: extra?.venueName ?? undefined,
 		organizationSlug: extra?.organizationSlug ?? undefined,
 		venueSlug: extra?.venueSlug ?? undefined,
-		pricingTiers: (row.pricingTiers as PricingTier[]) ?? undefined,
+		pricingTiers: readPricingTiers(row.pricingTiers) ?? undefined,
 		priceMin: row.priceMin,
 		priceMax: row.priceMax,
 		registrationUrl: row.registrationUrl ?? undefined,
@@ -103,7 +125,7 @@ function rowToEventItem(
 		eventFormat: row.eventFormat ?? undefined,
 		timezone: row.timezone ?? undefined,
 		doorsOpenAt: row.doorsOpenAt?.toISOString() ?? undefined,
-		doorsOpenAtInput: row.doorsOpenAt?.toISOString().slice(0, 16) ?? undefined,
+		doorsOpenAtInput: row.doorsOpenAt ? dateToSiteTimeInput(row.doorsOpenAt) : undefined,
 		capacity: row.capacity ?? undefined,
 		soldOut: row.soldOut ?? undefined,
 		ageRestriction: row.ageRestriction ?? undefined,
@@ -117,9 +139,9 @@ function rowToEventItem(
 		status: row.status,
 		createdAt: row.createdAt?.toISOString() ?? undefined,
 		updatedAt: row.updatedAt?.toISOString() ?? undefined,
-		publishedAt: row.publishedAt ? formatDateForItem(row.publishedAt) : undefined,
-		cancelledAt: row.cancelledAt ? formatDateForItem(row.cancelledAt) : undefined,
-		rejectedAt: row.rejectedAt ? formatDateForItem(row.rejectedAt) : undefined,
+		publishedAt: row.publishedAt?.toISOString() ?? undefined,
+		cancelledAt: row.cancelledAt?.toISOString() ?? undefined,
+		rejectedAt: row.rejectedAt?.toISOString() ?? undefined,
 		contactEmail: row.contactEmail ?? undefined,
 		contactName: row.contactName ?? undefined,
 		contactPhone: row.contactPhone ?? undefined,
@@ -132,73 +154,64 @@ function rowToEventItem(
 }
 
 /** Item shape safe to send to public pages: moderation and submitter fields removed. */
-function publicRowToEventItem(
+export function publicRowToEventItem(
 	...args: Parameters<typeof rowToEventItem>
 ): ReturnType<typeof rowToEventItem> {
-	return toPublicItem(rowToEventItem(...args));
+	const item = toPublicItem(rowToEventItem(...args));
+	// The public form stores a day with no clock at UTC midnight without the all-day flag.
+	const utcMidnight = (value?: string) => !value || value.endsWith('T00:00:00.000Z');
+	if (
+		item.isAllDay ||
+		(item.startDate && utcMidnight(item.startDate) && utcMidnight(item.endDate))
+	) {
+		// Preserve dates stored at UTC midnight. A time from the staff form belongs to its Pacific day.
+		const calendarDate = (value?: string) =>
+			value?.endsWith('T00:00:00.000Z')
+				? value.slice(0, 10)
+				: value && new Date(value).toLocaleDateString('sv-SE', { timeZone: SITE_TIME_ZONE });
+		item.startDate = calendarDate(item.startDate);
+		item.endDate = calendarDate(item.endDate);
+	}
+	return item;
 }
 
-/**
- * Get all published events from DB.
- * By default excludes unlisted; pass includeUnlisted: true only for admin surfaces.
- */
+// An event stays public through its last calendar day, so every public surface agrees.
+// A day stored at UTC midnight is that calendar date; any other instant belongs to its Pacific day.
+const lastInstant = sql`greatest(${eventsTable.startDate}, ${eventsTable.endDate})`;
+const utcMidnight = (value: unknown) => sql`${value} = date_trunc('day', ${value}, 'UTC')`;
+export const upcomingEvent = sql`(case
+	when (${eventsTable.isAllDay} is true or ${utcMidnight(eventsTable.startDate)}) and ${utcMidnight(lastInstant)}
+		then (${lastInstant} at time zone 'UTC')::date
+	else (${lastInstant} at time zone ${SITE_TIME_ZONE})::date end)
+	>= (now() at time zone ${SITE_TIME_ZONE})::date`;
+
+/** Excludes unlisted events unless requested by an admin surface. */
 export async function getEvents(options?: {
 	includeIcal?: boolean;
 	includeUnlisted?: boolean;
+	futureOnly?: boolean;
+	ids?: string[];
+	ranges?: { start: Date; end: Date }[];
 }): Promise<EventItem[]> {
-	const includeUnlisted = options?.includeUnlisted ?? false;
-	let rows: EventRow[] = [];
-	try {
-		const whereClause = includeUnlisted
-			? eq(eventsTable.status, 'published')
-			: and(
-					eq(eventsTable.status, 'published'),
-					or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
-				);
-		rows = await db
-			.select()
-			.from(eventsTable)
-			.where(whereClause)
-			.orderBy(desc(eventsTable.startDate));
-	} catch (err) {
-		console.warn(
-			'[events] DB query failed (run pnpm run db:push if the events table is missing):',
-			err
-		);
-	}
-	const fromDb = rows.map((r) => publicRowToEventItem(r));
-	fromDb.sort((a, b) => {
-		const aStart = a.startDate ? new Date(a.startDate).getTime() : 0;
-		const bStart = b.startDate ? new Date(b.startDate).getTime() : 0;
-		return aStart - bStart;
-	});
-	return fromDb;
-}
-
-/**
- * Search events from DB (no Meilisearch). Used when Meilisearch is not configured.
- * Matches query words against title, description, location, region, hostOrg; returns up to 50.
- */
-export async function searchEventsFromDb(q: string): Promise<EventItem[]> {
-	const trimmed = q?.trim();
-	if (!trimmed || trimmed.length < 2) return [];
-	const words = trimmed
-		.toLowerCase()
-		.split(/\s+/)
-		.filter((w) => w.length > 0);
-	const events = await getEvents({ includeIcal: false });
-	const hay = (e: EventItem) =>
-		[
-			e.title,
-			e.description ? stripHtml(e.description) : '',
-			e.location ?? '',
-			e.region ?? '',
-			e.hostOrg ?? ''
-		]
-			.join(' ')
-			.toLowerCase();
-	const out = events.filter((e) => words.every((w) => hay(e).includes(w)));
-	return out.slice(0, 50);
+	const rows = await db
+		.select()
+		.from(eventsTable)
+		.where(
+			and(
+				eq(eventsTable.status, 'published'),
+				options?.includeUnlisted ? undefined : sql`${eventsTable.unlisted} is not true`,
+				options?.futureOnly ? upcomingEvent : undefined,
+				options?.ids && inArray(eventsTable.id, options.ids),
+				options?.ranges &&
+					or(
+						...options.ranges.map(({ start, end }) =>
+							and(lte(eventsTable.startDate, end), gte(lastInstant, start.toISOString()))
+						)
+					)
+			)
+		)
+		.orderBy(asc(eventsTable.startDate));
+	return rows.map((row) => publicRowToEventItem(row));
 }
 
 /**
@@ -217,34 +230,27 @@ export async function getRedirectToSlug(fromSlug: string): Promise<string | null
  * Get one event by slug (with org/venue slugs for public links).
  */
 export async function getEventBySlug(slug: string): Promise<EventItem | null> {
-	try {
-		const rows = await db
-			.select({
-				event: eventsTable,
-				orgSlug: organizations.slug,
-				venueSlug: venues.slug,
-				orgName: organizations.name,
-				venueName: venues.name
-			})
-			.from(eventsTable)
-			.leftJoin(organizations, eq(eventsTable.organizationId, organizations.id))
-			.leftJoin(venues, eq(eventsTable.venueId, venues.id))
-			.where(eq(eventsTable.slug, slug))
-			.limit(1);
-		const r = rows[0];
-		if (!r) return null;
-		const item = publicRowToEventItem(r.event, {
-			organizationName: r.orgName ?? undefined,
-			venueName: r.venueName ?? undefined,
-			organizationSlug: r.orgSlug ?? undefined,
-			venueSlug: r.venueSlug ?? undefined
-		});
-		item.provenance = await getSourceProvenanceByPublishedRecord('events', r.event.id);
-		return item;
-	} catch (err) {
-		console.warn('[events] getEventBySlug failed:', err);
-		return null;
-	}
+	const rows = await db
+		.select({
+			event: eventsTable,
+			orgSlug: organizations.slug,
+			venueSlug: venues.slug,
+			orgName: organizations.name,
+			venueName: venues.name
+		})
+		.from(eventsTable)
+		.leftJoin(organizations, eq(eventsTable.organizationId, organizations.id))
+		.leftJoin(venues, eq(eventsTable.venueId, venues.id))
+		.where(eq(eventsTable.slug, slug))
+		.limit(1);
+	const r = rows[0];
+	if (!r) return null;
+	return publicRowToEventItem(r.event, {
+		organizationName: r.orgName ?? undefined,
+		venueName: r.venueName ?? undefined,
+		organizationSlug: r.orgSlug ?? undefined,
+		venueSlug: r.venueSlug ?? undefined
+	});
 }
 
 /**
@@ -265,6 +271,23 @@ export async function getEventById(id: string): Promise<EventItem | null> {
 }
 
 /**
+ * The stored moderation times of one event. An EventItem carries them as
+ * display dates, and writing those back would cut the publish time to midnight.
+ */
+export async function getEventModerationTimes(id: string) {
+	const [stored] = await db
+		.select({
+			publishedAt: eventsTable.publishedAt,
+			rejectedAt: eventsTable.rejectedAt,
+			cancelledAt: eventsTable.cancelledAt
+		})
+		.from(eventsTable)
+		.where(eq(eventsTable.id, id))
+		.limit(1);
+	return stored;
+}
+
+/**
  * Get upcoming published events for an organization (DB only), limit 20.
  */
 export async function getUpcomingEventsByOrganizationId(
@@ -277,7 +300,7 @@ export async function getUpcomingEventsByOrganizationId(
 			and(
 				eq(eventsTable.organizationId, organizationId),
 				eq(eventsTable.status, 'published'),
-				gte(eventsTable.startDate, new Date()),
+				upcomingEvent,
 				or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
 			)
 		)
@@ -298,43 +321,6 @@ export async function getEventsByOrganizationIdForWorkspace(
 	return rows.map((row) => publicRowToEventItem(row));
 }
 
-/**
- * Get the next N upcoming published events (non-unlisted).
- */
-export async function getUpcomingEvents(limit: number): Promise<EventItem[]> {
-	const rows = await db
-		.select()
-		.from(eventsTable)
-		.where(
-			and(
-				eq(eventsTable.status, 'published'),
-				gte(eventsTable.startDate, new Date()),
-				or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
-			)
-		)
-		.orderBy(asc(eventsTable.startDate))
-		.limit(limit);
-	return rows.map((r) => publicRowToEventItem(r));
-}
-
-/**
- * Get the N most recently published events (non-unlisted).
- */
-export async function getRecentEvents(limit: number): Promise<EventItem[]> {
-	const rows = await db
-		.select()
-		.from(eventsTable)
-		.where(
-			and(
-				eq(eventsTable.status, 'published'),
-				or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
-			)
-		)
-		.orderBy(desc(eventsTable.publishedAt))
-		.limit(limit);
-	return rows.map((r) => publicRowToEventItem(r));
-}
-
 export interface HomepageQueryOpts {
 	limit: number;
 	sortBy: string;
@@ -349,10 +335,10 @@ export async function queryEventsForHomepage(opts: HomepageQueryOpts): Promise<E
 		eq(eventsTable.status, 'published'),
 		or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
 	];
-	if (opts.futureOnly) conditions.push(gte(eventsTable.startDate, new Date()));
+	if (opts.futureOnly) conditions.push(upcomingEvent);
 	if (opts.excludedIds?.length) conditions.push(notInArray(eventsTable.id, opts.excludedIds));
 	if (opts.searchQuery?.trim()) {
-		const query = `%${opts.searchQuery.trim()}%`;
+		const query = containsPattern(opts.searchQuery.trim());
 		conditions.push(
 			or(
 				ilike(eventsTable.title, query),
@@ -371,13 +357,14 @@ export async function queryEventsForHomepage(opts: HomepageQueryOpts): Promise<E
 			: opts.sortBy === 'title'
 				? eventsTable.title
 				: eventsTable.publishedAt;
-	const orderFn = opts.sortDir === 'asc' ? asc : desc;
+	// Newest-first must not start with rows that have no date at all.
+	const order = opts.sortDir === 'asc' ? asc(sortCol) : sql`${sortCol} desc nulls last`;
 
 	const rows = await db
 		.select()
 		.from(eventsTable)
 		.where(and(...conditions))
-		.orderBy(orderFn(sortCol))
+		.orderBy(order)
 		.limit(opts.limit);
 	return rows.map((r) => publicRowToEventItem(r));
 }
@@ -393,7 +380,7 @@ export async function getUpcomingEventsByVenueId(venueId: string): Promise<Event
 			and(
 				eq(eventsTable.venueId, venueId),
 				eq(eventsTable.status, 'published'),
-				gte(eventsTable.startDate, new Date()),
+				upcomingEvent,
 				or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
 			)
 		)
@@ -413,7 +400,7 @@ export async function getRelatedEvents(
 	const conditions = [
 		ne(eventsTable.id, eventId),
 		eq(eventsTable.status, 'published'),
-		gte(eventsTable.startDate, new Date()),
+		upcomingEvent,
 		or(eq(eventsTable.unlisted, false), isNull(eventsTable.unlisted))
 	];
 	const sameOrgOrVenue =
@@ -476,7 +463,9 @@ async function uniqueSlug(baseSlug: string): Promise<string> {
 			.from(eventsTable)
 			.where(eq(eventsTable.slug, slug))
 			.limit(1);
-		if (existing.length === 0) return slug;
+		// An address another event used to have still belongs to its old links.
+		const retired = existing.length === 0 ? await getRedirectToSlug(slug) : null;
+		if (existing.length === 0 && !retired) return slug;
 		n += 1;
 		slug = `${baseSlug.slice(0, 90)}-${n}`;
 	}
@@ -489,12 +478,14 @@ export async function getEventsForAdmin(opts: {
 	search?: string;
 	page?: number;
 	limit?: number;
+	/** Where to start, when that is not at the top of a page. */
+	offset?: number;
 	sort?: 'updated' | 'start' | 'title';
 	order?: 'asc' | 'desc';
 }): Promise<{ events: AdminEventListItem[]; total: number }> {
 	const page = opts.page ?? 1;
 	const limit = opts.limit ?? 25;
-	const offset = (page - 1) * limit;
+	const offset = opts.offset ?? (page - 1) * limit;
 	const sort = opts.sort ?? 'updated';
 	const order = opts.order ?? 'desc';
 
@@ -504,20 +495,15 @@ export async function getEventsForAdmin(opts: {
 	}
 	if (opts.search) {
 		conditions.push(
-			or(
-				ilike(eventsTable.title, `%${opts.search}%`),
-				ilike(eventsTable.hostOrg, `%${opts.search}%`)
-			)!
+			matchesWords(opts.search, [
+				eventsTable.title,
+				eventsTable.hostOrg,
+				linkedOrganization(eventsTable.organizationId)
+			])!
 		);
 	}
 
 	const where = conditions.length > 0 ? and(...conditions) : undefined;
-
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(eventsTable)
-		.where(where);
-	const total = countResult?.count ?? 0;
 
 	const orderColumn =
 		sort === 'title'
@@ -540,9 +526,11 @@ export async function getEventsForAdmin(opts: {
 		.leftJoin(venues, eq(eventsTable.venueId, venues.id))
 		.leftJoin(userTable, eq(eventsTable.submittedById, userTable.id))
 		.where(where)
-		.orderBy(orderByClause)
+		// The id tiebreaker keeps rows with equal sort values on one page each.
+		.orderBy(orderByClause, order === 'asc' ? asc(eventsTable.id) : desc(eventsTable.id))
 		.limit(limit)
 		.offset(offset);
+	const total = await pageTotal(rows.length, limit, offset, () => db.$count(eventsTable, where));
 
 	const items: AdminEventListItem[] = rows.map((r) => {
 		const item = rowToEventItem(r.event, {
@@ -624,6 +612,7 @@ export async function createEvent(
 		reviewedById?: string;
 		status?: string;
 		source?: string;
+		featured?: boolean;
 		unlisted?: boolean;
 		publishedAt?: Date;
 	},
@@ -631,161 +620,235 @@ export async function createEvent(
 ): Promise<EventItem> {
 	const baseSlug = slugify(data.title);
 	const slug = await uniqueSlug(baseSlug);
-	const startDate = data.startDate ? new Date(data.startDate) : null;
-	const endDate = data.endDate ? new Date(data.endDate) : null;
+	// A typed time means Pacific time, not the server's zone.
+	const startDate = data.startDate ? siteTimeToDate(data.startDate) : null;
+	const endDate = data.endDate ? siteTimeToDate(data.endDate) : null;
 	const registrationDeadline = data.registrationDeadline
 		? new Date(data.registrationDeadline)
 		: null;
-	const doorsOpenAt = data.doorsOpenAt ? new Date(data.doorsOpenAt) : null;
+	const doorsOpenAt = data.doorsOpenAt ? siteTimeToDate(data.doorsOpenAt) : null;
 	const description = sanitizeRichTextHtml(data.description ?? undefined) ?? null;
 
-	const [row] = await database
-		.insert(eventsTable)
-		.values({
-			slug,
-			title: data.title,
-			description,
-			location: data.location ?? null,
-			address: data.address ?? null,
-			region: data.region ?? null,
-			audience: data.audience ?? null,
-			cost: data.cost ?? null,
-			eventUrl: data.eventUrl ?? null,
-			startDate,
-			endDate,
-			hostOrg: data.hostOrg ?? null,
-			lat: data.lat ?? null,
-			lng: data.lng ?? null,
-			type: data.type ?? null,
-			types: data.types ?? null,
-			imageUrl: data.imageUrl ?? null,
-			imageUrls: (data.imageUrls && data.imageUrls.length > 0 ? data.imageUrls : []) as string[],
-			organizationId: data.organizationId || null,
-			venueId: data.venueId || null,
-			parentEventId: data.parentEventId || null,
-			pricingTiers: data.pricingTiers ?? [],
-			priceMin: data.priceMin ?? null,
-			priceMax: data.priceMax ?? null,
-			registrationUrl: data.registrationUrl ?? null,
-			registrationDeadline,
-			eventFormat: data.eventFormat ?? null,
-			timezone: data.timezone ?? null,
-			doorsOpenAt,
-			capacity: data.capacity ?? null,
-			soldOut: data.soldOut ?? false,
-			ageRestriction: data.ageRestriction ?? null,
-			accessibilityNotes: data.accessibilityNotes ?? null,
-			virtualEventUrl: data.virtualEventUrl ?? null,
-			waitlistUrl: data.waitlistUrl ?? null,
-			tags: data.tags ?? null,
-			isAllDay: data.isAllDay ?? false,
-			contactEmail: data.contactEmail ?? null,
-			contactName: data.contactName ?? null,
-			contactPhone: data.contactPhone ?? null,
-			adminNotes: data.adminNotes ?? null,
-			submittedById: data.submittedById ?? null,
-			reviewedById: data.reviewedById ?? null,
-			status: data.status ?? 'pending',
-			source: data.source ?? 'submission',
-			unlisted: data.unlisted ?? false,
-			publishedAt: data.publishedAt ?? null
-		})
-		.returning();
-	if (!row) throw new Error('Insert did not return row');
-	const item = rowToEventItem(row);
-	if (row.status === 'published') await indexEvent(item);
-	return item;
+	const insert = async (executor: DbExecutor) => {
+		const [row] = await executor
+			.insert(eventsTable)
+			.values({
+				slug,
+				title: data.title,
+				description,
+				location: data.location ?? null,
+				address: data.address ?? null,
+				region: data.region ?? null,
+				audience: data.audience ?? null,
+				cost: data.cost ?? null,
+				eventUrl: data.eventUrl ?? null,
+				startDate,
+				endDate,
+				hostOrg: data.hostOrg ?? null,
+				lat: data.lat ?? null,
+				lng: data.lng ?? null,
+				type: data.type ?? null,
+				types: data.types ?? null,
+				imageUrl: data.imageUrl ?? null,
+				imageUrls: (data.imageUrls && data.imageUrls.length > 0 ? data.imageUrls : []) as string[],
+				organizationId: data.organizationId || null,
+				venueId: data.venueId || null,
+				parentEventId: data.parentEventId || null,
+				pricingTiers: data.pricingTiers ?? [],
+				priceMin: data.priceMin ?? null,
+				priceMax: data.priceMax ?? null,
+				registrationUrl: data.registrationUrl ?? null,
+				registrationDeadline,
+				eventFormat: data.eventFormat ?? null,
+				timezone: data.timezone ?? null,
+				doorsOpenAt,
+				capacity: data.capacity ?? null,
+				soldOut: data.soldOut ?? false,
+				ageRestriction: data.ageRestriction ?? null,
+				accessibilityNotes: data.accessibilityNotes ?? null,
+				virtualEventUrl: data.virtualEventUrl ?? null,
+				waitlistUrl: data.waitlistUrl ?? null,
+				tags: data.tags ?? null,
+				// A day with no time (the public submit form) is an all-day event. Stored
+				// as a timed one it would start at 4 PM Pacific the day before.
+				isAllDay:
+					data.isAllDay ??
+					(isDateOnly(data.startDate) && (!data.endDate || isDateOnly(data.endDate))),
+				contactEmail: data.contactEmail ?? null,
+				contactName: data.contactName ?? null,
+				contactPhone: data.contactPhone ?? null,
+				adminNotes: data.adminNotes ?? null,
+				submittedById: data.submittedById ?? null,
+				reviewedById: data.reviewedById ?? null,
+				status: data.status ?? 'pending',
+				source: data.source ?? 'submission',
+				featured: data.featured ?? false,
+				unlisted: data.unlisted ?? false,
+				publishedAt: data.publishedAt ?? null
+			})
+			.returning();
+		if (!row) throw new Error('Insert did not return row');
+		return rowToEventItem(row);
+	};
+	const parentEventId = data.parentEventId;
+	if (!parentEventId) return insert(database);
+	// Only the staff form sets a parent. It is checked under the series lock in its own
+	// transaction, so a merge cannot remove the parent between the check and the insert.
+	if (database !== db) throw new Error('An event with a parent is created only by the staff form.');
+	return db.transaction(async (tx) => {
+		await lockSeries(tx);
+		if (!(await seriesAncestors(tx, parentEventId)).length) throw new MissingSeriesParentError();
+		return insert(tx);
+	});
 }
 
 export async function updateEvent(
 	id: string,
 	data: Partial<Omit<EventInsert, 'id' | 'createdAt'>>,
-	database: DbExecutor = db
+	database: DbExecutor = db,
+	expected?: string | ExpectedRevision
 ): Promise<EventItem | null> {
 	const nextData = { ...data };
 	if ('description' in nextData) {
 		nextData.description = sanitizeRichTextHtml(nextData.description ?? undefined) ?? null;
 	}
 
-	if (data.slug != null) {
-		const [current] = await database
-			.select({ slug: eventsTable.slug })
-			.from(eventsTable)
-			.where(eq(eventsTable.id, id))
-			.limit(1);
-		if (current && current.slug !== data.slug) {
-			await database
+	// The guarded update and the redirect changes commit together, and redirects change
+	// only when the update applied: a refused (409) or failed save leaves old links alone.
+	const save = async (executor: DbExecutor): Promise<EventItem | null> => {
+		const [current] =
+			data.slug != null
+				? await executor
+						.select({ slug: eventsTable.slug })
+						.from(eventsTable)
+						.where(eq(eventsTable.id, id))
+						.for('update')
+						.limit(1)
+				: [];
+		const [row] = await executor
+			.update(eventsTable)
+			.set(nextData)
+			.where(
+				and(
+					eq(eventsTable.id, id),
+					revisionGuard(eventsTable.status, eventsTable.updatedAt, expected)
+				)
+			)
+			.returning();
+		if (!row) return null;
+		if (data.slug != null && current && current.slug !== data.slug) {
+			// Keep every old link one hop from the live page. A redirect away from
+			// the new slug (left by renaming back) or to the old one would otherwise
+			// send visitors in a circle.
+			await executor.delete(eventSlugRedirects).where(eq(eventSlugRedirects.fromSlug, data.slug));
+			await executor
+				.update(eventSlugRedirects)
+				.set({ toSlug: data.slug })
+				.where(eq(eventSlugRedirects.toSlug, current.slug));
+			await executor
 				.insert(eventSlugRedirects)
 				.values({ fromSlug: current.slug, toSlug: data.slug })
-				.onConflictDoNothing({ target: eventSlugRedirects.fromSlug });
+				.onConflictDoUpdate({
+					target: eventSlugRedirects.fromSlug,
+					set: { toSlug: data.slug }
+				});
 		}
-	}
-	const [row] = await database
-		.update(eventsTable)
-		.set(nextData)
-		.where(eq(eventsTable.id, id))
-		.returning();
-	if (!row) return null;
-	return rowToEventItem(row);
+		return rowToEventItem(row);
+	};
+	// Only the staff editor sets a parent, and it saves through its own transaction here.
+	return database === db
+		? db.transaction(async (tx) => {
+				// A parent from below this event in its own series would make the series loop.
+				if (data.parentEventId) {
+					await lockSeries(tx);
+					const above = await seriesAncestors(tx, data.parentEventId);
+					if (!above.length) throw new MissingSeriesParentError();
+					if (above.some((row) => row.id === id))
+						throw new SeriesCycleError(
+							'An event cannot sit inside its own series. Choose a parent that is not one of its own events.'
+						);
+				}
+				return save(tx);
+			})
+		: save(database);
 }
 
-/** Clone an event as a new draft (new id, slug, clear moderation fields). */
+/**
+ * Clone an event as a new draft (new id, slug, clear moderation fields). The source is read
+ * under the series lock, so a merge cannot remove the parent the clone copies.
+ */
 export async function cloneEvent(sourceId: string): Promise<EventItem | null> {
-	const [source] = await db.select().from(eventsTable).where(eq(eventsTable.id, sourceId)).limit(1);
-	if (!source) return null;
-	const baseSlug = slugify(source.title) + '-copy';
-	const slug = await uniqueSlug(baseSlug);
-	const {
-		id: _id,
-		createdAt: _c,
-		updatedAt: _u,
-		slug: _s,
-		status: _st,
-		publishedAt: _pa,
-		rejectedAt: _ra,
-		cancelledAt: _ca,
-		reviewedById: _rb,
-		submittedById: _sb,
-		source: _sr,
-		...rest
-	} = source;
-	const [row] = await db
-		.insert(eventsTable)
-		.values({
-			...rest,
-			slug,
-			status: 'draft',
-			publishedAt: null,
-			rejectedAt: null,
-			cancelledAt: null,
-			reviewedById: null,
-			submittedById: null,
-			source: 'admin'
-		})
-		.returning();
-	if (!row) return null;
-	return rowToEventItem(row);
+	return db.transaction(async (tx) => {
+		await lockSeries(tx);
+		const [source] = await tx
+			.select()
+			.from(eventsTable)
+			.where(eq(eventsTable.id, sourceId))
+			.limit(1);
+		if (!source) return null;
+		const baseSlug = slugify(source.title) + '-copy';
+		const slug = await uniqueSlug(baseSlug);
+		const {
+			id: _id,
+			createdAt: _c,
+			updatedAt: _u,
+			slug: _s,
+			status: _st,
+			publishedAt: _pa,
+			rejectedAt: _ra,
+			cancelledAt: _ca,
+			reviewedById: _rb,
+			submittedById: _sb,
+			source: _sr,
+			...rest
+		} = source;
+		const [row] = await tx
+			.insert(eventsTable)
+			.values({
+				...rest,
+				slug,
+				status: 'draft',
+				publishedAt: null,
+				rejectedAt: null,
+				cancelledAt: null,
+				reviewedById: null,
+				submittedById: null,
+				source: 'admin'
+			})
+			.returning();
+		if (!row) return null;
+		return rowToEventItem(row);
+	});
+}
+
+function isDateOnly(value: unknown): boolean {
+	return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
 // ── Moderation ─────────────────────────────────────────────
 
-export async function approveEvent(id: string, reviewerId: string): Promise<EventItem | null> {
-	const current = await getEventById(id);
-	if (!current) return null;
+export async function approveEvent(
+	id: string,
+	reviewerId: string,
+	pendingOnly = false
+): Promise<EventItem | null> {
+	const [stored] = await db.select().from(eventsTable).where(eq(eventsTable.id, id)).limit(1);
+	if (!stored?.status) return null;
+	const current = rowToEventItem(stored);
+	// The work queue only lists pending items, so a decision made from a stale
+	// page must not undo another reviewer's rejection.
+	if (pendingOnly && stored.status !== 'pending') return null;
+	requirePublishable({ ...current, kind: 'events' });
 	const [row] = await db
 		.update(eventsTable)
-		.set(
-			buildModerationFields(current, {
-				status: 'published',
-				reviewerId
-			})
-		)
-		.where(eq(eventsTable.id, id))
+		// The stored row, because an EventItem has display dates, and writing one of those back
+		// would cut the publish time to midnight.
+		.set(buildModerationFields(stored, { status: 'published', reviewerId }))
+		.where(and(eq(eventsTable.id, id), eq(eventsTable.status, stored.status)))
 		.returning();
 	if (!row) return null;
-	const item = rowToEventItem(row);
-	await indexEvent(item);
-	return item;
+	await notifyDecision(current, 'published');
+	return rowToEventItem(row);
 }
 
 export async function rejectEvent(
@@ -793,59 +856,46 @@ export async function rejectEvent(
 	reviewerId: string,
 	reason?: string
 ): Promise<EventItem | null> {
-	const current = await getEventById(id);
-	if (!current) return null;
+	const [stored] = await db.select().from(eventsTable).where(eq(eventsTable.id, id)).limit(1);
+	// Only a submission awaiting review can be rejected.
+	if (stored?.status !== 'pending') return null;
 	const [row] = await db
 		.update(eventsTable)
 		.set(
-			buildModerationFields(current, {
+			buildModerationFields(stored, {
 				status: 'rejected',
 				reviewerId,
 				rejectionReason: reason ?? null
 			})
 		)
-		.where(eq(eventsTable.id, id))
+		.where(and(eq(eventsTable.id, id), eq(eventsTable.status, stored.status)))
 		.returning();
 	if (!row) return null;
-	await removeDocument('events', row.id);
+	await notifyDecision(rowToEventItem(stored), 'rejected');
 	return rowToEventItem(row);
 }
 
-export async function cancelEvent(id: string): Promise<EventItem | null> {
-	const current = await getEventById(id);
-	if (!current) return null;
-	const [row] = await db
-		.update(eventsTable)
-		.set(
-			buildModerationFields(current, {
-				status: 'cancelled',
-				allowCancelled: true,
-				preservePublishedOnCancel: true
-			})
-		)
-		.where(eq(eventsTable.id, id))
-		.returning();
-	if (!row) return null;
-	await removeDocument('events', row.id);
-	return rowToEventItem(row);
-}
-
+/**
+ * Deletes an event under the series lock and hands its children to its own parent, so no
+ * series is left pointing at an event that is gone.
+ */
 export async function deleteEvent(id: string): Promise<boolean> {
-	const result = await db.delete(eventsTable).where(eq(eventsTable.id, id)).returning();
-	if (result.length > 0) await removeDocument('events', id);
-	return result.length > 0;
+	return db.transaction(async (tx) => {
+		await lockSeries(tx);
+		const [deleted] = await tx
+			.delete(eventsTable)
+			.where(eq(eventsTable.id, id))
+			.returning({ parentEventId: eventsTable.parentEventId });
+		if (!deleted) return false;
+		await tx
+			.update(eventsTable)
+			.set({ parentEventId: deleted.parentEventId === id ? null : deleted.parentEventId })
+			.where(eq(eventsTable.parentEventId, id));
+		return true;
+	});
 }
 
 // ── Bulk actions ───────────────────────────────────────────
-
-export async function bulkApproveEvents(ids: string[], reviewerId: string): Promise<number> {
-	let count = 0;
-	for (const id of ids) {
-		const item = await approveEvent(id, reviewerId);
-		if (item) count++;
-	}
-	return count;
-}
 
 export async function bulkRejectEvents(
 	ids: string[],
@@ -883,133 +933,431 @@ export async function getChildEvents(parentId: string): Promise<EventItem[]> {
 
 // ── Duplicate detection ────────────────────────────────────
 
-function levenshtein(a: string, b: string): number {
-	const m = a.length;
-	const n = b.length;
-	const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
-	for (let i = 0; i <= m; i++) dp[i][0] = i;
-	for (let j = 0; j <= n; j++) dp[0][j] = j;
-	for (let i = 1; i <= m; i++) {
-		for (let j = 1; j <= n; j++) {
-			dp[i][j] =
-				a[i - 1] === b[j - 1]
-					? dp[i - 1][j - 1]
-					: 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+/** Edits between two titles, or `limit` + 1 once they are sure to need more than `limit`. */
+export function levenshtein(a: string, b: string, limit: number): number {
+	let above = Array.from({ length: b.length + 1 }, (_, j) => j);
+	for (let i = 1; i <= a.length; i++) {
+		const row = [i];
+		let least = i;
+		for (let j = 1; j <= b.length; j++) {
+			row[j] =
+				a[i - 1] === b[j - 1] ? above[j - 1] : 1 + Math.min(above[j], row[j - 1], above[j - 1]);
+			if (row[j] < least) least = row[j];
 		}
+		if (least > limit) return limit + 1;
+		above = row;
 	}
-	return dp[m][n];
+	return above[b.length];
 }
 
-export async function findDuplicates(
-	threshold = 0.3
-): Promise<{ group: EventItem[]; similarity: number }[]> {
+type Dated = { title: string; startDate: Date | null; endDate: Date | null };
+
+/**
+ * Yearly events share a title, so "Summit 2028" and "Summit 2029" are not copies. An event with
+ * no date is judged by the year in its title, against the other's title or dates.
+ */
+export function namesAnotherYear(a: Dated, b: Dated): boolean {
+	const inTitle = (event: Dated): string[] => event.title.match(/\b20\d\d\b/g) ?? [];
+	const inDates = (event: Dated) =>
+		[event.startDate, event.endDate].flatMap((date) => toCalendarDate(date)?.slice(0, 4) ?? []);
+	let first = inTitle(a);
+	let second = inTitle(b);
+	if (!first.length && !b.startDate) first = inDates(a);
+	if (!second.length && !a.startDate) second = inDates(b);
+	return first.length > 0 && second.length > 0 && !first.some((year) => second.includes(year));
+}
+
+export async function findDuplicates(threshold = 0.3) {
 	const rows = await db
-		.select()
+		.select({
+			id: eventsTable.id,
+			title: eventsTable.title,
+			status: eventsTable.status,
+			source: eventsTable.source,
+			imageUrl: eventsTable.imageUrl,
+			hostOrg: eventsTable.hostOrg,
+			organizationName: organizations.name,
+			location: eventsTable.location,
+			venueName: venues.name,
+			startDate: eventsTable.startDate,
+			endDate: eventsTable.endDate
+		})
 		.from(eventsTable)
-		.where(or(eq(eventsTable.status, 'published'), eq(eventsTable.status, 'pending'))!)
+		.leftJoin(organizations, eq(eventsTable.organizationId, organizations.id))
+		.leftJoin(venues, eq(eventsTable.venueId, venues.id))
+		.where(inArray(eventsTable.status, ['published', 'pending']))
 		.orderBy(eventsTable.startDate);
 
-	const items = rows.map((r) => rowToEventItem(r));
-	const groups: { group: EventItem[]; similarity: number }[] = [];
+	const groups: { group: typeof rows }[] = [];
 	const used = new Set<string>();
+	const titles = rows.map((row) => row.title.toLowerCase());
+	const firstUndated = rows.findIndex((row) => !row.startDate);
 
-	for (let i = 0; i < items.length; i++) {
-		if (used.has(items[i].id)) continue;
-		const group: EventItem[] = [items[i]];
-
-		for (let j = i + 1; j < items.length; j++) {
-			if (used.has(items[j].id)) continue;
-			const titleA = items[i].title.toLowerCase();
-			const titleB = items[j].title.toLowerCase();
-			const maxLen = Math.max(titleA.length, titleB.length);
-			if (maxLen === 0) continue;
-			const dist = levenshtein(titleA, titleB);
-			const similarity = 1 - dist / maxLen;
-
-			if (similarity < 1 - threshold) continue;
-
-			const dateA = items[i].startDate ? new Date(items[i].startDate!).getTime() : 0;
-			const dateB = items[j].startDate ? new Date(items[j].startDate!).getTime() : 0;
-			const daysDiff = Math.abs(dateA - dateB) / (1000 * 60 * 60 * 24);
-			if (dateA && dateB && daysDiff > 3) continue;
-
-			group.push(items[j]);
-			used.add(items[j].id);
+	for (const [i, event] of rows.entries()) {
+		if (used.has(event.id)) continue;
+		const group = [event];
+		const latest = event.startDate ? event.startDate.getTime() + 3 * 86_400_000 : Infinity;
+		for (let j = i + 1; j < rows.length; j++) {
+			// Sorted dates let us jump straight to undated records, which still need a title check.
+			const next = rows[j].startDate;
+			if (next && next.getTime() > latest) {
+				if (firstUndated < 0) break;
+				j = firstUndated;
+			}
+			if (used.has(rows[j].id)) continue;
+			const a = titles[i];
+			const b = titles[j];
+			const size = Math.max(a.length, b.length);
+			if (!size || Math.abs(a.length - b.length) / size > threshold) continue;
+			const limit = Math.ceil(threshold * size);
+			if (a !== b && 1 - levenshtein(a, b, limit) / size < 1 - threshold) continue;
+			if (namesAnotherYear(event, rows[j])) continue;
+			group.push(rows[j]);
+			used.add(rows[j].id);
 		}
-
-		if (group.length > 1) {
-			used.add(items[i].id);
-			groups.push({ group, similarity: 1 });
-		}
+		if (group.length > 1) groups.push({ group });
 	}
-
 	return groups;
+}
+
+export class SeriesCycleError extends Error {
+	constructor(
+		message = 'This merge would put an event inside its own series. Merge from the top of the series instead.'
+	) {
+		super(message);
+	}
+}
+
+/** The chosen parent is gone (merged or deleted). A SeriesCycleError, so every caller shows it. */
+export class MissingSeriesParentError extends SeriesCycleError {
+	constructor() {
+		super('The parent event no longer exists. Choose another parent.');
+	}
+}
+
+/**
+ * Serializes every change that can add a link to a series (a new parent, a merge) or remove an
+ * event one may point at (a merge, a clone's read, a delete), until the transaction ends, so two
+ * of them cannot together make a loop or leave a link to an event that is gone.
+ */
+function lockSeries(executor: Pick<typeof db, 'execute'>) {
+	return executor.execute(sql`select pg_advisory_xact_lock(hashtext('events:series'))`);
+}
+
+/** `eventId` and every event above it in its series, nearest first. Stops at a loop. */
+function seriesAncestors(executor: Pick<typeof db, 'execute'>, eventId: string) {
+	return executor.execute<{ id: string; parent_event_id: string | null }>(sql`
+		with recursive up(id, parent_event_id) as (
+			select id, parent_event_id from events where id = ${eventId}
+			union
+			select e.id, e.parent_event_id from events e join up on e.id = up.parent_event_id
+		)
+		select id, parent_event_id from up`);
+}
+
+/**
+ * What the kept event takes from a duplicate when it has none itself. Details that only make
+ * sense together share a line and come from one event.
+ */
+const mergeFields = [
+	['description'],
+	['location'],
+	['address'],
+	['lat', 'lng'],
+	['venueId'],
+	['region'],
+	['type', 'types'],
+	['tags'],
+	['audience'],
+	['cost', 'priceMin', 'priceMax', 'pricingTiers'],
+	['eventUrl'],
+	['imageUrl'],
+	['imageUrls'],
+	['organizationId'],
+	['hostOrg'],
+	['registrationUrl'],
+	['registrationDeadline'],
+	['waitlistUrl'],
+	['eventFormat'],
+	['virtualEventUrl'],
+	['doorsOpenAt'],
+	['capacity'],
+	['ageRestriction'],
+	['accessibilityNotes'],
+	['contactEmail'],
+	['contactName'],
+	['contactPhone']
+] as const satisfies readonly (readonly (keyof EventRow)[])[];
+
+const isBlank = (value: unknown) =>
+	value == null ||
+	(typeof value === 'string' ? !value.trim() : Array.isArray(value) && value.length === 0);
+
+/** Homepage picks name an event by id, so the merged ones now name the kept event, once. */
+async function moveHomepagePicks(
+	tx: Pick<typeof db, 'select' | 'update'>,
+	ids: string[],
+	keeper: Pick<EventRow, 'id' | 'title'>
+) {
+	const rows = await tx
+		.select()
+		.from(siteSettings)
+		.where(inArray(siteSettings.key, ['homepage_config', 'homepage_config_draft']))
+		.for('update');
+	for (const { key, value } of rows) {
+		if (!value || !ids.some((id) => value.includes(id))) continue;
+		let config: unknown;
+		try {
+			config = JSON.parse(value, (_name, part) => {
+				if (Array.isArray(part)) {
+					let kept = false;
+					return part.filter((pick) => pick?.itemId !== keeper.id || (!kept && (kept = true)));
+				}
+				return ids.includes(part?.itemId)
+					? { ...part, itemId: keeper.id, title: keeper.title }
+					: part;
+			});
+		} catch {
+			continue;
+		}
+		await tx
+			.update(siteSettings)
+			.set({ value: JSON.stringify(config) })
+			.where(eq(siteSettings.key, key));
+	}
 }
 
 export async function mergeEvents(
 	keeperId: string,
 	mergeIds: string[]
-): Promise<{ event: EventItem; searchSynced: boolean } | null> {
-	const [keeper] = await db.select().from(eventsTable).where(eq(eventsTable.id, keeperId)).limit(1);
-	if (!keeper) return null;
+): Promise<{ event: EventItem } | null> {
+	const ids = Array.from(new Set(mergeIds.filter((id) => id && id !== keeperId)));
+	const submissions: EventRow[] = [];
+	const result = await db.transaction(async (tx) => {
+		await lockSeries(tx);
+		const [keeper] = await tx
+			.select()
+			.from(eventsTable)
+			.where(eq(eventsTable.id, keeperId))
+			.limit(1)
+			.for('update');
+		if (!keeper) return null;
+		// Merging into it would lose the others too, and tell the people who sent them the wrong thing.
+		if (ids.length && keeper.status !== 'published' && keeper.status !== 'pending')
+			throw new PublicationError(
+				'Someone changed the event you are keeping, so it is no longer live or waiting. Reload the page.'
+			);
 
-	const mergeable = await db.select().from(eventsTable).where(inArray(eventsTable.id, mergeIds));
+		const mergeable = ids.length
+			? await tx.select().from(eventsTable).where(inArray(eventsTable.id, ids))
+			: [];
 
-	const merged: Partial<EventInsert> = {};
-	for (const row of mergeable) {
-		if (!keeper.description && row.description) merged.description = row.description;
-		if (!keeper.location && row.location) merged.location = row.location;
-		if (!keeper.address && row.address) merged.address = row.address;
-		if (!keeper.eventUrl && row.eventUrl) merged.eventUrl = row.eventUrl;
-		if (!keeper.imageUrl && row.imageUrl) merged.imageUrl = row.imageUrl;
-		if (!keeper.lat && row.lat) {
-			merged.lat = row.lat;
-			merged.lng = row.lng;
+		// The others are removed, so this would quietly take the event off the site.
+		if (keeper.status !== 'published' && mergeable.some(({ status }) => status === 'published'))
+			throw new PublicationError('Keep the published event, so it stays on the site.');
+
+		const merged: Partial<EventInsert> = {};
+		for (const row of mergeable) {
+			if (!keeper.startDate && !merged.startDate && row.startDate) {
+				merged.startDate = row.startDate;
+				merged.endDate = row.endDate;
+				merged.isAllDay = row.isAllDay;
+				merged.timezone = row.timezone;
+			} else if (
+				!keeper.endDate &&
+				!merged.endDate &&
+				+(keeper.startDate ?? 0) === +(row.startDate ?? 0)
+			)
+				merged.endDate = row.endDate;
 		}
-		if (!keeper.contactEmail && row.contactEmail) merged.contactEmail = row.contactEmail;
-		if (!keeper.contactName && row.contactName) merged.contactName = row.contactName;
-		if (!keeper.contactPhone && row.contactPhone) merged.contactPhone = row.contactPhone;
-		if (!keeper.registrationUrl && row.registrationUrl)
-			merged.registrationUrl = row.registrationUrl;
-		if ((!keeper.tags || keeper.tags.length === 0) && row.tags && row.tags.length > 0)
-			merged.tags = row.tags;
-	}
-
-	if (Object.keys(merged).length > 0) {
-		await db.update(eventsTable).set(merged).where(eq(eventsTable.id, keeperId));
-	}
-
-	await db.delete(eventsTable).where(inArray(eventsTable.id, mergeIds));
-
-	const [updated] = await db
-		.select()
-		.from(eventsTable)
-		.where(eq(eventsTable.id, keeperId))
-		.limit(1);
-	if (!updated) return null;
-	const event = rowToEventItem(updated);
-
-	// The merge is already committed, so a search outage must not turn it into an
-	// error. Try every sync step, log failures, and let the caller point to a reindex.
-	let searchSynced = true;
-	const syncSteps = [
-		...mergeIds.map((id) => () => removeDocument('events', id)),
-		() => indexEvent(event)
-	];
-	for (const step of syncSteps) {
-		try {
-			await step();
-		} catch (error) {
-			searchSynced = false;
-			console.error('[events] Search sync failed after merging duplicates', error);
+		for (const fields of mergeFields) {
+			if (!fields.every((field) => isBlank(keeper[field]))) continue;
+			const from = mergeable.find((row) => !fields.every((field) => isBlank(row[field])));
+			if (from) Object.assign(merged, ...fields.map((field) => ({ [field]: from[field] })));
 		}
-	}
-	return { event, searchSynced };
-}
+		// A sign-up link taken from a sold-out event must not read as open.
+		const signup =
+			mergeable.find((row) => !isBlank(row.registrationUrl)) ??
+			mergeable.find((row) => !isBlank(row.waitlistUrl));
+		if (isBlank(keeper.registrationUrl) && signup?.soldOut) merged.soldOut = true;
+		if (keeper.status === 'published') {
+			// One of them was in the public lists, so the kept event is too.
+			const live = mergeable.filter((row) => row.status === 'published');
+			if (keeper.unlisted && live.some((row) => !row.unlisted)) merged.unlisted = false;
+			if (!keeper.featured && live.some((row) => row.featured)) merged.featured = true;
+		} else if (keeper.status === 'pending' && !keeper.submittedById) {
+			// Still waiting for a decision, which the person who sent it in should hear.
+			const sent = mergeable.find((row) => row.status === 'pending' && row.submittedById);
+			if (sent) merged.submittedById = sent.submittedById;
+		}
+		submissions.push(
+			...mergeable.filter(
+				(row) =>
+					row.status === 'pending' &&
+					row.submittedById !== (merged.submittedById ?? keeper.submittedById)
+			)
+		);
+		// Staff notes say different things, so every one is kept.
+		const notes = [keeper, ...mergeable].map((row) => row.adminNotes?.trim()).filter(Boolean);
+		if (mergeable.some((row) => row.adminNotes?.trim()))
+			merged.adminNotes = [...new Set(notes)].join('\n\n');
 
-/**
- * Get all event rows from DB (for Meilisearch reindex). Includes only published.
- */
-export async function getAllEventRowsForIndex(): Promise<EventRow[]> {
-	return db.select().from(eventsTable).where(eq(eventsTable.status, 'published'));
+		// If the kept event sat under a duplicate, it takes that duplicate's place
+		// in the series: climb past merged rows to the first parent that survives.
+		// Without a parent of its own, it takes the first one a duplicate can give it.
+		const mergeableById = new Map(mergeable.map((row) => [row.id, row]));
+		let parentId: string | null = null;
+		for (const from of keeper.parentEventId ? [keeper] : mergeable) {
+			parentId = from.parentEventId;
+			const seen = new Set<string>();
+			while (parentId && mergeableById.has(parentId) && !seen.has(parentId)) {
+				seen.add(parentId);
+				parentId = mergeableById.get(parentId)!.parentEventId;
+			}
+			if (parentId === keeperId || (parentId && mergeableById.has(parentId))) parentId = null;
+			if (!parentId) continue;
+
+			// The duplicates' children move under the kept event. If one of them is an ancestor the
+			// kept event keeps, the series would loop, so refuse before changing anything.
+			const ancestors = await seriesAncestors(tx, parentId);
+			if (
+				!ancestors.some(
+					(row) =>
+						row.id === keeperId ||
+						(row.parent_event_id !== null && mergeableById.has(row.parent_event_id))
+				)
+			)
+				break;
+			if (keeper.parentEventId) throw new SeriesCycleError();
+			parentId = null;
+		}
+		if (parentId !== keeper.parentEventId) merged.parentEventId = parentId;
+
+		if (Object.keys(merged).length > 0) {
+			await tx.update(eventsTable).set(merged).where(eq(eventsTable.id, keeperId));
+		}
+
+		// Series children of the duplicates now belong to the kept event.
+		if (mergeable.length) {
+			await tx
+				.update(eventsTable)
+				.set({ parentEventId: keeperId })
+				.where(
+					and(
+						inArray(
+							eventsTable.parentEventId,
+							mergeable.map((row) => row.id)
+						),
+						ne(eventsTable.id, keeperId)
+					)
+				);
+		}
+
+		// Move what points at the duplicates. Where the kept event already has
+		// the same list item, save, link or image, drop the duplicate's copy.
+		const keptLink = alias(recordLinks, 'kept_link');
+		const keptImage = alias(recordImages, 'kept_image');
+		for (const { id, slug } of mergeable) {
+			const keptLists = tx
+				.select({ listId: eventListItems.listId })
+				.from(eventListItems)
+				.where(eq(eventListItems.eventId, keeperId));
+			await tx
+				.delete(eventListItems)
+				.where(and(eq(eventListItems.eventId, id), inArray(eventListItems.listId, keptLists)));
+			await tx
+				.update(eventListItems)
+				.set({ eventId: keeperId })
+				.where(eq(eventListItems.eventId, id));
+
+			const isEventSave = (itemId: string) =>
+				and(eq(bookmarks.itemType, 'event'), eq(bookmarks.itemId, itemId));
+			const keptSavers = tx
+				.select({ userId: bookmarks.userId })
+				.from(bookmarks)
+				.where(isEventSave(keeperId));
+			await tx.delete(bookmarks).where(and(isEventSave(id), inArray(bookmarks.userId, keptSavers)));
+			await tx.update(bookmarks).set({ itemId: keeperId }).where(isEventSave(id));
+
+			const linkOf = (itemId: string) =>
+				and(eq(recordLinks.coil, 'events'), eq(recordLinks.publishedRecordId, itemId));
+			await tx.delete(recordLinks).where(
+				and(
+					linkOf(id),
+					exists(
+						tx
+							.select({ id: keptLink.id })
+							.from(keptLink)
+							.where(
+								and(
+									eq(keptLink.coil, 'events'),
+									eq(keptLink.publishedRecordId, keeperId),
+									eq(keptLink.role, recordLinks.role),
+									eq(keptLink.url, recordLinks.url)
+								)
+							)
+					)
+				)
+			);
+			await tx.update(recordLinks).set({ publishedRecordId: keeperId }).where(linkOf(id));
+
+			const imageOf = (itemId: string) =>
+				and(eq(recordImages.coil, 'events'), eq(recordImages.publishedRecordId, itemId));
+			await tx.delete(recordImages).where(
+				and(
+					imageOf(id),
+					exists(
+						tx
+							.select({ id: keptImage.id })
+							.from(keptImage)
+							.where(
+								and(
+									eq(keptImage.coil, 'events'),
+									eq(keptImage.publishedRecordId, keeperId),
+									eq(keptImage.imageUrl, recordImages.imageUrl)
+								)
+							)
+					)
+				)
+			);
+			await tx.update(recordImages).set({ publishedRecordId: keeperId }).where(imageOf(id));
+
+			await tx
+				.update(canonicalRecords)
+				.set({ publishedRecordId: keeperId })
+				.where(
+					and(eq(canonicalRecords.coil, 'events'), eq(canonicalRecords.publishedRecordId, id))
+				);
+
+			if (slug !== keeper.slug) {
+				await tx
+					.update(eventSlugRedirects)
+					.set({ toSlug: keeper.slug })
+					.where(eq(eventSlugRedirects.toSlug, slug));
+				await tx
+					.insert(eventSlugRedirects)
+					.values({ fromSlug: slug, toSlug: keeper.slug })
+					.onConflictDoUpdate({
+						target: eventSlugRedirects.fromSlug,
+						set: { toSlug: keeper.slug }
+					});
+			}
+		}
+
+		if (ids.length) {
+			await moveHomepagePicks(tx, ids, keeper);
+			await tx.delete(eventsTable).where(inArray(eventsTable.id, ids));
+		}
+
+		const [updated] = await tx
+			.select()
+			.from(eventsTable)
+			.where(eq(eventsTable.id, keeperId))
+			.limit(1);
+		if (!updated) return null;
+		return { event: rowToEventItem(updated) };
+	});
+	if (result)
+		await Promise.all(submissions.map((row) => notifyDecision(row, 'published', result.event)));
+	return result;
 }

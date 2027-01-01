@@ -33,11 +33,12 @@ export function computeCandidatePriority(
 	normalizedData: Record<string, unknown>
 ): 'low' | 'normal' | 'high' {
 	if (confidenceScore && confidenceScore >= 4) {
+		// A date with no time is the start of its day, so today still counts.
 		if (coil === 'events') {
 			const startDate = normalizedData.start_date;
 			if (typeof startDate === 'string') {
 				const daysUntilEvent = (new Date(startDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24);
-				if (daysUntilEvent <= 14) return 'high';
+				if (daysUntilEvent > -1 && daysUntilEvent <= 14) return 'high';
 			}
 		}
 
@@ -46,7 +47,7 @@ export function computeCandidatePriority(
 			if (typeof deadline === 'string') {
 				const daysUntilDeadline =
 					(new Date(deadline).getTime() - Date.now()) / (1000 * 60 * 60 * 24);
-				if (daysUntilDeadline <= 30) return 'high';
+				if (daysUntilDeadline > -1 && daysUntilDeadline <= 30) return 'high';
 			}
 		}
 

@@ -2,69 +2,35 @@ import type { ClientInit, HandleClientError } from '@sveltejs/kit';
 import * as Sentry from '@sentry/sveltekit';
 import { dev } from '$app/environment';
 import { env } from '$env/dynamic/public';
-import { CONSENT_UPDATED_EVENT, getConsent, type ConsentRecord } from '$lib/privacy/consent';
+import {
+	CONSENT_STORAGE_KEY,
+	CONSENT_UPDATED_EVENT,
+	getConsent,
+	type ConsentRecord
+} from '$lib/privacy/consent';
 import { syncAnalyticsConsent } from '$lib/insights/provider.client';
 import {
-	configuredBoolean,
+	currentLocation as here,
+	filterSentryBreadcrumb,
+	filterSentryEvent,
+	scrubTelemetryValue
+} from '$lib/privacy/telemetry-scrub';
+import {
 	configuredSampleRate,
-	hasPrivatePathCode,
 	scrubPrivatePathCodes,
 	SENTRY_CLIENT_IGNORED_ERRORS
 } from '$lib/shared/sentry';
 
 let sentryInitialized = false;
 
+// The code scrub runs first: it needs the full address, which the filter shortens, to find
+// other copies of the same code in the event.
+const cleanSentryEvent = <T extends { type?: string; urls?: unknown }>(event: T) =>
+	filterSentryEvent(scrubPrivatePathCodes(event), here());
+
 function initializeSentry() {
 	const dsn = env.PUBLIC_SENTRY_DSN?.trim();
 	if (!dsn || sentryInitialized) return;
-
-	const replayEnabled = configuredBoolean(env.PUBLIC_SENTRY_ENABLE_REPLAY, true);
-	const feedbackEnabled = configuredBoolean(env.PUBLIC_SENTRY_ENABLE_FEEDBACK, true);
-	const integrations = [];
-
-	if (feedbackEnabled) {
-		integrations.push(
-			Sentry.feedbackIntegration({
-				// Our custom Help dock owns the visible trigger, so never let Sentry
-				// inject a parallel floating "Report a bug" button.
-				autoInject: false,
-				showBranding: false,
-				colorScheme: 'system',
-				formTitle: 'Report a bug',
-				triggerLabel: 'Report a bug',
-				triggerAriaLabel: 'Open bug report form',
-				showName: false,
-				showEmail: true,
-				isEmailRequired: false,
-				enableScreenshot: true,
-				useSentryUser: {
-					email: 'email',
-					name: 'name'
-				},
-				tags: {
-					app_area: 'site'
-				}
-			})
-		);
-	}
-
-	// A recording stores the page address as it is, so none is made for an
-	// address that holds a private code.
-	if (replayEnabled && !hasPrivatePathCode(window.location.href)) {
-		integrations.push(
-			Sentry.replayIntegration({
-				maskAllText: true,
-				blockAllMedia: true,
-				// Cleans the navigation and request entries a recording keeps, and
-				// ends the recording once one of them shows such an address.
-				beforeAddRecordingEvent(entry) {
-					const scrubbed = scrubPrivatePathCodes(entry);
-					if (scrubbed !== entry) void Sentry.getReplay()?.stop();
-					return scrubbed;
-				}
-			})
-		);
-	}
 
 	Sentry.init({
 		dsn,
@@ -74,21 +40,20 @@ function initializeSentry() {
 		sendDefaultPii: false,
 		strictTraceContinuation: true,
 		tracesSampleRate: configuredSampleRate(env.PUBLIC_SENTRY_TRACES_SAMPLE_RATE, dev ? 1 : 0.1),
-		replaysSessionSampleRate: replayEnabled
-			? configuredSampleRate(env.PUBLIC_SENTRY_REPLAY_SESSION_SAMPLE_RATE, dev ? 1 : 0.05)
-			: 0,
-		replaysOnErrorSampleRate: replayEnabled
-			? configuredSampleRate(env.PUBLIC_SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE, 1)
-			: 0,
+		// Session replay stays off: `beforeAddRecordingEvent` sees only custom events, so page
+		// snapshots and their addresses (reset and invite tokens, `/orgs` pages) cannot be filtered.
+		replaysSessionSampleRate: 0,
+		replaysOnErrorSampleRate: 0,
 		ignoreErrors: [...SENTRY_CLIENT_IGNORED_ERRORS],
-		// An invite link carries a private code in the address bar.
-		beforeSend: scrubPrivatePathCodes,
-		beforeSendTransaction: scrubPrivatePathCodes,
-		beforeSendSpan: scrubPrivatePathCodes,
-		integrations
+		// Token pages report nothing; everything else loses query strings and tokens.
+		beforeSend: cleanSentryEvent,
+		beforeSendTransaction: cleanSentryEvent,
+		// Page-speed spans can go out on their own, without a transaction, and cannot be dropped.
+		beforeSendSpan: (span) => scrubTelemetryValue(scrubPrivatePathCodes(span)),
+		beforeBreadcrumb: (breadcrumb) => filterSentryBreadcrumb(breadcrumb, here())
 	});
-	// Bug reports and replay summaries do not pass through the hooks above.
-	Sentry.addEventProcessor(scrubPrivatePathCodes);
+	// Feedback events skip beforeSend, so the same filter runs as a processor.
+	Sentry.addEventProcessor(cleanSentryEvent);
 
 	sentryInitialized = true;
 }
@@ -108,6 +73,16 @@ export const init: ClientInit = () => {
 
 	window.addEventListener(CONSENT_UPDATED_EVENT, (event) => {
 		applyAnalyticsConsent((event as CustomEvent<ConsentRecord>).detail);
+	});
+	// A choice made in another tab arrives only as a storage change, and a tab in the background
+	// or restored from the back-forward cache may have missed it: read the stored choice again.
+	const resync = () => applyAnalyticsConsent(getConsent());
+	window.addEventListener('storage', (event) => {
+		if (event.key === null || event.key === CONSENT_STORAGE_KEY) resync();
+	});
+	window.addEventListener('pageshow', resync);
+	document.addEventListener('visibilitychange', () => {
+		if (document.visibilityState === 'visible') resync();
 	});
 };
 

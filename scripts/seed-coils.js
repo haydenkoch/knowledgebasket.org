@@ -50,22 +50,8 @@ async function upsertOrganization(seed) {
 			${seed.state ?? null}, ${seed.tribalAffiliation ?? null},
 			${seed.tribalAffiliations ?? []}, ${seed.verified ?? false}, ${seed.socialLinks ?? {}}
 		)
-		ON CONFLICT (slug) DO UPDATE SET
-			name = EXCLUDED.name,
-			aliases = EXCLUDED.aliases,
-			description = EXCLUDED.description,
-			website = EXCLUDED.website,
-			email = EXCLUDED.email,
-			org_type = EXCLUDED.org_type,
-			org_types = EXCLUDED.org_types,
-			region = EXCLUDED.region,
-			city = EXCLUDED.city,
-			state = EXCLUDED.state,
-			tribal_affiliation = EXCLUDED.tribal_affiliation,
-			tribal_affiliations = EXCLUDED.tribal_affiliations,
-			verified = EXCLUDED.verified,
-			social_links = EXCLUDED.social_links,
-			updated_at = NOW()
+		-- Returns the id of a row that is already here without changing it.
+		ON CONFLICT (slug) DO UPDATE SET slug = EXCLUDED.slug
 		RETURNING id, slug
 	`;
 	return rows[0];
@@ -82,18 +68,8 @@ async function upsertVenue(seed) {
 			${seed.zip ?? null}, ${seed.website ?? null}, ${seed.venueType ?? null},
 			${seed.organizationId ?? null}
 		)
-		ON CONFLICT (slug) DO UPDATE SET
-			name = EXCLUDED.name,
-			aliases = EXCLUDED.aliases,
-			description = EXCLUDED.description,
-			address = EXCLUDED.address,
-			city = EXCLUDED.city,
-			state = EXCLUDED.state,
-			zip = EXCLUDED.zip,
-			website = EXCLUDED.website,
-			venue_type = EXCLUDED.venue_type,
-			organization_id = EXCLUDED.organization_id,
-			updated_at = NOW()
+		-- Returns the id of a row that is already here without changing it.
+		ON CONFLICT (slug) DO UPDATE SET slug = EXCLUDED.slug
 		RETURNING id, slug
 	`;
 	return rows[0];
@@ -252,7 +228,7 @@ async function seedOrganizationsAndVenues() {
 async function seedRedPages() {
 	const summary = await syncCuratedRedPages(sql, { prune: true });
 	console.log(
-		`Synced ${summary.total} curated Red Pages listings (${summary.created} created, ${summary.updated} updated, ${summary.deleted} legacy rows removed).`
+		`Synced ${summary.total} curated Red Pages listings (${summary.created} created, ${summary.kept} left as they are, ${summary.deleted} legacy rows removed).`
 	);
 }
 
@@ -260,7 +236,7 @@ async function seedRedPages() {
 async function seedFunding() {
 	const summary = await syncCuratedFunding(sql, { prune: true });
 	console.log(
-		`Synced ${summary.total} curated funding opportunities (${summary.created} created, ${summary.updated} updated, ${summary.deleted} legacy rows removed, ${summary.searchIndexed ? `${summary.indexedCount} search docs rebuilt` : 'search reindex skipped'}).`
+		`Synced ${summary.total} curated funding opportunities (${summary.created} created, ${summary.kept} left as they are, ${summary.deleted} legacy rows removed).`
 	);
 }
 
@@ -270,7 +246,7 @@ async function seedJobs() {
 		{
 			title: 'Tribal Historic Preservation Officer',
 			employerName: 'Sierra Nevada Tribe (Example)',
-			jobType: 'full_time',
+			jobType: 'full-time',
 			seniority: 'senior',
 			sector: 'tribal_gov',
 			workArrangement: 'in_office',
@@ -290,7 +266,7 @@ async function seedJobs() {
 		{
 			title: 'Native American Community Health Worker',
 			employerName: 'Indian Health Service',
-			jobType: 'full_time',
+			jobType: 'full-time',
 			seniority: 'entry',
 			sector: 'government',
 			workArrangement: 'hybrid',
@@ -310,7 +286,7 @@ async function seedJobs() {
 		{
 			title: 'Language Revitalization Program Coordinator',
 			employerName: 'California Indian Language Center',
-			jobType: 'full_time',
+			jobType: 'full-time',
 			seniority: 'mid',
 			sector: 'nonprofit',
 			workArrangement: 'hybrid',
@@ -330,7 +306,7 @@ async function seedJobs() {
 		{
 			title: 'Environmental Scientist – Tribal Lands',
 			employerName: 'USDA Forest Service',
-			jobType: 'full_time',
+			jobType: 'full-time',
 			seniority: 'mid',
 			sector: 'government',
 			workArrangement: 'in_office',
@@ -370,7 +346,7 @@ async function seedJobs() {
 		{
 			title: 'Traditional Ecological Knowledge Coordinator',
 			employerName: 'Sierra Nevada Research Institute',
-			jobType: 'full_time',
+			jobType: 'full-time',
 			seniority: 'mid',
 			sector: 'education',
 			workArrangement: 'hybrid',
@@ -393,6 +369,8 @@ async function seedJobs() {
 	let count = 0;
 	for (const item of items) {
 		const slug = uniqueSlug(slugify(item.title), seen);
+		// Example jobs without a real place to apply stay drafts.
+		const ready = /^https?:\/\//.test(item.applyUrl ?? '');
 		await sql`
 			INSERT INTO jobs (
 				id, slug, title, description, qualifications, employer_name, job_type,
@@ -409,7 +387,7 @@ async function seedJobs() {
 				${item.applicationDeadline ?? null},
 				${item.compensationMin ?? null}, ${item.compensationMax ?? null},
 				${item.compensationDescription ?? null},
-				'published', 'seed', NOW()
+				${ready ? 'published' : 'draft'}, 'seed', ${ready ? new Date() : null}
 			)
 			ON CONFLICT (slug) DO NOTHING
 		`;
@@ -428,7 +406,7 @@ async function seedToolbox() {
 			mediaType: 'text',
 			category: 'Tribal Governance',
 			contentMode: 'link',
-			externalUrl: 'https://www.ncai.org/tribal-governance',
+			externalUrl: 'https://www.bia.gov/service/tribal-leaders-directory',
 			description:
 				'Comprehensive resource covering tribal sovereignty, governance structures, federal Indian law, and practical tools for tribal government operations.'
 		},
@@ -439,7 +417,7 @@ async function seedToolbox() {
 			mediaType: 'toolkit',
 			category: 'Language Revitalization',
 			contentMode: 'link',
-			externalUrl: 'https://fpcc.ca/resource/language-revitalization-resources/',
+			externalUrl: 'https://fpcc.ca/stories/fpcc-language-resources/',
 			description:
 				'Practical toolkit for communities undertaking language revitalization work, including community assessment tools, program models, and best practices.'
 		},
@@ -450,7 +428,7 @@ async function seedToolbox() {
 			mediaType: 'text',
 			category: 'Data Sovereignty',
 			contentMode: 'link',
-			externalUrl: 'https://usindigenousdata.org/',
+			externalUrl: 'https://usindigenousdatanetwork.org/',
 			description:
 				'An introduction to Indigenous data sovereignty principles and practical guidance for tribes asserting governance over their data.'
 		},
@@ -462,7 +440,7 @@ async function seedToolbox() {
 			category: 'Cultural Preservation',
 			contentMode: 'link',
 			externalUrl:
-				'https://www.nps.gov/subjects/nationalregister/tribal-historic-preservation-programs.htm',
+				'https://www.nps.gov/articles/upload/THPO-Application-Update_Including-Outline_Updated-09092019.pdf',
 			description:
 				'Step-by-step guidance for establishing and operating a Tribal Historic Preservation Officer program under the National Historic Preservation Act.'
 		},
@@ -473,7 +451,7 @@ async function seedToolbox() {
 			mediaType: 'report',
 			category: 'Environmental Stewardship',
 			contentMode: 'link',
-			externalUrl: 'https://www.fs.usda.gov/treesearch/',
+			externalUrl: 'https://research.fs.usda.gov/treesearch/58352',
 			description:
 				'Research report examining how Traditional Ecological Knowledge can inform climate adaptation strategies for forest management in the Sierra Nevada.'
 		},
@@ -495,7 +473,7 @@ async function seedToolbox() {
 			mediaType: 'toolkit',
 			category: 'Economic Development',
 			contentMode: 'link',
-			externalUrl: 'https://www.acf.hhs.gov/ana/resource/native-business',
+			externalUrl: 'https://acf.gov/archive/ana/outreach-material/economic-development-resources',
 			description:
 				'Curated resources for Native entrepreneurs and Native-owned businesses, including access to capital, certification programs, and technical assistance.'
 		},
@@ -507,7 +485,7 @@ async function seedToolbox() {
 			category: 'Indigenous Rights',
 			contentMode: 'link',
 			externalUrl:
-				'https://www.culturalsurvival.org/publications/cultural-survival-quarterly/free-prior-and-informed-consent',
+				'https://www.culturalsurvival.org/news/new-guide-supports-indigenous-leaders-develop-fpic-protocols-and-secure-self-determined',
 			description:
 				'Explains FPIC principles, their legal basis, and practical applications for Indigenous communities facing development projects on or near their territories.'
 		}

@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	buildBreadcrumbJsonLd,
 	buildOgImagePath,
 	buildRobotsDirective,
 	buildSeoMetadata,
-	buildWebSiteJsonLd
+	buildWebSiteJsonLd,
+	toMetaDescription
 } from '../src/lib/seo/metadata';
 import {
 	getServerRobotsDirective,
@@ -12,13 +13,25 @@ import {
 	resolveSeoOrigin
 } from '../src/lib/server/seo';
 
+const workerEnv = vi.hoisted(() => ({ DEPLOYMENT_ENV: '' }));
+vi.mock('$env/dynamic/private', () => ({ env: workerEnv }));
 const originalOrigin = process.env.ORIGIN;
 
 afterEach(() => {
+	workerEnv.DEPLOYMENT_ENV = '';
 	process.env.ORIGIN = originalOrigin;
 });
 
 describe('seo metadata helpers', () => {
+	it('cuts meta descriptions at a word boundary and tidies stripped markup', () => {
+		expect(toMetaDescription('Join us for Story Night , a gathering.')).toBe(
+			'Join us for Story Night, a gathering.'
+		);
+		const long = toMetaDescription('word '.repeat(60));
+		expect(long.length).toBeLessThanOrEqual(160);
+		expect(long).toMatch(/word…$/);
+	});
+
 	it('builds canonical and social URLs from the provided origin', () => {
 		const metadata = buildSeoMetadata({
 			origin: 'https://kb.example.com/',
@@ -84,6 +97,12 @@ describe('seo metadata helpers', () => {
 		expect(isIndexableBrowseRequest(new URL('https://kb.example.com/events'))).toBe(true);
 		expect(isIndexableBrowseRequest(new URL('https://kb.example.com/events?page=2'))).toBe(false);
 		expect(isIndexableBrowseRequest(new URL('https://kb.example.com/events?q=tribal'))).toBe(false);
+	});
+
+	it('keeps public staging pages out of search indexes', () => {
+		workerEnv.DEPLOYMENT_ENV = 'staging';
+		expect(getServerRobotsDirective('/')).toBe('noindex, nofollow');
+		expect(getServerRobotsDirective('/events')).toBe('noindex, nofollow');
 	});
 
 	it('returns the expected robots directives for page and server policies', () => {

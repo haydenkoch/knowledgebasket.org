@@ -12,10 +12,10 @@ import { error } from '@sveltejs/kit';
 export async function load({ params }) {
 	const venue = await getVenueBySlug(params.slug);
 	if (!venue) throw error(404, 'Venue not found');
-	const events = await getUpcomingEventsByVenueId(venue.id);
-	const organization = venue.organizationId
-		? await getOrganizationById(venue.organizationId)
-		: null;
+	const [events, organization] = await Promise.all([
+		getUpcomingEventsByVenueId(venue.id),
+		venue.organizationId ? getOrganizationById(venue.organizationId) : null
+	]);
 
 	const [funding, jobs, redpages, toolbox] = organization
 		? await Promise.all([

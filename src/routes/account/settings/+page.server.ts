@@ -18,6 +18,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	return {
 		email: user.email,
 		emailVerified: Boolean((user as { emailVerified?: boolean }).emailVerified),
+		// A link from an email-change message that has expired or was already used comes back
+		// here with an error; Google linking marks its own errors.
+		emailLinkFailed: url.searchParams.has('error') && !url.searchParams.has('google'),
 		googleEnabled: googleAuthEnabled,
 		googleConnected: Boolean(linkedGoogleAccount),
 		googleSuccess:
@@ -56,7 +59,9 @@ export const actions: Actions = {
 			return fail(400, { emailError: apiErrorMessage(err, 'Could not change email') });
 		}
 
-		return { emailSuccess: `Check ${newEmail} for a confirmation link.` };
+		return {
+			emailSuccess: 'Confirm the change in your current inbox, then verify your new address.'
+		};
 	},
 
 	changePassword: async ({ request }) => {

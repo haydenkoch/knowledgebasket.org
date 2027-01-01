@@ -27,6 +27,19 @@ export default defineConfig(
 				'error',
 				{ argsIgnorePattern: '^_', varsIgnorePattern: '^_' }
 			],
+			// The package root compiles every icon it has, which adds about 13 seconds to the first page
+			// of each dev server.
+			'no-restricted-imports': [
+				'error',
+				{
+					paths: [
+						{
+							name: '@lucide/svelte',
+							message: "Import one icon at a time, such as '@lucide/svelte/icons/x'."
+						}
+					]
+				}
+			],
 			// eslint-plugin-svelte currently crashes on empty-string HTML attributes while checking links.
 			'svelte/no-navigation-without-resolve': ['error', { ignoreGoto: true, ignoreLinks: true }]
 		}
@@ -34,8 +47,9 @@ export default defineConfig(
 	{
 		files: ['**/*.svelte', '**/*.svelte.ts', '**/*.svelte.js'],
 		languageOptions: {
+			// No type information here (`projectService`): only the store rule would use it, and it
+			// made linting take about eight times the CPU. `pnpm check` type-checks these files.
 			parserOptions: {
-				projectService: true,
 				extraFileExtensions: ['.svelte'],
 				parser: ts.parser,
 				svelteConfig

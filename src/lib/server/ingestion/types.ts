@@ -177,6 +177,7 @@ export interface AiExtractedFacts {
 	fieldSuggestions: ExtractedFieldSuggestion[];
 	conflicts: ExtractedFieldConflict[];
 	notes: string[];
+	provider?: string | null;
 	model?: string | null;
 }
 
@@ -197,6 +198,7 @@ export type DetailEnrichmentField =
 	| 'description'
 	| 'image_url'
 	| 'organization_name'
+	| 'deadline'
 	| 'start_date'
 	| 'location_name'
 	| 'location_address'
@@ -204,7 +206,9 @@ export type DetailEnrichmentField =
 	| 'location_state'
 	| 'location_zip'
 	| 'cost'
-	| 'registration_url';
+	| 'registration_url'
+	| 'salary_description'
+	| 'job_type';
 
 export type DetailEnrichmentSelector =
 	| string
@@ -212,6 +216,10 @@ export type DetailEnrichmentSelector =
 			selector: string;
 			extract?: 'text' | 'html' | 'href' | 'src' | 'attribute';
 			attribute?: string;
+			/** Keeps only the first capture group of this pattern, matched on the element's text. */
+			pattern?: string;
+			/** Parts inside the element that are not listing text. */
+			remove?: string;
 	  };
 
 export type DetailEnrichmentConfig = {
@@ -219,12 +227,16 @@ export type DetailEnrichmentConfig = {
 	fetchFrom?: 'sourceItemUrl' | 'normalizedUrl';
 	selectors?: Partial<Record<DetailEnrichmentField, DetailEnrichmentSelector>>;
 	preferPageFields?: DetailEnrichmentField[];
+	/** Fills fields from the selectors alone: no page metadata, whole-page guesses, images or links. */
+	selectorsOnly?: boolean;
 };
 
 export interface ParsedItem {
 	fields: Record<string, unknown>;
 	sourceItemId: string | null;
 	sourceItemUrl: string | null;
+	/** sourceItemId is the item's position (a CSV row number), not a stable id. */
+	positionalId?: boolean;
 }
 
 export interface ParseError {
@@ -277,6 +289,8 @@ export interface NormalizedEvent extends NormalizedRecordBase {
 	end_date: string | null;
 	start_time: string | null;
 	end_time: string | null;
+	/** start_date and end_date are calendar days at UTC midnight; end_date is the last day. */
+	is_all_day?: boolean;
 	timezone: string | null;
 	location_name: string | null;
 	location_address: string | null;
@@ -295,7 +309,8 @@ export interface NormalizedEvent extends NormalizedRecordBase {
 
 export interface NormalizedFunding extends NormalizedRecordBase {
 	coil: 'funding';
-	funding_type: 'grant' | 'fellowship' | 'scholarship' | 'loan' | 'award' | 'other';
+	/** Null when the source states its items' types and this one names none. */
+	funding_type: 'grant' | 'fellowship' | 'scholarship' | 'loan' | 'award' | 'other' | null;
 	amount_min: number | null;
 	amount_max: number | null;
 	amount_description: string | null;
@@ -312,7 +327,15 @@ export interface NormalizedFunding extends NormalizedRecordBase {
 
 export interface NormalizedJob extends NormalizedRecordBase {
 	coil: 'jobs';
-	job_type: 'full_time' | 'part_time' | 'contract' | 'internship' | 'fellowship' | 'temporary';
+	/** Null when the source does not say. */
+	job_type:
+		| 'full_time'
+		| 'part_time'
+		| 'contract'
+		| 'internship'
+		| 'fellowship'
+		| 'temporary'
+		| null;
 	salary_min: number | null;
 	salary_max: number | null;
 	salary_period: 'hourly' | 'annual' | 'monthly' | null;
@@ -329,20 +352,23 @@ export interface NormalizedJob extends NormalizedRecordBase {
 	contact_email: string | null;
 }
 
+export const ORGANIZATION_TYPES = [
+	'tribal_government',
+	'nonprofit',
+	'business',
+	'health_facility',
+	'education',
+	'housing_authority',
+	'legal_aid',
+	'cultural_institution',
+	'media',
+	'cdfi',
+	'other'
+] as const;
+
 export interface NormalizedRedPagesEntry extends NormalizedRecordBase {
 	coil: 'red_pages';
-	organization_type:
-		| 'tribal_government'
-		| 'nonprofit'
-		| 'business'
-		| 'health_facility'
-		| 'education'
-		| 'housing_authority'
-		| 'legal_aid'
-		| 'cultural_institution'
-		| 'media'
-		| 'cdfi'
-		| 'other';
+	organization_type: (typeof ORGANIZATION_TYPES)[number];
 	address: string | null;
 	city: string | null;
 	state: string | null;
@@ -355,20 +381,23 @@ export interface NormalizedRedPagesEntry extends NormalizedRecordBase {
 	year_established: number | null;
 }
 
+export const RESOURCE_TYPES = [
+	'toolkit',
+	'guide',
+	'report',
+	'data_portal',
+	'training',
+	'webinar',
+	'template',
+	'directory',
+	'video',
+	'podcast',
+	'other'
+] as const;
+
 export interface NormalizedToolboxItem extends NormalizedRecordBase {
 	coil: 'toolbox';
-	resource_type:
-		| 'toolkit'
-		| 'guide'
-		| 'report'
-		| 'data_portal'
-		| 'training'
-		| 'webinar'
-		| 'template'
-		| 'directory'
-		| 'video'
-		| 'podcast'
-		| 'other';
+	resource_type: (typeof RESOURCE_TYPES)[number];
 	format: 'pdf' | 'html' | 'video' | 'interactive' | 'downloadable' | 'other';
 	topics: string[];
 	publisher: string | null;
@@ -409,6 +438,19 @@ export interface DedupeCheckResult {
 	result: DedupeResult;
 	match: DedupeMatch | null;
 	strategyUsed: DedupeStrategy | null;
+	/**
+	 * Set when this source already published the item. `contentHash` is the
+	 * version it published; null for links made before change detection.
+	 */
+	sourceLink?: { id: string; contentHash: string | null } | null;
+}
+
+export interface SourceLinkMatch {
+	linkId: string;
+	contentHash: string | null;
+	canonicalRecordId: string;
+	canonicalTitle: string | null;
+	publishedRecordId: string | null;
 }
 
 export interface DedupeLookup {
@@ -417,6 +459,11 @@ export interface DedupeLookup {
 	byUrl(coil: Coil, url: string): Promise<DedupeMatch | null>;
 	byExternalId(sourceId: string, externalId: string): Promise<DedupeMatch | null>;
 	byTitleSimilarity(coil: Coil, title: string, threshold?: number): Promise<DedupeMatch | null>;
+	/** The item this source already published under the same source item id. */
+	bySourceLink?(
+		sourceId: string,
+		identity: { sourceItemId: string | null; sourceItemUrl: string | null }
+	): Promise<SourceLinkMatch | null>;
 }
 
 export interface PreviewCandidate {
@@ -425,7 +472,14 @@ export interface PreviewCandidate {
 	normalizedData: NormalizedRecord;
 	sourceItemId: string | null;
 	sourceItemUrl: string | null;
+	positionalId?: boolean;
 	contentFingerprint: string;
+	/** Fingerprint before AI enrichment; see importedCandidates.sourceContentHash. */
+	sourceContentHash: string;
+	/** sourceContentHash as earlier imports may have written it for the same listing. */
+	legacyContentHashes?: string[];
+	/** sourceContentHash from the list's values alone, before the listing's own page was read. */
+	listedContentHashes?: string[];
 	compositeKeyRaw: string;
 	compositeKeyHash: string;
 	dedupe: DedupeCheckResult;
@@ -476,6 +530,12 @@ export interface IngestionExecutionOptions {
 	triggerRunId?: string | null;
 	triggeredBy?: string | null;
 	enableAutoApprove?: boolean;
+	/**
+	 * Throws when the caller's source lock has been lost. Checked before the
+	 * pipeline starts writing, so a run that lost exclusivity during a slow
+	 * fetch stops instead of racing another runner.
+	 */
+	assertLockHeld?: () => Promise<void>;
 }
 
 export interface SchedulerSourceRunResult {
@@ -500,6 +560,12 @@ export interface SchedulerRunResult {
 	totalFailed: number;
 	totalCandidatesCreated: number;
 	totalAutoApproved: number;
+	/** True when another runner held the run-due lock, so nothing ran. */
+	lockRefused?: boolean;
+	/** Due sources left for the next run because the time budget ran out. */
+	deferredForBudget?: number;
+	/** Runs left in `running` by a crashed process that this run marked failed. */
+	staleRunsClosed?: number;
 	results: SchedulerSourceRunResult[];
 }
 

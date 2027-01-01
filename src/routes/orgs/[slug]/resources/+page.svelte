@@ -4,6 +4,7 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
+	import { statusLabel } from '$lib/admin/labels';
 
 	let { data, form } = $props();
 </script>
@@ -38,24 +39,13 @@
 				</Field.Field>
 				<Field.Field>
 					<Field.Label for="externalUrl">External URL</Field.Label>
-					<Field.Content><Input id="externalUrl" name="externalUrl" type="url" /></Field.Content>
+					<Field.Content
+						><Input id="externalUrl" name="externalUrl" required type="url" /></Field.Content
+					>
 				</Field.Field>
-				<Field.Field>
-					<Field.Label for="contentMode">Content mode</Field.Label>
-					<Field.Content>
-						<select
-							id="contentMode"
-							name="contentMode"
-							class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-						>
-							<option value="link">External link</option>
-							<option value="hosted">Hosted article</option>
-							<option value="file">File</option>
-						</select>
-					</Field.Content>
-				</Field.Field>
+
 				{#if form?.error}
-					<p class="text-sm text-destructive">{form.error}</p>
+					<p class="text-sm text-destructive" role="alert">{form.error}</p>
 				{/if}
 				<Button type="submit">Submit resource for review</Button>
 			</form>
@@ -66,14 +56,16 @@
 		<Card.Header>
 			<Card.Title>Organization resources</Card.Title>
 		</Card.Header>
-		<Card.Content class="space-y-3">
+		<Card.Content class="divide-y divide-border">
 			{#if data.resources.length === 0}
 				<p class="text-sm text-muted-foreground">No organization-linked resources yet.</p>
 			{:else}
-				{#each data.resources as resource}
-					<div class="rounded-xl border border-border/70 p-4">
+				{#each data.resources as resource (resource.id)}
+					<div class="py-3 first:pt-0 last:pb-0">
 						<p class="font-medium">{resource.title}</p>
-						<p class="text-sm text-muted-foreground">Status: {resource.status ?? 'draft'}</p>
+						<p class="text-sm text-muted-foreground">
+							{statusLabel[resource.status ?? 'draft'] ?? resource.status}
+						</p>
 					</div>
 				{/each}
 			{/if}

@@ -1,8 +1,12 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
 import { fail } from '@sveltejs/kit';
+import { isAbsoluteHttpUrl } from '$lib/config/public-assets';
 import type { Actions } from './$types';
 import { createFunding } from '$lib/server/funding';
 import { RATE_LIMIT_POLICIES, consumeRateLimit } from '$lib/server/rate-limit';
 import { buildSubmissionAdminNotes, parseDateInput } from '$lib/server/submission-notes';
+
+export const load = async () => ({ choices: listingChoices('funding', await getAllOptions()) });
 
 type FundingSubmitDeps = {
 	createFunding: (data: Parameters<typeof createFunding>[0]) => Promise<unknown>;
@@ -16,12 +20,6 @@ export function _createFundingSubmitActions(deps: FundingSubmitDeps = { createFu
 				RATE_LIMIT_POLICIES.publicSubmit,
 				'/funding/submit'
 			);
-			if (!rateLimit.allowed) {
-				return fail(429, {
-					error: `Too many submissions. Please wait ${rateLimit.retryAfterSeconds} seconds and try again.`
-				});
-			}
-
 			const { request, locals } = event;
 			const formData = await request.formData();
 			const opportunity_name = formData.get('opportunity_name')?.toString().trim() ?? '';
@@ -54,10 +52,34 @@ export function _createFundingSubmitActions(deps: FundingSubmitDeps = { createFu
 				email
 			};
 
+			if (!rateLimit.allowed) {
+				return fail(429, {
+					error: `Too many submissions. Please wait ${rateLimit.retryAfterSeconds} seconds and try again.`,
+					values
+				});
+			}
+
+			// The form was opened signed in but the session has since ended. Saving
+			// now would detach the submission from the account that wrote it.
+			if (formData.get('signed_in') && !locals.user) {
+				return fail(401, {
+					error:
+						'You were signed out before this was sent, so it has not been submitted. Sign in again in another tab, then press Submit. Nothing you typed has been lost.',
+					values
+				});
+			}
+
 			if (!opportunity_name || !funder || !status || !description || !contact_name || !email) {
 				return fail(400, {
 					error:
 						'Please fill in all required fields: Opportunity name, Funder, Status, Description, Your name, and Your email.',
+					values
+				});
+			}
+
+			if (apply_url && !isAbsoluteHttpUrl(apply_url)) {
+				return fail(400, {
+					error: 'Apply URL must be a full link starting with http:// or https://.',
 					values
 				});
 			}

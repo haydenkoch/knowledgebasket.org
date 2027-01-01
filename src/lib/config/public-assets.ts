@@ -7,7 +7,6 @@ import {
 } from './public-assets-core';
 
 export const DEFAULT_LOGO_OBJECT_KEY = 'system/logo.png';
-export const LANDSCAPE_OBJECT_PREFIX = 'placeholders/landscapes';
 
 export { buildPublicAssetUrlFromBase, normalizePublicAssetBaseUrl };
 

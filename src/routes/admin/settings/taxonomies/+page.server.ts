@@ -1,113 +1,41 @@
+import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import {
+	optionLabels,
 	getTags,
 	getAllOptions,
 	createTag,
-	updateTag,
 	deleteTag,
 	createOption,
-	updateOption,
 	deleteOption
 } from '$lib/server/taxonomy';
-import {
-	geographyOptions,
-	eventTypeTags,
-	eventAudienceOptions,
-	eventCostOptions
-} from '$lib/data/formSchema';
-import { db } from '$lib/server/db';
-import { taxonomyTags, taxonomyOptions } from '$lib/server/db/schema';
+import { siteAdminActions, siteAdminLoad } from '$lib/server/access-control';
+export const load: PageServerLoad = siteAdminLoad(async () => {
+	const [tags, options] = await Promise.all([getTags(), getAllOptions()]);
+	return { tags, options, optionLabels };
+});
 
-export const load: PageServerLoad = async () => {
-	const tags = await getTags();
-	const options = await getAllOptions();
+function invalidChoice(value?: string, key?: string) {
+	if (key && ['region', 'audience', 'cost', 'job_sector'].includes(key)) return false;
+	return value && /[,\r\n]/.test(value);
+}
 
-	// Seed from formSchema if empty (one-time)
-	const tagCount = tags.length;
-	const optionCount = options.length;
-	if (tagCount === 0 || optionCount === 0) {
-		// Seed tags from event types
-		if (tagCount === 0) {
-			for (let i = 0; i < eventTypeTags.length; i++) {
-				const label = eventTypeTags[i];
-				const base =
-					label
-						.toLowerCase()
-						.replace(/[^a-z0-9]+/g, '-')
-						.replace(/^-|-$/g, '') || 'tag';
-				await db.insert(taxonomyTags).values({
-					slug: `${base}-${i}`,
-					label,
-					group: 'event_type',
-					sortOrder: i
-				});
-			}
-		}
-		// Seed options: region, audience, cost
-		if (optionCount === 0) {
-			const regionValues = geographyOptions.filter((o) => o.value !== '');
-			for (let i = 0; i < regionValues.length; i++) {
-				await db.insert(taxonomyOptions).values({
-					key: 'region',
-					value: regionValues[i].value,
-					label: regionValues[i].label,
-					sortOrder: i
-				});
-			}
-			for (let i = 0; i < eventAudienceOptions.length; i++) {
-				const o = eventAudienceOptions[i];
-				if (o.value)
-					await db.insert(taxonomyOptions).values({
-						key: 'audience',
-						value: o.value,
-						label: o.label,
-						sortOrder: i
-					});
-			}
-			for (let i = 0; i < eventCostOptions.length; i++) {
-				const o = eventCostOptions[i];
-				if (o.value)
-					await db.insert(taxonomyOptions).values({
-						key: 'cost',
-						value: o.value,
-						label: o.label,
-						sortOrder: i
-					});
-			}
-		}
-		// Reload after seed
-		return {
-			tags: await getTags(),
-			options: await getAllOptions()
-		};
-	}
-
-	return { tags, options };
-};
-
-export const actions: Actions = {
+export const actions: Actions = siteAdminActions({
 	// Tags
 	createTag: async ({ request }) => {
 		const form = await request.formData();
 		const label = (form.get('label') as string)?.trim();
 		const group = (form.get('group') as string) || 'event_type';
-		if (!label) return { success: false, error: 'Label required' };
+		if (!label) return fail(400, { error: 'Enter an event type.' });
+		if (invalidChoice(label) || label?.includes('/'))
+			return fail(400, { error: 'Enter one event type without commas or slashes.' });
 		await createTag({ label, group, sortOrder: 0 });
-		return { success: true };
-	},
-	updateTag: async ({ request }) => {
-		const form = await request.formData();
-		const id = form.get('id') as string;
-		const label = (form.get('label') as string)?.trim();
-		const group = (form.get('group') as string)?.trim();
-		if (!id) return { success: false, error: 'ID required' };
-		await updateTag(id, { label: label || undefined, group: group || undefined });
 		return { success: true };
 	},
 	deleteTag: async ({ request }) => {
 		const form = await request.formData();
 		const id = form.get('id') as string;
-		if (!id) return { success: false, error: 'ID required' };
+		if (!id) return fail(400, { error: 'Choose what to change.' });
 		await deleteTag(id);
 		return { success: true };
 	},
@@ -117,24 +45,18 @@ export const actions: Actions = {
 		const key = (form.get('key') as string)?.trim();
 		const value = (form.get('value') as string)?.trim();
 		const label = (form.get('label') as string)?.trim() || value;
-		if (!key || !value) return { success: false, error: 'Key and value required' };
+		if (!key || !value) return fail(400, { error: 'Choose a field and enter a choice.' });
+		if (!Object.hasOwn(optionLabels, key))
+			return fail(400, { error: 'Choose a field from the list.' });
+		if (invalidChoice(value, key)) return fail(400, { error: 'Enter one choice without commas.' });
 		await createOption({ key, value, label, sortOrder: 0 });
-		return { success: true };
-	},
-	updateOption: async ({ request }) => {
-		const form = await request.formData();
-		const id = form.get('id') as string;
-		const value = (form.get('value') as string)?.trim();
-		const label = (form.get('label') as string)?.trim();
-		if (!id) return { success: false, error: 'ID required' };
-		await updateOption(id, { value: value || undefined, label: label || undefined });
 		return { success: true };
 	},
 	deleteOption: async ({ request }) => {
 		const form = await request.formData();
 		const id = form.get('id') as string;
-		if (!id) return { success: false, error: 'ID required' };
+		if (!id) return fail(400, { error: 'Choose what to change.' });
 		await deleteOption(id);
 		return { success: true };
 	}
-};
+});

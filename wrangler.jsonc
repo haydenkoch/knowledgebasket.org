@@ -1,0 +1,47 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "knowledgebasket",
+	"main": ".svelte-kit/cloudflare/_worker.js",
+	"compatibility_date": "2026-12-12",
+	"compatibility_flags": ["nodejs_compat"],
+	"workers_dev": false,
+	"preview_urls": false,
+	"keep_vars": true,
+	"ratelimits": [
+		{ "name": "AUTH_LIMIT", "namespace_id": "712601", "simple": { "limit": 20, "period": 60 } }
+	],
+	"minify": true,
+	"placement": { "mode": "smart" },
+	"assets": { "directory": ".svelte-kit/cloudflare", "binding": "ASSETS" },
+	"r2_buckets": [{ "binding": "UPLOADS", "bucket_name": "knowledgebasket-uploads" }],
+	"services": [{ "binding": "INGESTION", "service": "knowledgebasket-ingestion" }],
+	"send_email": [{ "name": "EMAIL" }],
+	// Request URLs carry reset, invite and calendar-feed tokens in the path: no invocation
+	// logs (URL and headers per request), no query strings, and no traces, because
+	// traces record the path and cannot skip routes or scrub part of it.
+	"observability": {
+		"enabled": true,
+		"redact_query_string": true,
+		"logs": { "enabled": true, "invocation_logs": false },
+		"traces": { "enabled": false }
+	},
+	"env": {
+		"staging": {
+			"name": "knowledgebasket-staging",
+			"workers_dev": true,
+			"preview_urls": false,
+			"vars": {
+				"DEPLOYMENT_ENV": "staging",
+				"ORIGIN": "https://knowledgebasket-staging.ourindigenousfutures.workers.dev",
+				"PUBLIC_ASSET_BASE_URL": "https://knowledgebasket-staging.ourindigenousfutures.workers.dev/uploads",
+				"EMAIL_FROM": "noreply@staging.invalid"
+			},
+			"ratelimits": [
+				{ "name": "AUTH_LIMIT", "namespace_id": "712602", "simple": { "limit": 20, "period": 60 } }
+			],
+			"r2_buckets": [{ "binding": "UPLOADS", "bucket_name": "knowledgebasket-uploads-staging" }],
+			"services": [{ "binding": "INGESTION", "service": "knowledgebasket-ingestion-staging" }],
+			"send_email": []
+		}
+	}
+}

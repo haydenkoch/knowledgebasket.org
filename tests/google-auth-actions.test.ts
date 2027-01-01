@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { APIError } from 'better-auth/api';
 
 const authMocks = vi.hoisted(() => ({
 	signInSocial: vi.fn(),
@@ -153,5 +154,49 @@ describe('google auth actions', () => {
 			},
 			headers: request.headers
 		});
+	});
+
+	it('says the email is not verified and offers the resend page', async () => {
+		authMocks.signInEmail.mockRejectedValue(
+			new APIError('FORBIDDEN', { code: 'EMAIL_NOT_VERIFIED', message: 'Email not verified' })
+		);
+		const formData = new FormData();
+		formData.set('email', 'new@example.com');
+		formData.set('password', 'correct-password');
+
+		const result = await loginModule.actions.signIn({
+			request: makeRequest('/auth/login', formData),
+			url: new URL('http://localhost/auth/login')
+		} as never);
+
+		expect(result).toMatchObject({
+			status: 400,
+			data: { unverified: true, email: 'new@example.com' }
+		});
+	});
+
+	it('says a confirmation link failed instead of calling the email verified', async () => {
+		const load = async (query: string) =>
+			(await loginModule.load({
+				locals: {},
+				url: new URL(`http://localhost/auth/login?message=verified${query}`)
+			} as never)) as { message: string | null };
+
+		expect((await load('')).message).toBe('verified');
+		expect((await load('&error=TOKEN_EXPIRED')).message).toBe('link-failed');
+	});
+
+	it('says an email-change link failed, but leaves Google errors to Google', async () => {
+		const load = async (query: string) =>
+			(await settingsModule.load({
+				locals: { user: { id: 'user-1', email: 'a@example.com' } },
+				url: new URL(`http://localhost/account/settings${query}`)
+			} as never)) as { emailLinkFailed: boolean; googleError: string | null };
+
+		expect((await load('')).emailLinkFailed).toBe(false);
+		expect((await load('?error=INVALID_TOKEN')).emailLinkFailed).toBe(true);
+		const google = await load('?google=error&error=access_denied');
+		expect(google.emailLinkFailed).toBe(false);
+		expect(google.googleError).toBeTruthy();
 	});
 });

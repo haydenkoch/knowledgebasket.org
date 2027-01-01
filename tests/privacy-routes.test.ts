@@ -151,6 +151,34 @@ describe('account privacy route behavior', () => {
 		);
 		expect(deleteUserAccount).not.toHaveBeenCalled();
 	});
+
+	it('clears the plain and __Secure- session cookies after deleting the account', async () => {
+		const deleteUserAccount = vi.fn(async () => undefined);
+		const actions = _createPrivacyActions({
+			getPrivacyDashboard: vi.fn(),
+			createContentPrivacyRequest: vi.fn(),
+			deleteUserAccount: deleteUserAccount as never,
+			getPrivacyRequestsSchemaHealth: vi.fn(async () => healthySchema),
+			getAccountLifecycleSchemaHealth: vi.fn(async () => healthySchema)
+		});
+		const form = new FormData();
+		form.set('confirmation', 'DELETE');
+		const deleteCookie = vi.fn();
+
+		await expect(
+			actions.deleteAccount({
+				request: makeRequest(form),
+				locals: { user: { id: 'user-1' } },
+				cookies: { delete: deleteCookie }
+			} as never)
+		).rejects.toMatchObject({ status: 303 });
+
+		expect(deleteUserAccount).toHaveBeenCalledWith('user-1');
+		const names = deleteCookie.mock.calls.map((call) => call[0]);
+		expect(names).toEqual(
+			expect.arrayContaining(['better-auth.session_token', '__Secure-better-auth.session_token'])
+		);
+	});
 });
 
 describe('privacy export handler', () => {
@@ -169,7 +197,13 @@ describe('privacy export handler', () => {
 				jobs: [],
 				redPages: [],
 				toolbox: []
-			}
+			},
+			savedItems: [],
+			followedOrganizations: [],
+			jobInterests: [],
+			organizationMemberships: [],
+			notifications: [],
+			notificationPreferences: null
 		} satisfies Awaited<ReturnType<typeof exportUserPrivacyBundle>>;
 		const exportUserPrivacyBundleMock = vi.fn(async () => bundle);
 		const handler = _createPrivacyExportHandler({

@@ -1,81 +1,44 @@
 <script lang="ts">
-	import { browser } from '$app/environment';
-	import { onMount } from 'svelte';
-	import type { Snippet } from 'svelte';
-	import * as Card from '$lib/components/ui/card/index.js';
-	import * as Collapsible from '$lib/components/ui/collapsible/index.js';
-	import { ChevronDown } from '@lucide/svelte';
-
-	interface Props {
-		storageKey: string;
-		title: string;
-		description?: string;
-		defaultOpen?: boolean;
-		forceOpen?: boolean;
-		summary?: string | null;
-		children: Snippet;
-	}
-
+	import { getContext, onMount, type Snippet } from 'svelte';
+	import Disclosure from '$lib/components/organisms/admin/Disclosure.svelte';
+	import { sectionHint, type EditorField } from './editor-support';
 	let {
 		storageKey,
 		title,
-		description = '',
-		defaultOpen = false,
-		forceOpen = false,
-		summary = null,
+		summary = true,
 		children
-	}: Props = $props();
-
-	const initialOpen = () => forceOpen || defaultOpen;
-	let open = $state(initialOpen());
-	const persistedKey = $derived(`admin-editor-section:${storageKey}`);
-
+	}: {
+		storageKey: string;
+		title: string;
+		/** Say what is filled in beside the title. */
+		summary?: boolean;
+		children: Snippet;
+	} = $props();
+	const fields = getContext<() => Map<string, EditorField>>('editor-fields');
+	let root: HTMLDivElement;
+	let open = $state(false);
+	const hint = $derived.by(() => {
+		const all = summary && !open && fields();
+		if (!all || !all.size) return;
+		const names = [...root.querySelectorAll('[name]')].map((field) => field.getAttribute('name'));
+		return sectionHint(
+			title,
+			[...new Set(names)].flatMap((name) => all.get(name ?? '') ?? [])
+		);
+	});
+	const key = $derived('admin-editor-section:' + storageKey);
+	let ready = $state(false);
 	onMount(() => {
-		if (!browser) return;
-		const persisted = window.localStorage.getItem(persistedKey);
-		if (persisted != null) {
-			open = persisted === '1';
-		}
-		if (forceOpen) open = true;
+		open = localStorage.getItem(key) === '1';
+		ready = true;
 	});
-
 	$effect(() => {
-		if (forceOpen) open = true;
-	});
-
-	$effect(() => {
-		if (!browser) return;
-		window.localStorage.setItem(persistedKey, open ? '1' : '0');
+		if (ready) localStorage.setItem(key, open ? '1' : '0');
 	});
 </script>
 
-<Card.Root class="overflow-hidden">
-	<Collapsible.Root bind:open>
-		<Card.Header class="gap-3">
-			<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-				<div>
-					<Card.Title>{title}</Card.Title>
-					{#if description}
-						<Card.Description>{description}</Card.Description>
-					{/if}
-				</div>
-				<div class="flex items-center gap-3">
-					{#if summary}
-						<p class="text-xs text-[var(--mid)]">{summary}</p>
-					{/if}
-					<Collapsible.Trigger
-						class="inline-flex items-center gap-2 rounded-full border border-[color:var(--rule)] px-3 py-1.5 text-xs font-semibold text-[var(--dark)]"
-					>
-						{open ? 'Collapse' : 'Expand'}
-						<ChevronDown class={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
-					</Collapsible.Trigger>
-				</div>
-			</div>
-		</Card.Header>
-		<Collapsible.Content>
-			<Card.Content>
-				{@render children()}
-			</Card.Content>
-		</Collapsible.Content>
-	</Collapsible.Root>
-</Card.Root>
+<div bind:this={root} class="border-t border-border py-1">
+	<Disclosure {title} {hint} bind:open
+		><div class="grid min-w-0 gap-3 pt-1">{@render children()}</div></Disclosure
+	>
+</div>

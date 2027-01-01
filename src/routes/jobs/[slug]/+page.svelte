@@ -11,10 +11,10 @@
 	import { resolveAbsoluteUrl } from '$lib/config/public-assets';
 	import type { JobItem } from '$lib/data/kb';
 	import { resolveSeoSocialImage } from '$lib/seo/images';
-	import { buildOgImagePath } from '$lib/seo/metadata';
+	import { buildOgImagePath, toMetaDescription } from '$lib/seo/metadata';
+	import { buildJobPostingJsonLd } from '$lib/seo/structured-data';
 	import { formatDisplayValue } from '$lib/utils/display.js';
-	import { stripHtml } from '$lib/utils/format';
-	import MapPinIcon from '@lucide/svelte/icons/map-pin';
+	import { jobPay, stripHtml } from '$lib/utils/format';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import CoilDetailActionRail from '$lib/components/organisms/CoilDetailActionRail.svelte';
@@ -26,6 +26,7 @@
 	let { data } = $props();
 	let item = $derived(data.item as JobItem | null);
 	const origin = $derived((data.seoOrigin ?? data.origin ?? '') as string);
+	const hasMap = $derived(item?.lat != null && item?.lng != null);
 	const isBookmarked = $derived(Boolean(data.isBookmarked));
 	const logoUrl = $derived(
 		resolveAbsoluteUrl(item?.imageUrl, {
@@ -51,7 +52,7 @@
 	const metaDescription = $derived(
 		item
 			? item.description
-				? stripHtml(String(item.description)).slice(0, 160)
+				? toMetaDescription(stripHtml(String(item.description)))
 				: `${item.title}${item.employerName ? ` at ${item.employerName}` : ''}${item.location ? `. ${item.location}` : ''}.`
 			: ''
 	);
@@ -93,16 +94,7 @@
 				]
 	);
 
-	const compensationLabel = $derived(() => {
-		if (!item) return null;
-		if (item.compensationDescription) return item.compensationDescription;
-		if (item.compensationMin != null && item.compensationMax != null) {
-			return `$${item.compensationMin.toLocaleString()} – $${item.compensationMax.toLocaleString()}`;
-		}
-		if (item.compensationMin != null) return `From $${item.compensationMin.toLocaleString()}`;
-		if (item.compensationMax != null) return `Up to $${item.compensationMax.toLocaleString()}`;
-		return null;
-	});
+	const compensationLabel = $derived(item ? jobPay(item) : null);
 
 	const workArrangementLabel = $derived(
 		item?.workArrangement
@@ -136,32 +128,19 @@
 
 	const isClosed = $derived(item?.status === 'closed');
 	// Only live listings belong in search engines; closed jobs and previews stay out.
-	const isIndexable = $derived(Boolean(item) && (item?.status ?? 'published') === 'published');
+	const isIndexable = $derived(
+		Boolean(item) && (item?.status ?? 'published') === 'published' && !item?.unlisted
+	);
 
 	const jsonLd = $derived.by(() => {
 		if (!item || !isIndexable) return null;
-		return {
-			'@context': 'https://schema.org',
-			'@type': 'JobPosting',
-			title: item.title,
-			description: metaDescription,
-			hiringOrganization: item.employerName
-				? {
-						'@type': 'Organization',
-						name: item.employerName,
-						...(logoUrl ? { logo: logoUrl } : {})
-					}
-				: undefined,
-			jobLocation: item.location ? { '@type': 'Place', address: item.location } : undefined,
-			employmentType: item.jobType?.toUpperCase().replace(/\s+/g, '_') ?? undefined,
-			datePosted: item.publishedAt ?? undefined,
-			validThrough: item.applicationDeadline ?? undefined,
+		return buildJobPostingJsonLd({
+			job: item,
 			url: canonicalUrl,
-			...(coverImageUrl ? { image: coverImageUrl } : {}),
-			...(item.applyUrl
-				? { applicationContact: { '@type': 'ContactPoint', url: item.applyUrl } }
-				: {})
-		};
+			description: item.description ? stripHtml(String(item.description)) : metaDescription,
+			logo: logoUrl,
+			image: coverImageUrl
+		});
 	});
 	let lastTrackedSlug = $state('');
 
@@ -195,7 +174,7 @@
 	<div class="mx-auto max-w-3xl px-4 py-12 sm:px-6">
 		<p class="text-[var(--muted-foreground)]">This listing is no longer available.</p>
 		<Button variant="outline" href="/jobs" class="mt-4"
-			><ArrowLeft class="inline h-4 w-4" /> Back to Job Board</Button
+			><ArrowLeft class="size-4" /> Back to jobs</Button
 		>
 	</div>
 {:else}
@@ -210,7 +189,7 @@
 	>
 		{#snippet badges()}
 			{#if item.indigenousPriority}
-				<span class="kb-coil-tag kb-coil-tag--accent">Indigenous Priority</span>
+				<span class="kb-coil-tag kb-coil-tag--accent">Indigenous priority</span>
 			{/if}
 			{#if jobTypeLabel}
 				<span class="kb-coil-tag">{jobTypeLabel}</span>
@@ -229,15 +208,12 @@
 		{/snippet}
 		{#snippet extras()}
 			{#if item.location}
-				<span class="kb-job-hero-location">
-					<MapPinIcon class="size-[14px] shrink-0" />
-					{item.location}
-				</span>
+				<span>{item.location}</span>
 			{/if}
 		{/snippet}
 	</CoilDetailHero>
 
-	<div class="kb-job-wrap">
+	<div class="kb-detail-wrap">
 		{#if isClosed}
 			<ListingClosedNotice
 				noun="job"
@@ -254,11 +230,12 @@
 			contentSlug={item.slug}
 			saveLabel="job"
 			accent="var(--forest)"
-			hasLogoOverhang
 		>
 			{#snippet meta()}
 				{#if applicationDeadlineLabel && !isClosed}
-					<span class="kb-job-meta-deadline">Apply by · {applicationDeadlineLabel}</span>
+					<strong>Apply by {applicationDeadlineLabel}</strong>
+				{:else if item.openUntilFilled && !isClosed}
+					<strong>Open until filled</strong>
 				{/if}
 			{/snippet}
 			{#snippet actions()}
@@ -288,12 +265,12 @@
 						<Button type="submit" size="sm" variant={item.userInterested ? 'outline' : 'secondary'}>
 							{item.userInterested ? 'Interested' : "I'm interested"}
 							{#if item.interestCount}
-								<span class="ml-1 text-xs opacity-80">({item.interestCount})</span>
+								({item.interestCount})
 							{/if}
 						</Button>
 					</form>
 				{:else}
-					<Button href={loginHref} size="sm" variant="outline">Sign in for interest alerts</Button>
+					<Button href={loginHref} size="sm" variant="outline">Sign in to mark interest</Button>
 				{/if}
 			{/snippet}
 			{#snippet primary()}
@@ -318,48 +295,40 @@
 			{/snippet}
 		</CoilDetailActionRail>
 
-		<div class="kb-job-grid">
+		<div class="kb-detail-grid">
 			<!-- Main content -->
 			<div class="min-w-0">
 				{#if item.description}
-					<section class="kb-job-section">
-						<h2 class="kb-job-section-title">Position overview</h2>
-						<div
-							class="prose prose-sm text-[var(--muted-foreground)] [&_a]:text-[var(--teal)] [&_a]:no-underline [&_a:hover]:underline"
-						>
+					<section class="kb-detail-section">
+						<h2 class="kb-detail-heading">Position overview</h2>
+						<div class="prose">
 							{@html item.description}
 						</div>
 					</section>
 				{/if}
 
 				{#if item.qualifications}
-					<section class="kb-job-section">
-						<h2 class="kb-job-section-title">Qualifications</h2>
-						<div
-							class="prose prose-sm text-[var(--muted-foreground)] [&_a]:text-[var(--teal)] [&_a]:no-underline [&_a:hover]:underline"
-						>
+					<section class="kb-detail-section">
+						<h2 class="kb-detail-heading">Qualifications</h2>
+						<div class="prose">
 							{@html item.qualifications}
 						</div>
 					</section>
 				{/if}
 
 				{#if item.applicationInstructions}
-					<section class="kb-job-section">
-						<h2 class="kb-job-section-title">How to apply</h2>
-						<div
-							class="prose prose-sm text-[var(--muted-foreground)] [&_a]:text-[var(--teal)] [&_a]:no-underline [&_a:hover]:underline"
-						>
+					<section class="kb-detail-section">
+						<h2 class="kb-detail-heading">How to apply</h2>
+						<div class="prose">
 							{@html item.applicationInstructions}
 						</div>
 					</section>
 				{/if}
 
 				{#if item.benefits}
-					<section class="kb-job-section">
-						<h2 class="kb-job-section-title">Benefits</h2>
-						<div
-							class="prose prose-sm text-[var(--muted-foreground)] [&_a]:text-[var(--teal)] [&_a]:no-underline [&_a:hover]:underline"
-						>
+					<section class="kb-detail-section">
+						<h2 class="kb-detail-heading">Benefits</h2>
+						<div class="prose">
 							{@html item.benefits}
 						</div>
 					</section>
@@ -367,8 +336,83 @@
 			</div>
 
 			<!-- Sidebar -->
-			<aside class="flex flex-col gap-4">
-				{#if item.lat != null && item.lng != null}
+			<aside class="kb-detail-aside">
+				<div class="kb-detail-panel">
+					<h2>Details</h2>
+					<dl>
+						{#if item.interestCount}
+							<div>
+								<dt>Interest</dt>
+								<dd>
+									{item.interestCount}
+									{item.interestCount === 1 ? 'person is' : 'people are'}
+									interested
+								</dd>
+							</div>
+						{/if}
+						{#if compensationLabel}
+							<div>
+								<dt>Compensation</dt>
+								<dd>{compensationLabel}</dd>
+							</div>
+						{/if}
+						{#if item.employerName}
+							<div>
+								<dt>Employer</dt>
+								<dd>{item.employerName}</dd>
+							</div>
+						{/if}
+						{#if item.location && !hasMap}
+							<div>
+								<dt>Location</dt>
+								<dd>{item.location}</dd>
+							</div>
+						{/if}
+						{#if jobTypeLabel}
+							<div>
+								<dt>Job type</dt>
+								<dd>{jobTypeLabel}</dd>
+							</div>
+						{/if}
+						{#if workArrangementLabel}
+							<div>
+								<dt>Work arrangement</dt>
+								<dd>{workArrangementLabel}</dd>
+							</div>
+						{/if}
+						{#if seniorityLabel}
+							<div>
+								<dt>Level</dt>
+								<dd>{seniorityLabel}</dd>
+							</div>
+						{/if}
+						{#if sectorLabel}
+							<div>
+								<dt>Sector</dt>
+								<dd>{sectorLabel}</dd>
+							</div>
+						{/if}
+						{#if applicationDeadlineLabel}
+							<div>
+								<dt>Apply by</dt>
+								<dd>{applicationDeadlineLabel}</dd>
+							</div>
+						{:else if item.openUntilFilled && !isClosed}
+							<div>
+								<dt>Apply by</dt>
+								<dd>Open until filled</dd>
+							</div>
+						{/if}
+						{#if item.tribalPreference}
+							<div>
+								<dt>Tribal preference</dt>
+								<dd>{item.tribalPreference}</dd>
+							</div>
+						{/if}
+					</dl>
+				</div>
+
+				{#if hasMap}
 					<LocationMap
 						lat={item.lat}
 						lng={item.lng}
@@ -377,170 +421,14 @@
 						searchText={item.location ?? item.employerName ?? undefined}
 						token={data.mapboxToken}
 						accent="var(--forest)"
-						eyebrow="Job location"
 						height={240}
 					/>
 				{/if}
 
-				<div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
-					<h3
-						class="mb-3 font-sans text-xs font-bold tracking-wider text-[var(--muted-foreground)] uppercase"
-					>
-						Details
-					</h3>
-					<dl class="flex flex-col gap-3 text-sm">
-						{#if item.interestCount}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Interest
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">
-									{item.interestCount}
-									{item.interestCount === 1 ? 'person is' : 'people are'}
-									interested
-								</dd>
-							</div>
-						{/if}
-						{#if compensationLabel()}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Compensation
-								</dt>
-								<dd class="mt-0.5 font-medium text-[var(--foreground)]">{compensationLabel()}</dd>
-							</div>
-						{/if}
-						{#if item.employerName}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Employer
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{item.employerName}</dd>
-							</div>
-						{/if}
-						{#if item.location}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Location
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{item.location}</dd>
-							</div>
-						{/if}
-						{#if jobTypeLabel}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Job type
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{jobTypeLabel}</dd>
-							</div>
-						{/if}
-						{#if workArrangementLabel}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Work arrangement
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{workArrangementLabel}</dd>
-							</div>
-						{/if}
-						{#if seniorityLabel}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Level
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{seniorityLabel}</dd>
-							</div>
-						{/if}
-						{#if sectorLabel}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Sector
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{sectorLabel}</dd>
-							</div>
-						{/if}
-						{#if applicationDeadlineLabel}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Apply by
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{applicationDeadlineLabel}</dd>
-							</div>
-						{/if}
-						{#if item.tribalPreference}
-							<div>
-								<dt
-									class="text-[11px] font-semibold tracking-[0.06em] text-[var(--muted-foreground)] uppercase"
-								>
-									Tribal preference
-								</dt>
-								<dd class="mt-0.5 text-[var(--foreground)]">{item.tribalPreference}</dd>
-							</div>
-						{/if}
-					</dl>
-				</div>
-
-				<Button variant="outline" href="/jobs" class="w-full"
-					><ArrowLeft class="inline h-4 w-4" /> Back to Job Board</Button
+				<Button variant="ghost" href="/jobs" class="self-start"
+					><ArrowLeft class="size-4" /> Back to jobs</Button
 				>
 			</aside>
 		</div>
 	</div>
 {/if}
-
-<style>
-	.kb-job-wrap {
-		max-width: 1200px;
-		margin: 0 auto;
-		padding: 0 1.5rem 3rem;
-	}
-	/* Location row inside the hero extras snippet. */
-	.kb-job-hero-location {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.35rem;
-	}
-	.kb-job-meta-deadline {
-		font-weight: 600;
-		color: var(--forest);
-		white-space: nowrap;
-	}
-	.kb-job-grid {
-		display: grid;
-		gap: 2rem;
-		margin-top: 2rem;
-	}
-	@media (min-width: 1024px) {
-		.kb-job-grid {
-			grid-template-columns: minmax(0, 1fr) 340px;
-			gap: 2.5rem;
-			align-items: start;
-		}
-	}
-	.kb-job-section {
-		margin-bottom: 1.75rem;
-	}
-	.kb-job-section-title {
-		font-family: var(--font-serif);
-		font-size: 1.0625rem;
-		font-weight: 600;
-		margin: 0 0 0.625rem 0;
-		color: var(--foreground);
-	}
-</style>

@@ -28,6 +28,7 @@ const result = await db`
 
 if (result.length === 0) {
 	console.error('No user found with email:', email);
+	process.exitCode = 1;
 } else {
 	console.log('Updated:', result[0]);
 }

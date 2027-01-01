@@ -1,5 +1,6 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { setContext, type Snippet } from 'svelte';
+	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
 
 	interface Props {
 		expanded?: boolean;
@@ -17,45 +18,43 @@
 		children
 	}: Props = $props();
 
-	let panelEl = $state<HTMLDivElement | null>(null);
+	let handle: HTMLButtonElement;
 	let panelHeight = $state(0);
-	let ready = $state(false);
+
 	let dragging = $state(false);
 	let dragStartY = 0;
 	let dragStartTranslate = 0;
 	let dragTranslate = $state(0);
 
-	function measurePanel() {
-		panelHeight = panelEl?.offsetHeight ?? 0;
-	}
-
-	$effect(() => {
-		if (!panelEl) return;
-		measurePanel();
-		const observer = new ResizeObserver(() => {
-			measurePanel();
-		});
-		observer.observe(panelEl);
-		return () => observer.disconnect();
+	// KbSidebar reads this to show a compact summary while the panel is collapsed.
+	const mobile = new IsMobile();
+	setContext('kb-mobile-filters', {
+		get expanded() {
+			return expanded;
+		},
+		toggle() {
+			expanded = !expanded;
+		}
 	});
 
-	// Once measured, slide the panel in from below on the next frame
 	$effect(() => {
-		if (panelHeight > 0 && !ready) {
-			requestAnimationFrame(() => {
-				requestAnimationFrame(() => {
-					ready = true;
-				});
-			});
-		}
+		if (!mobile.current) expanded = false;
+	});
+
+	// Whatever opened the panel (usually the Filters button) gets focus back on Escape.
+	let opener: HTMLElement | null = null;
+	$effect(() => {
+		if (expanded)
+			opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 	});
 
 	// Lock body scroll when expanded or dragging
 	$effect(() => {
-		if (expanded || dragging) {
+		if (panelHeight && (expanded || dragging)) {
+			const previous = document.body.style.overflow;
 			document.body.style.overflow = 'hidden';
 			return () => {
-				document.body.style.overflow = '';
+				document.body.style.overflow = previous;
 			};
 		}
 	});
@@ -66,12 +65,9 @@
 		dragging ? Math.max(0, Math.min(collapsedTranslate, dragTranslate)) : restingTranslate
 	);
 
-	function shouldIgnoreDrag(target: EventTarget | null): boolean {
-		return target instanceof HTMLElement && !!target.closest('[data-peek-ignore-drag]');
-	}
-
 	function handlePointerDown(event: PointerEvent) {
-		if (shouldIgnoreDrag(event.target)) return;
+		if (!event.isPrimary || event.button !== 0) return;
+		dragMoved = false;
 		if (!(event.currentTarget instanceof HTMLElement)) return;
 		dragging = true;
 		dragStartY = event.clientY;
@@ -96,47 +92,72 @@
 		) {
 			event.currentTarget.releasePointerCapture(event.pointerId);
 		}
-		const wasDrag = dragMoved;
 		dragging = false;
-		dragMoved = false;
-
-		if (!wasDrag && expanded) {
-			// Tap on handle while expanded → collapse
-			expanded = false;
-			dragTranslate = collapsedTranslate;
-			return;
-		}
-
-		expanded = dragTranslate < collapsedTranslate / 2;
-		dragTranslate = expanded ? 0 : collapsedTranslate;
+		if (dragMoved && event.type !== 'pointercancel')
+			expanded = dragTranslate < collapsedTranslate / 2;
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
-		if (event.key !== 'Enter' && event.key !== ' ') return;
-		event.preventDefault();
-		expanded = !expanded;
-		dragTranslate = expanded ? 0 : collapsedTranslate;
+		if (expanded && panelHeight && !event.defaultPrevented && event.key === 'Escape') {
+			expanded = false;
+			const target = opener?.isConnected && opener !== document.body ? opener : handle;
+			target.focus({ preventScroll: true });
+		}
 	}
 </script>
 
+<svelte:window onkeydown={handleKeydown} />
+
 <div
 	class={`mobile-peek-panel ${className}`.trim()}
-	bind:this={panelEl}
-	style={`--mobile-peek-height:${peekHeight}px; --mobile-peek-max-height:${maxHeight};${ready ? ` transform: translate3d(0, ${translateY}px, 0);` : ' transform: translate3d(0, 100%, 0); transition: none;'}`}
+	bind:offsetHeight={panelHeight}
+	style:--mobile-peek-height={`${peekHeight}px`}
+	style:--mobile-peek-max-height={maxHeight}
+	style:transform={dragging
+		? `translateY(${translateY}px)`
+		: expanded
+			? 'translateY(0)'
+			: 'translateY(calc(100% - var(--mobile-peek-height)))'}
+	style:transition={dragging ? 'none' : undefined}
 >
 	<button
 		type="button"
 		class="mobile-peek-panel__drag-zone"
+		disabled={!panelHeight}
 		onpointerdown={handlePointerDown}
 		onpointermove={handlePointerMove}
 		onpointerup={finishDrag}
 		onpointercancel={finishDrag}
-		onkeydown={handleKeydown}
+		{@attach (button) => {
+			handle = button;
+		}}
+		onclick={(event) => {
+			if (!dragMoved || event.detail === 0) expanded = !expanded;
+		}}
+		aria-expanded={expanded}
 		aria-label={expanded ? 'Collapse filter panel' : 'Expand filter panel'}
 	>
 		<div class="mobile-peek-panel__handle" aria-hidden="true"></div>
 	</button>
-	<div class="mobile-peek-panel__content">
+	<!-- The expanded scroll region needs a tab stop for Page Up and Page Down. -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div
+		class="mobile-peek-panel__content"
+		{@attach (content) => {
+			if (!expanded) content.scrollTop = 0;
+		}}
+		role="region"
+		aria-label="Listing filters"
+		tabindex={expanded ? 0 : undefined}
+		style:overflow-y={expanded ? 'auto' : 'hidden'}
+		onfocusin={({ target }) => {
+			if (
+				target instanceof HTMLElement &&
+				target.getBoundingClientRect().bottom > window.innerHeight
+			)
+				expanded = true;
+		}}
+	>
 		{@render children?.()}
 	</div>
 </div>
@@ -145,12 +166,15 @@
 	.mobile-peek-panel {
 		position: fixed;
 		right: 0;
-		bottom: 0;
+		bottom: var(--kb-consent-banner-offset, 0px);
 		left: 0;
 		z-index: 45;
 		display: flex;
 		flex-direction: column;
-		max-height: var(--mobile-peek-max-height);
+		max-height: min(
+			var(--mobile-peek-max-height),
+			calc(100dvh - 4rem - var(--kb-consent-banner-offset, 0px))
+		);
 		padding-bottom: max(env(safe-area-inset-bottom), 0.75rem);
 		border-top-left-radius: 1.5rem;
 		border-top-right-radius: 1.5rem;
@@ -165,7 +189,7 @@
 	.mobile-peek-panel__drag-zone {
 		display: flex;
 		justify-content: center;
-		padding: 0.5rem 0 0.35rem;
+		padding: 0.5rem 0 0.5rem;
 		touch-action: none;
 		flex: 0 0 auto;
 		cursor: grab;
@@ -175,9 +199,8 @@
 	}
 
 	.mobile-peek-panel__content {
-		display: flex;
-		flex-direction: column;
 		min-height: 0;
+		padding: 0.25rem 1.25rem 0.5rem;
 		overscroll-behavior: contain;
 	}
 
@@ -185,8 +208,14 @@
 		width: 2.5rem;
 		height: 0.25rem;
 		border-radius: 9999px;
-		background: color-mix(in srgb, var(--muted-foreground) 24%, transparent);
+		background: color-mix(in srgb, var(--muted-foreground) 42%, transparent);
 		flex: 0 0 auto;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.mobile-peek-panel {
+			transition: none;
+		}
 	}
 
 	@media (min-width: 768px) {

@@ -39,15 +39,6 @@ vi.mock('$lib/server/db', () => {
 	};
 });
 
-vi.mock('$lib/server/meilisearch', () => ({
-	indexDocument: vi.fn(),
-	removeDocument: vi.fn()
-}));
-
-vi.mock('$lib/server/source-provenance', () => ({
-	getSourceProvenanceByPublishedRecord: vi.fn()
-}));
-
 vi.mock('$lib/server/sanitize-rich-text', () => ({
 	sanitizeRichTextHtml: (value: string | undefined) => value
 }));
@@ -242,7 +233,6 @@ describe('public media normalization', () => {
 	it('rewrites legacy organization logos for list and map views', async () => {
 		executeResponses.push([{ present: 1 }]);
 		selectResponses.push(
-			[{ count: 1 }],
 			[
 				{
 					id: 'org-1',
@@ -307,7 +297,6 @@ describe('public media normalization', () => {
 	it('rewrites legacy venue images for list and map views', async () => {
 		executeResponses.push([{ present: 1 }]);
 		selectResponses.push(
-			[{ count: 1 }],
 			[
 				{
 					id: 'venue-1',

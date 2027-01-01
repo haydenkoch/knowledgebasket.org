@@ -6,6 +6,12 @@ import {
 	rewriteLegacyLocalObjectStorageUrlsInValue
 } from '../src/lib/config/public-assets';
 import {
+	parseLegacyAssetHosts,
+	rewriteLegacyLocalObjectStorageUrl,
+	rewriteLegacyLocalObjectStorageUrlsInValue as rewriteWithOptions
+} from '../src/lib/config/public-assets-core';
+import { GET as redirectKbUploads } from '../src/routes/kb-uploads/[...path]/+server';
+import {
 	DEFAULT_SIZES_CARD,
 	getPlaceholderImage,
 	getPlaceholderImageSrcset
@@ -108,6 +114,73 @@ describe('public asset URL helpers', () => {
 	it('resolves site-relative paths against the canonical origin', () => {
 		expect(resolveAbsoluteUrl('/icon-192.png', { origin: 'https://kb.example.com' })).toBe(
 			'https://kb.example.com/icon-192.png'
+		);
+	});
+
+	describe('named legacy hosts', () => {
+		const baseUrl = 'https://knowledgebasket.org/uploads';
+		const legacyHosts = parseLegacyAssetHosts(
+			' Bucket-Prod.up.railway.app, minio.example.org:9000 '
+		);
+
+		it('parses a comma or space separated host list', () => {
+			expect(legacyHosts).toEqual(['bucket-prod.up.railway.app', 'minio.example.org:9000']);
+		});
+
+		it('rewrites /kb-uploads URLs on a named public host to /uploads', () => {
+			expect(
+				rewriteLegacyLocalObjectStorageUrl(
+					'https://bucket-prod.up.railway.app/kb-uploads/events/hero.png?v=2#top',
+					{ baseUrl, legacyHosts }
+				)
+			).toBe('https://knowledgebasket.org/uploads/events/hero.png?v=2#top');
+		});
+
+		it('rewrites base-path URLs on a named host with a port', () => {
+			expect(
+				rewriteLegacyLocalObjectStorageUrl('http://minio.example.org:9000/uploads/logos/a.png', {
+					baseUrl,
+					legacyHosts
+				})
+			).toBe('https://knowledgebasket.org/uploads/logos/a.png');
+		});
+
+		it('leaves unnamed public hosts and unrelated paths alone', () => {
+			for (const url of [
+				'https://other-bucket.up.railway.app/kb-uploads/events/hero.png',
+				'https://cdn.example.com/kb-uploads/events/hero.png',
+				'https://bucket-prod.up.railway.app/private/events/hero.png'
+			]) {
+				expect(rewriteLegacyLocalObjectStorageUrl(url, { baseUrl, legacyHosts })).toBeNull();
+			}
+			expect(
+				rewriteLegacyLocalObjectStorageUrl(
+					'https://bucket-prod.up.railway.app/kb-uploads/events/hero.png',
+					{ baseUrl }
+				)
+			).toBeNull();
+		});
+
+		it('rewrites named hosts inside nested values', () => {
+			const result = rewriteWithOptions(
+				['https://bucket-prod.up.railway.app/kb-uploads/a.png', 'https://cdn.example.com/b.png'],
+				{ baseUrl, legacyHosts }
+			);
+			expect(result).toEqual({
+				value: ['https://knowledgebasket.org/uploads/a.png', 'https://cdn.example.com/b.png'],
+				changes: 1
+			});
+		});
+	});
+
+	it('redirects incoming /kb-uploads requests to /uploads', () => {
+		const call = () =>
+			redirectKbUploads({
+				params: { path: 'events/my hero.png' },
+				url: new URL('https://knowledgebasket.org/kb-uploads/events/my%20hero.png?v=2')
+			} as unknown as Parameters<typeof redirectKbUploads>[0]);
+		expect(call).toThrowError(
+			expect.objectContaining({ status: 308, location: '/uploads/events/my%20hero.png?v=2' })
 		);
 	});
 });

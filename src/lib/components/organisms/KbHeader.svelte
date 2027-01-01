@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
 	import { page } from '$app/stores';
-	import logoFallback from '$lib/assets/favicon.svg';
+	import logoFallback from '$lib/assets/logo.png';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import * as NavigationMenu from '$lib/components/ui/navigation-menu/index.js';
-	import * as Sidebar from '$lib/components/ui/sidebar/index.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Menu from '@lucide/svelte/icons/menu';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import Settings from '@lucide/svelte/icons/settings';
 	import Shield from '@lucide/svelte/icons/shield';
@@ -57,7 +57,15 @@
 
 <header class="kb-header">
 	<div class="kb-header__inner">
-		<Sidebar.Trigger class="kb-header__menu-btn" />
+		<button
+			type="button"
+			class="kb-header__menu-btn"
+			aria-label="Open menu"
+			aria-expanded={sidebar.openMobile}
+			onclick={() => sidebar.toggle()}
+		>
+			<Menu class="size-6" />
+		</button>
 
 		<a href="/" class="kb-header__brand" aria-label="Knowledge Basket — Home">
 			<img src={logoUrl ?? logoFallback} alt="" class="kb-header__logo" />
@@ -190,6 +198,8 @@
 	}
 
 	.kb-header__inner {
+		max-width: 1536px;
+		margin-inline: auto;
 		display: flex;
 		align-items: center;
 		height: 60px;
@@ -200,8 +210,8 @@
 	@media (min-width: 768px) {
 		.kb-header__inner {
 			height: 56px;
-			padding: 0 24px;
-			gap: 24px;
+			padding: 0 clamp(16px, 2.5vw, 32px);
+			gap: clamp(12px, 2vw, 32px);
 		}
 	}
 
@@ -235,22 +245,17 @@
 
 	.kb-header__name {
 		font-family: var(--font-sans);
-		font-size: 13px;
+		font-size: 0.875rem;
 		font-weight: 700;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
 		color: #ffffff;
 		line-height: 1.25;
 	}
 
 	.kb-header__org {
 		display: block;
-		font-size: 10.5px;
+		font-size: 0.75rem;
 		font-weight: 400;
-		letter-spacing: 0.01em;
-		text-transform: none;
-		color: rgba(255, 255, 255, 0.5);
-		margin-top: 1px;
+		color: rgba(255, 255, 255, 0.76);
 	}
 
 	.kb-header__desktop-nav {
@@ -283,12 +288,11 @@
 		display: flex !important;
 		align-items: center !important;
 		font-family: var(--font-sans) !important;
-		font-size: 13px !important;
+		font-size: 15px !important;
 		font-weight: 600 !important;
-		letter-spacing: 0.02em !important;
-		padding: 8px 14px !important;
+		padding: 8px clamp(8px, 1.25vw, 18px) !important;
 		min-height: 44px !important;
-		color: rgba(255, 255, 255, 0.65) !important;
+		color: rgba(255, 255, 255, 0.84) !important;
 		text-decoration: none !important;
 		white-space: nowrap !important;
 		border-radius: 6px !important;
@@ -312,19 +316,8 @@
 		color: #ffffff !important;
 	}
 
-	:global(.kb-header__link[data-active='true']) {
-		color: #ffffff !important;
-	}
-
-	:global(.kb-header__link[data-active='true']::after) {
-		content: '';
-		position: absolute;
-		bottom: 4px;
-		left: 14px;
-		right: 14px;
-		height: 2px;
-		background: var(--color-flicker-400);
-		border-radius: 1px;
+	:global(.kb-header__link[aria-current='page']) {
+		color: var(--color-flicker-400) !important;
 	}
 
 	.kb-header__secondary {
@@ -343,11 +336,9 @@
 
 	.kb-header__secondary-link {
 		font-family: var(--font-sans);
-		font-size: 12px;
+		font-size: 0.875rem;
 		font-weight: 600;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-		color: rgba(255, 255, 255, 0.55);
+		color: rgba(255, 255, 255, 0.8);
 		text-decoration: none;
 		padding: 8px 4px;
 		min-height: 44px;
@@ -374,10 +365,11 @@
 	}
 
 	.kb-header__signin {
-		padding: 6px 12px !important;
+		min-height: 36px;
+		padding: 6px 14px !important;
 		border: 1px solid rgba(255, 255, 255, 0.2);
 		border-radius: 5px;
-		color: rgba(255, 255, 255, 0.75) !important;
+		color: white !important;
 		transition:
 			color 0.15s ease,
 			border-color 0.15s ease,
@@ -459,9 +451,8 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		font-family: var(--font-sans);
-		font-size: 12px;
-		font-weight: 700;
-		letter-spacing: 0.04em;
+		font-size: 0.875rem;
+		font-weight: 600;
 	}
 
 	:global(.kb-header__account-chevron) {
@@ -476,36 +467,47 @@
 		transform: rotate(180deg);
 	}
 
-	:global(.kb-header__menu-btn) {
-		display: flex !important;
-		align-items: center !important;
-		justify-content: center !important;
-		width: 44px !important;
-		height: 44px !important;
-		padding: 0 !important;
-		background: transparent !important;
-		border: none !important;
-		border-radius: 8px !important;
-		color: rgba(255, 255, 255, 0.8) !important;
-		transition:
-			color 0.15s ease,
-			background-color 0.15s ease !important;
+	.kb-header__menu-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 44px;
+		height: 44px;
+		margin-left: -10px;
+		border-radius: 8px;
+		color: rgba(255, 255, 255, 0.88);
+		transition: background-color 0.15s ease;
 	}
 
-	:global(.kb-header__menu-btn:hover) {
-		color: #ffffff !important;
-		background-color: rgba(255, 255, 255, 0.1) !important;
+	.kb-header__menu-btn:hover {
+		color: #ffffff;
+		background-color: rgba(255, 255, 255, 0.1);
 	}
 
-	:global(.kb-header__menu-btn:focus-visible) {
-		outline: 2px solid var(--color-flicker-400) !important;
-		outline-offset: -2px !important;
-		color: #ffffff !important;
+	.kb-header__menu-btn:focus-visible {
+		outline: 2px solid var(--color-flicker-400);
+		outline-offset: -2px;
 	}
 
 	@media (min-width: 768px) {
-		:global(.kb-header__menu-btn) {
-			display: none !important;
+		.kb-header__menu-btn {
+			display: none;
+		}
+	}
+	@media (min-width: 768px) and (max-width: 930px) {
+		:global(.kb-header__link) {
+			font-size: 14px !important;
+			padding-inline: 7px !important;
+		}
+		.kb-header__inner {
+			gap: 10px;
+			padding-inline: 14px;
+		}
+		.kb-header__secondary {
+			gap: 4px;
+		}
+		.kb-header__signin {
+			padding-inline: 9px !important;
 		}
 	}
 </style>

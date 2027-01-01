@@ -4,7 +4,7 @@
 	import { onMount } from 'svelte';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import X from '@lucide/svelte/icons/x';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import * as Command from '$lib/components/ui/command/index.js';
@@ -26,7 +26,7 @@
 
 	let {
 		variant = 'default',
-		placeholder = 'Search events, funding, businesses, jobs…'
+		placeholder = 'Search events, funding, businesses, jobs and resources…'
 	}: {
 		variant?: 'default' | 'light';
 		placeholder?: string;
@@ -37,13 +37,14 @@
 
 	let query = $state('');
 	let focused = $state(false);
+	let navigatingSuggestions = $state(false);
+	let choosingScope = $state(false);
 	let loading = $state(false);
 	let errorMessage = $state('');
 	let search = $state<SearchResponse | null>(null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let controller: AbortController | null = null;
 	let inputEl = $state<HTMLInputElement | null>(null);
-	let rootEl = $state<HTMLDivElement | null>(null);
 	let shortcutLabel = $state('Ctrl K');
 	let selectedScope = $state<(typeof scopeOptions)[number]>('all');
 	let lastTrackedSearchSignature = $state('');
@@ -54,8 +55,12 @@
 	const hasQuery = $derived(query.trim().length >= MIN_SEARCH_QUERY_LENGTH);
 	const hasResults = $derived(groups.length > 0 && hasQuery);
 	const searchAllHref = $derived(buildSearchHref({ q: query, scope: selectedScope }));
-	const showSuggestions = $derived(focused && !hasQuery && !loading && !errorMessage);
-	const showResults = $derived(focused && hasQuery && hasResults && !loading && !errorMessage);
+	const showSuggestions = $derived(
+		focused && (choosingScope || (!hasQuery && !loading && !errorMessage))
+	);
+	const showResults = $derived(
+		focused && !choosingScope && hasQuery && hasResults && !loading && !errorMessage
+	);
 	const showEmpty = $derived(focused && hasQuery && !hasResults && !loading && !errorMessage);
 	const showPanel = $derived(
 		showSuggestions || showResults || showEmpty || (focused && (loading || !!errorMessage))
@@ -77,7 +82,8 @@
 		}
 
 		controller?.abort();
-		controller = new AbortController();
+		const request = new AbortController();
+		controller = request;
 		loading = true;
 		errorMessage = '';
 
@@ -91,8 +97,9 @@
 					limit: 6,
 					sort: 'relevance'
 				},
-				controller
+				request
 			);
+			if (request.signal.aborted) return;
 			search = payload;
 			const signature = [
 				term,
@@ -117,12 +124,18 @@
 			search = null;
 			errorMessage = 'Search is temporarily unavailable.';
 		} finally {
-			loading = false;
+			if (controller === request) loading = false;
 		}
 	}
 
 	function onInput(event: Event) {
+		choosingScope = false;
+		navigatingSuggestions = false;
 		query = (event.currentTarget as HTMLInputElement).value;
+		controller?.abort();
+		controller = null;
+		loading = hasQuery;
+		errorMessage = '';
 		clearTimeout(timer);
 		timer = setTimeout(() => void runSearch(query), SEARCH_DEBOUNCE_MS);
 	}
@@ -134,11 +147,13 @@
 
 	function onBlur(event: FocusEvent) {
 		const related = event.relatedTarget as Node | null;
-		if (related && rootEl?.contains(related)) return;
+		if (related && (event.currentTarget as HTMLElement).contains(related)) return;
+		choosingScope = false;
 		focused = false;
 	}
 
 	function onFocus() {
+		navigatingSuggestions = false;
 		focused = true;
 	}
 
@@ -148,7 +163,17 @@
 	}
 
 	function onKeydown(event: KeyboardEvent) {
+		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			navigatingSuggestions = showResults || showSuggestions;
+		}
+		if (event.key === 'Enter' && !event.isComposing && !navigatingSuggestions) {
+			event.preventDefault();
+			event.stopPropagation();
+			if (hasQuery) void navigate(searchAllHref);
+			return;
+		}
 		if (event.key === 'Escape' && focused) {
+			choosingScope = false;
 			event.preventDefault();
 			focused = false;
 			inputEl?.blur();
@@ -160,9 +185,15 @@
 	}
 
 	function setScope(scope: (typeof scopeOptions)[number]) {
+		controller?.abort();
+		controller = null;
 		selectedScope = scope;
+		choosingScope = false;
+		navigatingSuggestions = false;
+		inputEl?.focus();
 		focused = true;
 		if (query.trim().length >= MIN_SEARCH_QUERY_LENGTH) {
+			loading = true;
 			clearTimeout(timer);
 			timer = setTimeout(() => void runSearch(query), 0);
 			return;
@@ -189,89 +220,112 @@
 	});
 </script>
 
-<div class="relative" bind:this={rootEl}>
-	<Command.Root shouldFilter={false} class="overflow-visible bg-transparent">
-		<div class="relative min-w-0">
+<div class="relative" onfocusout={onBlur}>
+	<Command.Root
+		label="Search Knowledge Basket"
+		shouldFilter={false}
+		class="overflow-visible bg-transparent"
+	>
+		<div
+			class="flex min-h-12 min-w-0 items-center gap-3 rounded-lg border border-[var(--rule)] py-1.5 pr-1.5 pl-4 shadow-sm transition-shadow focus-within:border-[var(--navy)] focus-within:ring-2 focus-within:ring-[var(--navy)]/15 sm:min-h-[52px] {variant ===
+			'light'
+				? 'bg-white'
+				: 'bg-background'}"
+		>
 			<SearchIcon
-				class="pointer-events-none absolute top-1/2 left-3 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+				class="size-5 shrink-0 text-[var(--navy)] {selectedScope === 'all'
+					? ''
+					: 'hidden md:block'}"
 				aria-hidden="true"
 			/>
 			<div
-				class="absolute top-1/2 left-10 z-10 hidden -translate-y-1/2 items-center gap-1.5 md:flex"
+				class="shrink-0 items-center gap-1 border-r border-[var(--rule)] pr-3 md:flex md:pr-4 {selectedScope ===
+				'all'
+					? 'hidden'
+					: 'flex'}"
 			>
 				<button
 					type="button"
-					class="inline-flex cursor-pointer items-center gap-1 rounded-[0.3rem] border border-[color:var(--rule)] bg-[color-mix(in_srgb,var(--color-lakebed-950)_4%,white)] px-2.5 py-1 text-[10px] font-semibold tracking-[0.08em] text-[var(--dark)] uppercase transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_8%,white)]"
+					class="inline-flex min-h-8 items-center gap-1.5 rounded text-sm font-semibold text-[var(--navy)] transition-colors hover:text-link"
+					aria-label="Search category, {badgeLabel}"
+					aria-expanded={showSuggestions}
 					onclick={() => {
+						choosingScope = !choosingScope;
 						focused = true;
 						inputEl?.focus();
 					}}
 					onmousedown={(e) => e.preventDefault()}
-					tabindex={-1}
 				>
-					<Sparkles class="h-3 w-3 text-[var(--color-lakebed-900)]" />
 					{badgeLabel}
+					<ChevronDown class="size-4" aria-hidden="true" />
 				</button>
 				{#if selectedScope !== 'all'}
 					<button
 						type="button"
-						class="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-[color:var(--rule)] bg-[color-mix(in_srgb,var(--color-lakebed-950)_4%,white)] text-[var(--mid)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-lakebed-950)_12%,white)] hover:text-[var(--dark)]"
+						class="inline-flex size-7 items-center justify-center rounded-full text-[var(--mid)] hover:bg-[var(--sand)]"
 						aria-label="Clear scope filter"
 						onclick={clearScope}
 						onmousedown={(e) => e.preventDefault()}
-						tabindex={-1}
 					>
-						<X class="h-3 w-3" />
+						<X class="size-4" />
 					</button>
 				{/if}
 			</div>
-			<CommandPrimitive.Input bind:ref={inputEl} bind:value={query} {placeholder}>
+			<CommandPrimitive.Input
+				bind:ref={inputEl}
+				bind:value={query}
+				placeholder={selectedScope !== 'all'
+					? 'Search…'
+					: isMobile.current
+						? 'Search the basket…'
+						: placeholder}
+			>
 				{#snippet child({ props })}
 					<input
 						{...props}
 						oninput={onInput}
 						onfocus={onFocus}
-						onblur={onBlur}
+						aria-label="Search Knowledge Basket"
 						onkeydown={onKeydown}
-						aria-controls={resultsListId}
+						aria-controls={showPanel ? resultsListId : undefined}
 						aria-expanded={showPanel}
-						class="w-full rounded-[0.5rem] border border-input bg-background py-3 pr-26 pl-10 text-base shadow-[0_18px_45px_rgba(15,23,42,0.12)] focus:ring-2 focus:ring-ring focus:outline-none sm:pr-32 md:pl-[10.5rem] md:text-sm {variant ===
-						'light'
-							? 'bg-white/90'
-							: ''}"
+						class="h-9 min-w-0 flex-1 bg-transparent text-base text-[var(--dark)] placeholder:text-[var(--mid)]/80 focus:outline-none"
 						autocomplete="off"
 					/>
 				{/snippet}
 			</CommandPrimitive.Input>
 			<span
-				class="pointer-events-none absolute top-1/2 right-12 hidden -translate-y-1/2 font-sans text-xs text-[var(--mid)]/80 md:inline"
+				class="pointer-events-none hidden shrink-0 rounded border border-[var(--rule)] px-1.5 py-0.5 text-xs font-semibold text-[var(--mid)] lg:inline"
 				aria-hidden="true"
 			>
 				{shortcutLabel}
 			</span>
 			<button
 				type="button"
-				class="absolute top-1/2 right-2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[0.4rem] bg-[var(--color-lakebed-900)] text-white shadow-[0_8px_18px_rgba(15,23,42,0.16)] transition-colors hover:bg-[var(--color-lakebed-950)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-flicker-400)]"
+				class="inline-flex h-9 shrink-0 items-center justify-center rounded-md bg-[var(--navy)] px-2.5 text-sm font-semibold text-white transition-colors hover:bg-[var(--color-lakebed-900)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-flicker-400)] sm:px-4"
 				aria-label="Submit search"
 				onclick={() => void navigate(searchAllHref)}
 			>
-				<ChevronRight class="h-4 w-4" />
+				<span class="hidden sm:inline">Search</span><ChevronRight
+					class="size-5 sm:hidden"
+					aria-hidden="true"
+				/>
 			</button>
 		</div>
 
 		{#if showPanel}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div
-				class="absolute top-full right-0 left-0 z-50 mt-1.5 overflow-hidden rounded-[0.65rem] border border-[color:var(--rule)] bg-white text-[var(--dark)] shadow-[0_24px_70px_rgba(15,23,42,0.18)]"
+				class="absolute top-full right-0 left-0 z-50 mt-2 overflow-hidden rounded-lg border border-[var(--rule)] bg-white text-[var(--dark)] shadow-lg"
 				onmousedown={(e) => e.preventDefault()}
 			>
 				<Command.List id={resultsListId} class="max-h-[min(480px,60vh)]">
-					{#if loading}
+					{#if loading && !choosingScope}
 						<div class="flex items-center gap-2 px-4 py-4 text-sm text-[var(--mid)]">
 							<LoaderCircle class="h-4 w-4 animate-spin" />
 							Searching…
 						</div>
-					{:else if errorMessage}
+					{:else if errorMessage && !choosingScope}
 						<div class="px-4 py-4 text-sm text-[var(--mid)]">{errorMessage}</div>
 					{:else if showSuggestions}
 						<SearchBrowseMenu
@@ -283,7 +337,7 @@
 						/>
 
 						<div
-							class="border-t border-[color:var(--rule)] px-2 pt-1.5 pb-1 text-[9px] font-semibold tracking-[0.1em] text-[var(--mid)]/70 uppercase"
+							class="border-t border-[color:var(--rule)] px-3 pt-3 pb-1 text-sm font-semibold text-[var(--dark)]"
 						>
 							Trending
 						</div>
@@ -292,10 +346,10 @@
 								<Command.Item
 									value={`popular ${term}`}
 									onSelect={() => void navigate(buildScopedSearchHref(term, selectedScope))}
-									class="rounded-[0.4rem] px-2 py-1.5 aria-selected:bg-[color-mix(in_srgb,var(--color-lakebed-950)_8%,white)] aria-selected:text-[var(--dark)]"
+									class="min-h-8 rounded-md px-2 py-1.5 aria-selected:bg-[color-mix(in_srgb,var(--color-lakebed-950)_8%,white)] aria-selected:text-[var(--dark)]"
 								>
 									<SearchIcon class="h-3.5 w-3.5 shrink-0 text-[var(--mid)]" />
-									<span class="text-[13px] text-[var(--dark)]">{term}</span>
+									<span class="text-sm text-[var(--dark)]">{term}</span>
 								</Command.Item>
 							{/each}
 						</Command.Group>
@@ -321,10 +375,10 @@
 
 				{#if !isMobile.current && (showResults || showSuggestions)}
 					<div
-						class="flex items-center gap-3 border-t border-[color:var(--rule)] px-4 py-2 text-[11px] text-[var(--mid)]/60"
+						class="flex items-center gap-3 border-t border-[color:var(--rule)] px-4 py-2 text-xs text-[var(--mid)]"
 					>
 						<span><kbd class="font-sans">↑↓</kbd> navigate</span>
-						<span><kbd class="font-sans">↵</kbd> open</span>
+						<span><kbd class="font-sans">↵</kbd> {navigatingSuggestions ? 'open' : 'search'}</span>
 						{#if selectedScope !== 'all'}
 							<span><kbd class="font-sans">⌫</kbd> clear scope</span>
 						{/if}

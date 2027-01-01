@@ -1,585 +1,370 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
-	import { page } from '$app/stores';
-	import { enhance } from '$app/forms';
+	import { tick } from 'svelte';
+	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import { toast } from 'svelte-sonner';
-	import * as Card from '$lib/components/ui/card/index.js';
-	import * as NativeSelect from '$lib/components/ui/native-select/index.js';
+	import { applyAction, enhance } from '$app/forms';
+	import { afterNavigate, goto, invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
+	import * as Empty from '$lib/components/ui/empty/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
-	import AdminPageHeader from '$lib/components/organisms/admin/AdminPageHeader.svelte';
-	import StatusBadge from '$lib/components/organisms/admin/StatusBadge.svelte';
-	import CandidateFieldCard from '$lib/components/organisms/admin/CandidateFieldCard.svelte';
-	import CollapsibleDebug from '$lib/components/organisms/admin/CollapsibleDebug.svelte';
-	import { ArrowRight, Check, Clock3, X } from '@lucide/svelte';
-	import {
-		friendly,
-		timeAgo,
-		coilLabel,
-		priorityLabel,
-		dedupeLabel,
-		rejectionLabel
-	} from '$lib/admin/labels.js';
+	import FilterChoice from '$lib/components/organisms/admin/FilterChoice.svelte';
+	import ImportReview from '$lib/components/organisms/admin/ImportReview.svelte';
+	import ListToolbar from '$lib/components/organisms/admin/ListToolbar.svelte';
+	import OptionField from '$lib/components/organisms/admin/OptionField.svelte';
+	import Pager from '$lib/components/organisms/admin/Pager.svelte';
+	import ReviewSplit from '$lib/components/organisms/admin/ReviewSplit.svelte';
+	import { coilLabel, dedupeLabel, priorityLabel, rejectionLabel } from '$lib/admin/labels';
+	import { openDecided, skippedText } from '$lib/admin/review';
+	import { keepFocus, lostText, toOptions } from '$lib/components/organisms/admin/editor-support';
+	import type { PageProps } from './$types';
 
-	let { data } = $props();
-	let searchValue = $state('');
-	let selectedIds = $state<string[]>([]);
+	let { data }: PageProps = $props();
 
-	$effect(() => {
-		searchValue = data.currentSearch ?? '';
-	});
+	let split = $state<ReturnType<typeof ReviewSplit>>();
+	let selected = $state('');
+	let open = $state(false);
+	let filtersOpen = $state(false);
+	let busy = $state(false);
+	let picked = $state<string[]>();
+	let rejecting = $state(false);
+	let problem = $state('');
 
-	$effect(() => {
-		selectedIds = [];
-	});
-
-	function applyFilter(key: string, value: string) {
-		const url = new URL($page.url);
-		url.searchParams.set(key, value);
-		url.searchParams.set('page', '1');
-		goto(url);
-	}
-
-	function doSearch() {
-		const url = new URL($page.url);
-		url.searchParams.set('search', searchValue);
-		url.searchParams.set('page', '1');
-		goto(url);
-	}
-
-	const totalPages = $derived(Math.max(1, Math.ceil(data.total / 25)));
-
-	function goPage(nextPage: number) {
-		const url = new URL($page.url);
-		url.searchParams.set('page', String(nextPage));
-		goto(url);
-	}
-
-	function candidateTitle(candidate: (typeof data.candidates)[number]) {
-		if (candidate.normalizedData && typeof candidate.normalizedData === 'object') {
-			const norm = candidate.normalizedData as Record<string, unknown>;
-			if (typeof norm.title === 'string' && norm.title.trim()) return norm.title;
-			if (typeof norm.name === 'string' && norm.name.trim()) return norm.name;
+	export const snapshot = {
+		capture: () => ({ selected, open }),
+		restore: (saved: { selected: string; open: boolean }) => {
+			selected = saved.selected;
+			const waiting = data.entries.some(({ id }) => id === saved.selected);
+			open = saved.open && waiting;
+			if (waiting) void keepFocus(() => document.getElementById('review-title'));
 		}
-		return 'Untitled item';
-	}
+	};
 
-	function candidateExcerpt(candidate: (typeof data.candidates)[number]): string | null {
-		if (candidate.normalizedData && typeof candidate.normalizedData === 'object') {
-			const norm = candidate.normalizedData as Record<string, unknown>;
-			if (typeof norm.description === 'string' && norm.description.trim()) {
-				return norm.description.slice(0, 160).trim() + (norm.description.length > 160 ? '…' : '');
+	const { red_pages, events, funding, jobs, toolbox } = coilLabel;
+	type Filter = {
+		name: string;
+		label: string;
+		value: string;
+		/** The choice that needs no filter in the address. */
+		standard: string;
+		options: Record<string, string>;
+	};
+	const filters = $derived<Filter[]>([
+		{
+			name: 'status',
+			label: 'Status',
+			value: data.currentStatus,
+			standard: 'open',
+			options: {
+				open: 'Waiting for a decision',
+				pending_review: 'Not looked at yet',
+				needs_info: 'Waiting on info',
+				approved: 'Published',
+				rejected: 'Rejected',
+				archived: 'Archived',
+				all: 'Every import'
+			}
+		},
+		{
+			name: 'coil',
+			label: 'Type',
+			value: data.currentCoil,
+			standard: 'all',
+			options: { all: 'All types', events, funding, jobs, red_pages, toolbox }
+		},
+		{
+			name: 'dedupeResult',
+			label: 'Already listed',
+			value: data.currentDedupeResult,
+			standard: 'all',
+			options: {
+				all: 'Any',
+				new: dedupeLabel.new,
+				ambiguous: 'May already be listed',
+				update: 'Changes an existing listing',
+				duplicate: 'Already listed'
+			}
+		},
+		{
+			name: 'priority',
+			label: 'Priority',
+			value: data.currentPriority,
+			standard: 'all',
+			options: { all: 'Any priority', ...priorityLabel }
+		},
+		{
+			name: 'sourceId',
+			label: 'Source',
+			value: data.currentSourceId,
+			standard: 'all',
+			options: {
+				all: 'All sources',
+				...Object.fromEntries(data.sourceOptions.map(({ id, name }) => [id, name]))
 			}
 		}
-		return null;
+	]);
+	const active = $derived(filters.filter(({ value, standard }) => value !== standard));
+	const filtered = $derived(active.length > 0 || !!data.currentSearch);
+	const eligible = $derived(data.entries.filter((entry) => entry.selectable));
+
+	/** An import that lacks something can be rejected with the others, but not published. */
+	const ready = $derived(
+		(picked ?? []).filter((id) => data.entries.some((entry) => entry.id === id && !entry.issue))
+	);
+
+	// Another page, search or filter shows other rows, and only rows on screen may be decided.
+	afterNavigate(() => {
+		picked = picked && eligible.length ? [] : undefined;
+	});
+
+	function withFilter(name: string, value?: string) {
+		const params = new URLSearchParams(page.url.search);
+		params.delete('page');
+		if (value) params.set(name, value);
+		else params.delete(name);
+		return resolve(`/admin/sources/review${params.size ? `?${params}` : ''}`);
 	}
-
-	function candidateImage(candidate: (typeof data.candidates)[number]): string | null {
-		if (candidate.normalizedData && typeof candidate.normalizedData === 'object') {
-			const norm = candidate.normalizedData as Record<string, unknown>;
-			return typeof norm.image_url === 'string' && norm.image_url.trim() ? norm.image_url : null;
-		}
-		return null;
+	function filterBy(name: string, value: string) {
+		selected = '';
+		open = false;
+		void goto(withFilter(name, value), { keepFocus: true });
 	}
-
-	function qualityFlags(candidate: (typeof data.candidates)[number]) {
-		const flags: string[] = [];
-		if (!candidate.normalizedData || typeof candidate.normalizedData !== 'object') return flags;
-		const norm = candidate.normalizedData as Record<string, unknown>;
-		const description = typeof norm.description === 'string' ? norm.description.trim() : '';
-		const image = typeof norm.image_url === 'string' ? norm.image_url.trim() : '';
-		const venue =
-			typeof norm.location_name === 'string' && norm.location_name.trim()
-				? norm.location_name.trim()
-				: typeof norm.location_address === 'string' && norm.location_address.trim()
-					? norm.location_address.trim()
-					: '';
-
-		if (!image) flags.push('Missing image');
-		if (candidate.coil === 'events' && !venue) flags.push('Missing venue details');
-		if (description.length > 0 && description.length < 80) flags.push('Short description');
-		if (candidate.dedupeResult === 'ambiguous') flags.push('Low-confidence match');
-		if (Array.isArray(candidate.qualityFlags)) {
-			for (const entry of candidate.qualityFlags) {
-				if (!entry || typeof entry !== 'object') continue;
-				const code = (entry as { code?: string }).code ?? '';
-				if (code === 'conflicting_dates') flags.push('Date conflict');
-				if (code === 'ai_detected_conflict') flags.push('AI found a conflict');
-			}
-		}
-		return flags;
+	async function decided(message: string) {
+		const id = selected || data.entries[0]?.id;
+		await split?.settle();
+		toast.success(message, {
+			action: id
+				? { label: 'Open', onClick: () => openDecided(resolve(`/admin/sources/review/${id}`)) }
+				: undefined
+		});
 	}
-
-	function aiSummary(candidate: (typeof data.candidates)[number]) {
-		const facts =
-			candidate.extractedFacts && typeof candidate.extractedFacts === 'object'
-				? (candidate.extractedFacts as Record<string, unknown>)
-				: {};
-		const offers = Array.isArray(facts.offers) ? facts.offers.length : 0;
-		const conflicts = Array.isArray(facts.conflicts) ? facts.conflicts.length : 0;
-		if (offers === 0 && conflicts === 0) return null;
-		return `${offers} offer${offers === 1 ? '' : 's'} · ${conflicts} conflict${conflicts === 1 ? '' : 's'}`;
-	}
-
-	function isBulkEligible(candidate: (typeof data.candidates)[number]) {
-		return candidate.dedupeResult === 'new' && !candidate.matchedCanonicalId;
-	}
-
-	function toggleSelected(id: string, checked: boolean) {
-		selectedIds = checked
-			? Array.from(new Set([...selectedIds, id]))
-			: selectedIds.filter((entry) => entry !== id);
-	}
-
-	function selectAll() {
-		selectedIds = data.candidates.filter(isBulkEligible).map((c) => c.id);
-	}
-
-	function clearSelected() {
-		selectedIds = [];
-	}
-
-	const bulkEligibleCount = $derived(data.candidates.filter(isBulkEligible).length);
-
-	// Priority badge classes using KB color system
-	function priorityClass(priority: string) {
-		if (priority === 'high')
-			return 'border-[color:color-mix(in_srgb,var(--color-ember-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-ember-50)_90%,white)] text-[var(--color-ember-900)]';
-		if (priority === 'low')
-			return 'border-[color:color-mix(in_srgb,var(--color-granite-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-alpine-snow-100)_94%,white)] text-[var(--color-granite-700)]';
-		return 'border-[color:color-mix(in_srgb,var(--color-granite-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-alpine-snow-100)_94%,white)] text-[var(--color-granite-700)]';
-	}
-
-	function dedupeClass(result: string) {
-		if (result === 'new')
-			return 'border-[color:color-mix(in_srgb,var(--color-pinyon-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-pinyon-50)_90%,white)] text-[var(--color-pinyon-800)]';
-		if (result === 'duplicate')
-			return 'border-[color:color-mix(in_srgb,var(--color-flicker-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-flicker-50)_90%,white)] text-[var(--color-flicker-900)]';
-		if (result === 'update')
-			return 'border-[color:color-mix(in_srgb,var(--color-lakebed-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-lakebed-50)_90%,white)] text-[var(--color-lakebed-900)]';
-		if (result === 'ambiguous')
-			return 'border-[color:color-mix(in_srgb,var(--color-salmonberry-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-salmonberry-50)_90%,white)] text-[var(--color-salmonberry-900)]';
-		return 'border-[color:color-mix(in_srgb,var(--color-granite-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-alpine-snow-100)_94%,white)] text-[var(--color-granite-700)]';
+	function together(word: string): SubmitFunction {
+		return ({ cancel }) => {
+			if (busy) return cancel();
+			busy = true;
+			problem = '';
+			return async ({ result }) => {
+				busy = false;
+				if (result.type === 'redirect') return applyAction(result);
+				if (result.type === 'error') {
+					const error = lostText(result);
+					if (rejecting) problem = error;
+					else toast.error(error);
+					return;
+				}
+				rejecting = false;
+				const titles = new Map(data.entries.map(({ id, title }) => [id, title]));
+				const titleOf = (id: string) => titles.get(id);
+				await invalidateAll();
+				// Keep the ones that were not changed ticked, so it is clear which they are.
+				const left =
+					result.type === 'failure'
+						? picked?.filter((id) => eligible.some((entry) => entry.id === id))
+						: [];
+				picked = left?.length ? left : undefined;
+				await tick();
+				// The button that was pressed may be gone, so the keyboard starts again from the list.
+				const heading = document.querySelector<HTMLElement>('#admin-main h1');
+				if (heading) heading.tabIndex = -1;
+				heading?.focus({ preventScroll: true });
+				if (result.type === 'success') {
+					const count = Number(result.data?.count ?? 0);
+					toast.success(`${count} ${count === 1 ? 'import' : 'imports'} ${word}`);
+				} else
+					toast.error(skippedText(result.data, titleOf, word) ?? 'Some imports were not changed.');
+			};
+		};
 	}
 </script>
 
-<div class="space-y-6">
-	<AdminPageHeader
-		eyebrow="Sources"
-		title="Review imported listings"
-		description="Review imported items before they go live. Publish new listings, update existing ones, or set aside anything that needs more work."
-	>
-		{#snippet meta()}
-			<span>{data.total} item{data.total !== 1 ? 's' : ''} in queue</span>
-			{#if bulkEligibleCount > 0}
-				<span>{bulkEligibleCount} eligible for bulk approval</span>
-			{/if}
-		{/snippet}
-	</AdminPageHeader>
-
-	{#if !data.schemaHealth.ok}
-		<div
-			class="rounded-2xl border border-[color:color-mix(in_srgb,var(--color-ember-300)_55%,transparent)] bg-[color:color-mix(in_srgb,var(--color-ember-50)_78%,white)] px-5 py-4 text-sm text-[var(--color-ember-900)]"
+<ReviewSplit
+	bind:this={split}
+	bind:selected
+	bind:open
+	bind:picked
+	{busy}
+	name="Import review"
+	groups={data.entries.length ? [{ key: 'imports', count: data.total, items: data.entries }] : []}
+	offset={(data.currentPage - 1) * 25}
+	footer={data.total > 25 ? pager : undefined}
+>
+	{#snippet header()}
+		<ListToolbar
+			title="Import review"
+			count={data.total}
+			search={data.currentSearch}
+			searchLabel="Search imports"
+			keep={Object.fromEntries(active.map(({ name, value }) => [name, value]))}
+			filtersLabel="Filters"
+			bind:filtersOpen
+			chips={active.map(({ name, label, value, options }) => ({
+				text: options[value] ?? value,
+				href: withFilter(name),
+				label: `Remove filter ${label.toLowerCase()}`
+			}))}
+			clearHref={resolve('/admin/sources/review')}
 		>
-			{data.schemaHealth.message}
-		</div>
-	{/if}
-
-	<!-- Filters -->
-	<Card.Root>
-		<Card.Content class="space-y-4 p-4">
-			<div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-				<form
-					onsubmit={(e) => {
-						e.preventDefault();
-						doSearch();
-					}}
-					class="flex w-full max-w-md gap-2"
+			{#snippet filters()}{@render choices()}{/snippet}
+			{#snippet actions()}
+				{#if eligible.length}<Button
+						variant="outline"
+						size="sm"
+						onclick={() => (picked = picked ? undefined : [])}>{picked ? 'Done' : 'Select'}</Button
+					>{/if}
+			{/snippet}
+		</ListToolbar>
+		{#if !data.schemaHealth.ok}<p role="alert" class="text-sm text-destructive">
+				{data.schemaHealth.message}
+			</p>{/if}
+		{#if picked}
+			<div
+				class="flex min-h-9 flex-wrap items-center gap-1.5 rounded-md bg-[var(--color-lakebed-100)] py-0.5 pr-1 pl-3 text-sm max-lg:sticky max-lg:top-[calc(3rem+1px)] max-lg:z-20"
+			>
+				<span class="mr-auto" role="status"
+					>{#if picked.length}{picked.length}
+						<span class="max-sm:sr-only">selected</span>{:else}Choose imports{/if}</span
 				>
-					<Input bind:value={searchValue} placeholder="Search by title or source…" />
-					<Button type="submit" variant="secondary">Search</Button>
-				</form>
-				<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
-					<NativeSelect.Root
-						value={data.currentStatus}
-						onchange={(e) => applyFilter('status', (e.target as HTMLSelectElement).value)}
+				{#if picked.length < eligible.length}<Button
+						variant="ghost"
+						size="sm"
+						aria-label="Select all {eligible.length} imports that can be chosen"
+						onclick={(event) => {
+							const bar = event.currentTarget.parentElement;
+							picked = eligible.map(({ id }) => id);
+							void keepFocus(() => bar?.querySelector('button'));
+						}}>Select all</Button
+					>{/if}
+				{#if picked.length}
+					<Button
+						variant="outline"
+						size="sm"
+						disabled={busy}
+						onclick={() => {
+							problem = '';
+							rejecting = true;
+						}}>Reject…</Button
 					>
-						<NativeSelect.Option value="open">Open queue</NativeSelect.Option>
-						<NativeSelect.Option value="all">All statuses</NativeSelect.Option>
-						<NativeSelect.Option value="pending_review">Needs review</NativeSelect.Option>
-						<NativeSelect.Option value="needs_info">Waiting on info</NativeSelect.Option>
-						<NativeSelect.Option value="approved">Approved</NativeSelect.Option>
-						<NativeSelect.Option value="rejected">Rejected</NativeSelect.Option>
-						<NativeSelect.Option value="archived">Archived</NativeSelect.Option>
-					</NativeSelect.Root>
-					<NativeSelect.Root
-						value={data.currentCoil}
-						onchange={(e) => applyFilter('coil', (e.target as HTMLSelectElement).value)}
-					>
-						<NativeSelect.Option value="all">All content types</NativeSelect.Option>
-						<NativeSelect.Option value="events">Events</NativeSelect.Option>
-						<NativeSelect.Option value="funding">Funding</NativeSelect.Option>
-						<NativeSelect.Option value="jobs">Jobs</NativeSelect.Option>
-						<NativeSelect.Option value="red_pages">Red Pages</NativeSelect.Option>
-						<NativeSelect.Option value="toolbox">Toolbox</NativeSelect.Option>
-					</NativeSelect.Root>
-					<NativeSelect.Root
-						value={data.currentPriority}
-						onchange={(e) => applyFilter('priority', (e.target as HTMLSelectElement).value)}
-					>
-						<NativeSelect.Option value="all">All priorities</NativeSelect.Option>
-						<NativeSelect.Option value="high">High priority</NativeSelect.Option>
-						<NativeSelect.Option value="normal">Normal</NativeSelect.Option>
-						<NativeSelect.Option value="low">Low priority</NativeSelect.Option>
-					</NativeSelect.Root>
-					<NativeSelect.Root
-						value={data.currentDedupeResult}
-						onchange={(e) => applyFilter('dedupeResult', (e.target as HTMLSelectElement).value)}
-					>
-						<NativeSelect.Option value="all">All match statuses</NativeSelect.Option>
-						<NativeSelect.Option value="new">New item</NativeSelect.Option>
-						<NativeSelect.Option value="duplicate">Same listing</NativeSelect.Option>
-						<NativeSelect.Option value="update">Update to existing listing</NativeSelect.Option>
-						<NativeSelect.Option value="ambiguous">Needs review</NativeSelect.Option>
-					</NativeSelect.Root>
-					<NativeSelect.Root
-						value={data.currentSourceId}
-						onchange={(e) => applyFilter('sourceId', (e.target as HTMLSelectElement).value)}
-					>
-						<NativeSelect.Option value="all">All sources</NativeSelect.Option>
-						{#each data.sourceOptions as source}
-							<NativeSelect.Option value={source.id}>{source.name}</NativeSelect.Option>
-						{/each}
-					</NativeSelect.Root>
-				</div>
-			</div>
-		</Card.Content>
-	</Card.Root>
-
-	<!-- Bulk actions -->
-	{#if selectedIds.length > 0 || bulkEligibleCount > 0}
-		<div
-			class="rounded-2xl border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/60 p-4"
-		>
-			<div class="flex flex-wrap items-center gap-3">
-				<span class="text-sm font-medium text-[var(--dark)]">
-					{selectedIds.length} selected
-				</span>
-				{#if bulkEligibleCount > 0}
-					<button type="button" class="text-sm text-primary hover:underline" onclick={selectAll}>
-						Select all {bulkEligibleCount} eligible
-					</button>
+					{#if ready.length}<form
+							method="POST"
+							action="?/bulkApprove"
+							use:enhance={together('published')}
+						>
+							{#each ready as id (id)}<input type="hidden" name="candidateId" value={id} />{/each}
+							<Button type="submit" size="sm" disabled={busy}
+								>{busy
+									? 'Saving…'
+									: ready.length < picked.length
+										? `Publish ${ready.length}`
+										: 'Publish'}</Button
+							>
+						</form>{/if}
 				{/if}
-				{#if selectedIds.length > 0}
-					<button
-						type="button"
-						class="text-sm text-[var(--mid)] hover:underline"
-						onclick={clearSelected}
+				{#if eligible.length < data.entries.length}<p
+						class="w-full pb-1 text-[0.8125rem] text-[var(--mid)]"
 					>
-						Clear
-					</button>
-				{/if}
-				<div class="ml-auto flex flex-wrap items-center gap-2">
-					<form method="POST" action="?/bulkApprove" class="contents">
-						{#each selectedIds as id}
-							<input type="hidden" name="candidateId" value={id} />
-						{/each}
-						<Button type="submit" size="sm" disabled={selectedIds.length === 0}>
-							<Check class="mr-1.5 h-3.5 w-3.5" />
-							Approve selected ({selectedIds.length})
-						</Button>
-					</form>
-					<form
-						method="POST"
-						action="?/bulkReject"
-						class="inline-flex items-center rounded-lg border border-[color:var(--rule)] bg-white/60"
-					>
-						{#each selectedIds as id}
-							<input type="hidden" name="candidateId" value={id} />
-						{/each}
-						<NativeSelect.Root
-							name="rejectionReason"
-							class="h-8 rounded-none rounded-l-lg border-0 border-r border-[color:var(--rule)] bg-transparent text-xs"
-						>
-							{#each Object.entries(rejectionLabel) as [value, label]}
-								<NativeSelect.Option {value}>{label}</NativeSelect.Option>
-							{/each}
-						</NativeSelect.Root>
-						<Button
-							type="submit"
-							variant="ghost"
-							size="sm"
-							disabled={selectedIds.length === 0}
-							class="rounded-l-none px-2.5 text-[var(--color-ember-700)] hover:bg-[color:color-mix(in_srgb,var(--color-ember-50)_80%,transparent)] hover:text-[var(--color-ember-900)]"
-						>
-							<X class="mr-1.5 h-3.5 w-3.5" />
-							Reject selected
-						</Button>
-					</form>
-				</div>
+						Grayed imports are decided one at a time.
+					</p>{/if}
 			</div>
-		</div>
-	{/if}
+		{/if}
+	{/snippet}
 
-	<!-- Candidate list -->
-	<div class="space-y-4">
-		{#each data.candidates as candidate}
-			{@const title = candidateTitle(candidate)}
-			{@const excerpt = candidateExcerpt(candidate)}
-			{@const image = candidateImage(candidate)}
-			{@const eligible = isBulkEligible(candidate)}
-			{@const isUpdate =
-				candidate.dedupeResult === 'update' || candidate.dedupeResult === 'ambiguous'}
-			{@const flags = qualityFlags(candidate)}
-			{@const aiFactsSummary = aiSummary(candidate)}
-			<Card.Root class="border border-[color:var(--rule)]">
-				<Card.Content class="space-y-4 p-5">
-					<!-- Header row -->
-					<div class="flex flex-wrap items-start gap-3">
-						{#if eligible}
-							<label class="mt-0.5 flex h-5 w-5 cursor-pointer items-center">
-								<input
-									type="checkbox"
-									class="h-4 w-4 rounded border-[color:var(--rule)]"
-									checked={selectedIds.includes(candidate.id)}
-									onchange={(e) =>
-										toggleSelected(candidate.id, (e.currentTarget as HTMLInputElement).checked)}
-								/>
-							</label>
-						{/if}
-						{#if image}
-							<img src={image} alt="" class="h-20 w-28 rounded-xl object-cover" />
-						{/if}
-						<div class="min-w-0 flex-1 space-y-1">
-							<h2 class="font-serif text-lg leading-tight font-semibold text-[var(--dark)]">
-								{title}
-							</h2>
-							{#if excerpt}
-								<p class="text-sm leading-5 text-[var(--mid)]">{excerpt}</p>
-							{/if}
-							<p class="text-xs text-[var(--mid)]">
-								From <a
-									href={`/admin/sources/${candidate.sourceId}`}
-									class="font-medium hover:underline">{candidate.sourceName}</a
-								>
-								· Imported {timeAgo(candidate.importedAt)}
-								{#if candidate.sourceItemUrl}
-									·
-									<a
-										href={candidate.sourceItemUrl}
-										target="_blank"
-										rel="noreferrer"
-										class="hover:underline"
-									>
-										View original
-									</a>
-								{/if}
-							</p>
-						</div>
-						<div class="flex shrink-0 flex-wrap items-center gap-2">
-							<span
-								class="inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] uppercase {dedupeClass(
-									candidate.dedupeResult ?? ''
-								)}"
-							>
-								{friendly(dedupeLabel, candidate.dedupeResult)}
-							</span>
-							<span
-								class="inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] uppercase {priorityClass(
-									candidate.priority ?? ''
-								)}"
-							>
-								{friendly(priorityLabel, candidate.priority)}
-							</span>
-							<span
-								class="inline-flex items-center rounded-full border border-[color:color-mix(in_srgb,var(--color-granite-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-alpine-snow-100)_94%,white)] px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] text-[var(--color-granite-700)] uppercase"
-							>
-								{friendly(coilLabel, candidate.coil)}
-							</span>
-						</div>
-					</div>
+	{#snippet empty()}
+		{#if filtered}<p class="self-start py-10 text-center text-sm text-[var(--mid)]" role="status">
+				No imports found.
+				<a class="font-medium text-link" href={resolve('/admin/sources/review')}
+					>Show all waiting imports</a
+				>
+			</p>{:else}
+			<Empty.Root>
+				<CircleCheck
+					aria-hidden="true"
+					class="mb-3 size-10 text-[var(--color-pinyon-600)]"
+					strokeWidth={1.5}
+				/>
+				<Empty.Header>
+					<h2 class="mb-1 text-lg font-semibold">All caught up</h2>
+					<Empty.Description
+						>What your sources find appears here before it is published.</Empty.Description
+					>
+				</Empty.Header>
+				<Empty.Content
+					><Button variant="outline" size="sm" href={resolve('/admin/sources')}>See sources</Button
+					></Empty.Content
+				>
+			</Empty.Root>
+		{/if}
+	{/snippet}
 
-					{#if candidate.matchedCanonicalTitle}
-						<div
-							class="rounded-xl border border-[color:color-mix(in_srgb,var(--color-flicker-300)_50%,transparent)] bg-[color:color-mix(in_srgb,var(--color-flicker-50)_60%,white)] px-4 py-2.5 text-sm"
-						>
-							<span class="font-medium text-[var(--color-flicker-900)]"
-								>Suggested existing listing:</span
-							>
-							<span class="ml-1 text-[var(--color-flicker-800)]"
-								>{candidate.matchedCanonicalTitle}</span
-							>
-						</div>
-					{/if}
+	{#snippet preview(entry)}<ImportReview
+			{entry}
+			choosing={!!picked}
+			bind:busy
+			onsaved={decided}
+			ontaken={() => split?.settle()}
+		/>{/snippet}
+</ReviewSplit>
 
-					{#if flags.length > 0}
-						<div class="flex flex-wrap gap-2">
-							{#each flags as flag}
-								<span
-									class="inline-flex items-center rounded-full border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/70 px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] text-[var(--mid)] uppercase"
-								>
-									{flag}
-								</span>
-							{/each}
-						</div>
-					{/if}
+{#snippet pager()}<Pager total={data.total} current={data.currentPage} pageSize={25} />{/snippet}
 
-					{#if aiFactsSummary}
-						<div class="text-xs font-medium tracking-[0.04em] text-[var(--mid)] uppercase">
-							AI extracted: {aiFactsSummary}
-						</div>
-					{/if}
-
-					<!-- Normalized data as friendly fields -->
-					{#if candidate.normalizedData && typeof candidate.normalizedData === 'object'}
-						<div
-							class="rounded-xl border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/40 px-4 py-3"
-						>
-							<p class="mb-3 text-[11px] font-bold tracking-[0.08em] text-[var(--mid)] uppercase">
-								Item details
-							</p>
-							<CandidateFieldCard
-								data={candidate.normalizedData as Record<string, unknown>}
-								coil={candidate.coil ?? ''}
-							/>
-						</div>
-					{/if}
-
-					<!-- Actions -->
-					<div class="flex flex-wrap items-center gap-2 border-t border-[color:var(--rule)] pt-4">
-						{#if isUpdate}
-							<Button href={`/admin/sources/review/${candidate.id}`} variant="secondary" size="sm">
-								<ArrowRight class="mr-1.5 h-3.5 w-3.5" />
-								Review details
-							</Button>
-						{:else}
-							<form
-								method="POST"
-								action="?/approve"
-								use:enhance={() =>
-									async ({ result, update }) => {
-										if (result.type === 'success') toast.success('Approved');
-										await update();
-									}}
-								class="inline"
-							>
-								<input type="hidden" name="id" value={candidate.id} />
-								<Button type="submit" size="sm">
-									<Check class="mr-1.5 h-3.5 w-3.5" />
-									Approve
-								</Button>
-							</form>
-						{/if}
-
-						<form
-							method="POST"
-							action="?/needsInfo"
-							use:enhance={() =>
-								async ({ result, update }) => {
-									if (result.type === 'success') toast.success('Marked as waiting on info');
-									await update();
-								}}
-							class="inline"
-						>
-							<input type="hidden" name="id" value={candidate.id} />
-							<Button type="submit" size="sm" variant="secondary">
-								<Clock3 class="mr-1.5 h-3.5 w-3.5" />
-								Needs info
-							</Button>
-						</form>
-
-						<form
-							method="POST"
-							action="?/reject"
-							use:enhance={() =>
-								async ({ result, update }) => {
-									if (result.type === 'success') toast.success('Rejected');
-									await update();
-								}}
-							class="inline-flex items-center rounded-lg border border-[color:var(--rule)] bg-white/60"
-						>
-							<input type="hidden" name="id" value={candidate.id} />
-							<NativeSelect.Root
-								name="rejectionReason"
-								class="h-8 rounded-none rounded-l-lg border-0 border-r border-[color:var(--rule)] bg-transparent text-xs"
-							>
-								{#each Object.entries(rejectionLabel) as [value, label]}
-									<NativeSelect.Option {value}>{label}</NativeSelect.Option>
-								{/each}
-							</NativeSelect.Root>
-							<Button
-								type="submit"
-								size="sm"
-								variant="ghost"
-								class="rounded-l-none px-2.5 text-[var(--color-ember-700)] hover:bg-[color:color-mix(in_srgb,var(--color-ember-50)_80%,transparent)] hover:text-[var(--color-ember-900)]"
-							>
-								<X class="mr-1.5 h-3.5 w-3.5" />
-								Reject
-							</Button>
-						</form>
-
-						<form
-							method="POST"
-							action="?/archive"
-							use:enhance={() =>
-								async ({ result, update }) => {
-									if (result.type === 'success') toast.success('Archived');
-									await update();
-								}}
-							class="ml-auto inline"
-						>
-							<input type="hidden" name="id" value={candidate.id} />
-							<Button type="submit" size="sm" variant="ghost">Archive</Button>
-						</form>
-
-						<a
-							href={`/admin/sources/review/${candidate.id}`}
-							class="ml-1 text-sm font-medium text-[var(--mid)] hover:text-primary hover:underline"
-						>
-							Full review
-						</a>
-					</div>
-
-					<!-- Debug (hidden by default) -->
-					<CollapsibleDebug
-						label="Raw data"
-						data={{ normalized: candidate.normalizedData, raw: candidate.rawData }}
-					/>
-				</Card.Content>
-			</Card.Root>
-		{:else}
-			<Card.Root>
-				<Card.Content class="py-12 text-center text-[var(--mid)]">
-					No items match the current filters.
-				</Card.Content>
-			</Card.Root>
+{#snippet choices()}
+	{@const [status, ...others] = filters}
+	<div class="px-2 py-1 text-xs font-medium text-muted-foreground">{status.label}</div>
+	{#each Object.entries(status.options) as [value, label] (value)}
+		<FilterChoice
+			{label}
+			pressed={status.value === value}
+			onclick={() => {
+				filtersOpen = false;
+				filterBy(status.name, value);
+			}}
+		/>
+	{/each}
+	<div class="mt-2 grid gap-3 border-t px-1 pt-3 pb-1">
+		{#each others as { name, label, value, options } (name)}
+			<OptionField
+				{name}
+				{label}
+				{value}
+				empty=""
+				options={toOptions(options)}
+				onchange={(next) => filterBy(name, next)}
+			/>
 		{/each}
 	</div>
+{/snippet}
 
-	<!-- Pagination -->
-	<div class="flex items-center justify-between text-sm text-[var(--mid)]">
-		<span>Showing {data.candidates.length} of {data.total} items</span>
-		<div class="flex items-center gap-2">
-			<Button
-				type="button"
-				variant="outline"
-				size="sm"
-				disabled={data.currentPage <= 1}
-				onclick={() => goPage(data.currentPage - 1)}
+<AlertDialog.Root bind:open={rejecting}>
+	<AlertDialog.Content {busy}>
+		<AlertDialog.Header>
+			<AlertDialog.Title
+				>Reject {picked?.length}
+				{picked?.length === 1 ? 'import' : 'imports'}?</AlertDialog.Title
 			>
-				Previous
-			</Button>
-			<span>Page {data.currentPage} of {totalPages}</span>
-			<Button
-				type="button"
-				variant="outline"
-				size="sm"
-				disabled={data.currentPage >= totalPages}
-				onclick={() => goPage(data.currentPage + 1)}
-			>
-				Next
-			</Button>
-		</div>
-	</div>
-</div>
+			<AlertDialog.Description>They will not be published.</AlertDialog.Description>
+		</AlertDialog.Header>
+		<form method="POST" action="?/bulkReject" use:enhance={together('rejected')} class="space-y-3">
+			{#each picked ?? [] as id (id)}<input type="hidden" name="candidateId" value={id} />{/each}
+			<OptionField
+				name="rejectionReason"
+				label="Reason"
+				value="other"
+				empty=""
+				options={toOptions(rejectionLabel)}
+			/>
+			<div class="space-y-1">
+				<label for="bulk-note" class="text-sm font-medium">Note (optional)</label>
+				<Textarea id="bulk-note" name="reviewNotes" rows={2} />
+			</div>
+			{#if problem}<p role="alert" class="text-sm text-destructive">{problem}</p>{/if}
+			<AlertDialog.Footer>
+				<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+				<AlertDialog.Action type="submit" aria-disabled={busy}
+					>{busy ? 'Rejecting…' : 'Reject'}</AlertDialog.Action
+				>
+			</AlertDialog.Footer>
+		</form>
+	</AlertDialog.Content>
+</AlertDialog.Root>

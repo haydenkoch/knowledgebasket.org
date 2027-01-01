@@ -7,12 +7,14 @@ import {
 	contentFingerprint,
 	runDedupeStrategies
 } from '../src/lib/server/ingestion/dedupe';
-import { applyAiEnrichment } from '../src/lib/server/ingestion/ai-enrichment';
+import {
+	applyAiEnrichment,
+	shouldRunAiEnrichment
+} from '../src/lib/server/ingestion/ai-enrichment';
 import { icalGenericAdapter } from '../src/lib/server/ingestion/adapters/ical-generic';
 import { enrichNormalizedRecords } from '../src/lib/server/ingestion/detail-enrichment';
 import { validateSourceConfig } from '../src/lib/server/ingestion/validation';
 import { planCandidateMerge } from '../src/lib/server/import-candidate-merge';
-import { getSourceProvenanceByPublishedRecord } from '../src/lib/server/source-provenance';
 import type { IngestionPreviewResult, IngestionResult } from '../src/lib/server/ingestion/types';
 import { _createSourceDetailActions } from '../src/routes/admin/sources/[id]/+page.server';
 import {
@@ -29,32 +31,16 @@ const fixturePath = path.resolve(
 	'fixtures',
 	'smithsonian-sample.ics'
 );
-// The committed fixture always runs, so standalone CI still checks a seed.
-// The shared seed-sources.json (same lookup as scripts/seed-sources.ts) is
-// what the seed commands load; validate it too whenever it is present.
-const fixtureSeedSourcesPath = path.resolve(
-	path.dirname(fileURLToPath(import.meta.url)),
-	'fixtures',
-	'automated-seed-sources.json'
-);
+// The shared seed-sources.json (same lookup as scripts/seed-sources.ts) is what
+// the seed commands load; validate it whenever it is present. The committed
+// source catalog is checked in seed-sources.test.ts.
 const sharedSeedSourcesPath = [
 	path.resolve(process.cwd(), 'source-ops', 'data', 'seed-sources.json'),
 	path.resolve(process.cwd(), '..', 'source-ops', 'data', 'seed-sources.json'),
 	path.resolve(process.cwd(), '..', 'kb-data', 'source-ops', 'data', 'seed-sources.json'),
 	path.resolve(process.cwd(), '..', '..', 'kb-data', 'source-ops', 'data', 'seed-sources.json')
 ].find((candidatePath) => existsSync(candidatePath));
-const seedSourceFiles = [
-	{ label: 'committed fixture', filePath: fixtureSeedSourcesPath, expectedAutomated: 10 },
-	...(sharedSeedSourcesPath
-		? [
-				{
-					label: 'shared seed-sources.json',
-					filePath: sharedSeedSourcesPath,
-					expectedAutomated: null
-				}
-			]
-		: [])
-];
+const seedSourceFiles = sharedSeedSourcesPath ? [sharedSeedSourcesPath] : [];
 const icsFixture = readFileSync(fixturePath, 'utf8');
 
 describe('ingestion dedupe helpers', () => {
@@ -255,10 +241,9 @@ describe('detail enrichment', () => {
 	it('enriches normalized event records from their HTML detail page', async () => {
 		vi.stubGlobal(
 			'fetch',
-			vi.fn(async () => ({
-				ok: true,
-				status: 200,
-				text: async () => `
+			vi.fn(
+				async () =>
+					new Response(`
 					<html>
 						<head>
 							<meta property="og:image" content="https://example.com/event.jpg" />
@@ -271,8 +256,8 @@ describe('detail enrichment', () => {
 							<a class="tribe-events-event-url" href="https://example.com/register">Register</a>
 						</body>
 					</html>
-				`
-			}))
+				`)
+			)
 		);
 
 		const result = await enrichNormalizedRecords(
@@ -401,10 +386,9 @@ describe('detail enrichment', () => {
 	it('captures lazy images, structured URLs, and separate application links from the detail page', async () => {
 		vi.stubGlobal(
 			'fetch',
-			vi.fn(async () => ({
-				ok: true,
-				status: 200,
-				text: async () => `
+			vi.fn(
+				async () =>
+					new Response(`
 					<html>
 						<head>
 							<script type="application/ld+json">
@@ -432,8 +416,8 @@ describe('detail enrichment', () => {
 							<a href="https://vendors.example.org/apply">Vendor application</a>
 						</body>
 					</html>
-				`
-			}))
+				`)
+			)
 		);
 
 		const result = await enrichNormalizedRecords(
@@ -518,10 +502,9 @@ describe('detail enrichment', () => {
 	it('prefers the event image over logos and submit-event promo graphics', async () => {
 		vi.stubGlobal(
 			'fetch',
-			vi.fn(async () => ({
-				ok: true,
-				status: 200,
-				text: async () => `
+			vi.fn(
+				async () =>
+					new Response(`
 					<html>
 						<body>
 							<header class="header">
@@ -562,8 +545,8 @@ describe('detail enrichment', () => {
 							</footer>
 						</body>
 					</html>
-				`
-			}))
+				`)
+			)
 		);
 
 		const result = await enrichNormalizedRecords(
@@ -635,10 +618,9 @@ describe('detail enrichment', () => {
 	it('parses Native California detail-page text for cost, corrected date, and venue parts', async () => {
 		vi.stubGlobal(
 			'fetch',
-			vi.fn(async () => ({
-				ok: true,
-				status: 200,
-				text: async () => `
+			vi.fn(
+				async () =>
+					new Response(`
 					<html>
 						<body>
 							<div class="tribe-events-content">
@@ -652,8 +634,8 @@ describe('detail enrichment', () => {
 							<div class="tribe-address">1960 Johnson Ranch Drive, Roseville, CA 95661</div>
 						</body>
 					</html>
-				`
-			}))
+				`)
+			)
 		);
 
 		const result = await enrichNormalizedRecords(
@@ -728,7 +710,9 @@ describe('detail enrichment', () => {
 				location_city: 'Roseville',
 				location_state: 'CA',
 				location_zip: '95661',
-				start_date: '2026-05-16T07:00:00.000Z',
+				// The page names a day with no time: an all-day event on that day.
+				start_date: '2026-05-16T00:00:00.000Z',
+				is_all_day: true,
 				cost: '$55.00'
 			})
 		);
@@ -739,6 +723,13 @@ describe('ai enrichment', () => {
 	beforeEach(() => {
 		vi.restoreAllMocks();
 		process.env.OPENAI_API_KEY = 'test-key';
+	});
+
+	it('only spends model calls when this source has explicitly opted in', () => {
+		const enabled = (adapterConfig: object) => shouldRunAiEnrichment({ adapterConfig } as never);
+		expect(enabled({})).toBe(false);
+		expect(enabled({ aiEnrichment: { enabled: false } })).toBe(false);
+		expect(enabled({ aiEnrichment: { enabled: true } })).toBe(true);
 	});
 
 	it('extracts flexible facts, fills safe gaps, and preserves conflicts for review', async () => {
@@ -756,7 +747,7 @@ describe('ai enrichment', () => {
 								amount: 55,
 								currency: 'USD',
 								priceText: '$55.00',
-								notes: null,
+								notes: '',
 								confidence: 0.91
 							}
 						],
@@ -814,66 +805,77 @@ describe('ai enrichment', () => {
 			}
 		} as never;
 
-		const result = await applyAiEnrichment(
-			source,
-			[
-				{
-					fields: {
+		const previous = new Map<
+			string,
+			import('../src/lib/server/ingestion/types').AiExtractedFacts
+		>();
+		const run = () =>
+			applyAiEnrichment(
+				source,
+				[
+					{
+						fields: {
+							description:
+								'Make your own elderberry clapper stick... Date: 2026-05-16 Location: Maidu Activity Center - 1960 Johnson Ranch Drive, Roseville, CA 95661 Cost: $55.00'
+						},
+						sourceItemId: 'evt-1',
+						sourceItemUrl:
+							'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop'
+					}
+				],
+				[
+					{
+						coil: 'events',
+						title: 'Elderberry Clapper Stick Workshop',
 						description:
-							'Make your own elderberry clapper stick... Date: 2026-05-16 Location: Maidu Activity Center - 1960 Johnson Ranch Drive, Roseville, CA 95661 Cost: $55.00'
-					},
-					sourceItemId: 'evt-1',
-					sourceItemUrl:
-						'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop'
-				}
-			],
-			[
-				{
-					coil: 'events',
-					title: 'Elderberry Clapper Stick Workshop',
-					description:
-						'Make your own elderberry clapper stick, a musical instrument used throughout history by California Indigenous peoples. Learn about its cultural significance while shaping, decorating, and assembling your instrument.',
-					url: 'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
-					organization_name: null,
-					organization_id: null,
-					tags: [],
-					region: null,
-					image_url: null,
-					start_date: '2001-05-16T07:00:00.000Z',
-					end_date: null,
-					start_time: '2001-05-16T07:00:00.000Z',
-					end_time: null,
-					timezone: null,
-					location_name: '1960 Johnson Ranch Drive, Roseville, CA, United States',
-					location_address: '1960 Johnson Ranch Drive, Roseville, CA, United States',
-					location_city: null,
-					location_state: null,
-					location_zip: null,
-					is_virtual: false,
-					virtual_url: null,
-					is_recurring: false,
-					recurrence_rule: null,
-					event_type: null,
-					registration_url:
-						'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
-					cost: null
-				}
-			],
-			[{}],
-			[
-				{
-					detail_page: [
-						{
-							url: 'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
-							role: 'detail_page',
-							source: 'detail_page',
-							confidence: 1
-						}
-					]
-				}
-			],
-			[{}]
-		);
+							'Make your own elderberry clapper stick, a musical instrument used throughout history by California Indigenous peoples. Learn about its cultural significance while shaping, decorating, and assembling your instrument.',
+						url: 'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
+						organization_name: null,
+						organization_id: null,
+						tags: [],
+						region: null,
+						image_url: null,
+						start_date: '2001-05-16T07:00:00.000Z',
+						end_date: null,
+						start_time: '2001-05-16T07:00:00.000Z',
+						end_time: null,
+						timezone: null,
+						location_name: '1960 Johnson Ranch Drive, Roseville, CA, United States',
+						location_address: '1960 Johnson Ranch Drive, Roseville, CA, United States',
+						location_city: null,
+						location_state: null,
+						location_zip: null,
+						is_virtual: false,
+						virtual_url: null,
+						is_recurring: false,
+						recurrence_rule: null,
+						event_type: null,
+						registration_url:
+							'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
+						cost: null
+					}
+				],
+				[{}],
+				[
+					{
+						detail_page: [
+							{
+								url: 'https://newsfromnativecalifornia.com/event/elderberry-clapper-stick-workshop',
+								role: 'detail_page',
+								source: 'detail_page',
+								confidence: 1
+							}
+						]
+					}
+				],
+				[{}],
+				previous
+			);
+		const result = await run();
+		const again = await run();
+		expect(again.stats.attempted).toBe(0);
+		expect(again.records).toEqual(result.records);
+		expect(again.extractedFacts).toEqual(result.extractedFacts);
 
 		expect(result.records[0]).toEqual(
 			expect.objectContaining({
@@ -925,6 +927,7 @@ describe('source detail actions', () => {
 		const previewSource = vi.fn(async () => preview);
 		const ingestSource = vi.fn();
 		const actions = _createSourceDetailActions({
+			getSourceById: vi.fn() as never,
 			updateSource: vi.fn() as never,
 			previewSource,
 			ingestSource: ingestSource as never,
@@ -979,6 +982,7 @@ describe('source detail actions', () => {
 		};
 
 		const actions = _createSourceDetailActions({
+			getSourceById: vi.fn() as never,
 			updateSource: vi.fn() as never,
 			previewSource: vi.fn() as never,
 			ingestSource: vi.fn(async () => importResult) as never,
@@ -998,9 +1002,35 @@ describe('source detail actions', () => {
 		);
 	});
 
+	it('answers 409 when another runner is already ingesting the source', async () => {
+		const { SourceBusyError } = await import('../src/lib/server/ingestion/scheduler');
+		const actions = _createSourceDetailActions({
+			getSourceById: vi.fn() as never,
+			updateSource: vi.fn() as never,
+			previewSource: vi.fn() as never,
+			ingestSource: vi.fn(async () => {
+				throw new SourceBusyError();
+			}) as never,
+			runSourceNow: vi.fn() as never
+		});
+
+		const result = await actions.runImport!({
+			params: { id: 'source-1' },
+			locals: { user: { id: 'admin-1' } }
+		} as never);
+
+		expect(result).toEqual(
+			expect.objectContaining({
+				status: 409,
+				data: { error: 'Source is already being ingested by another runner.' }
+			})
+		);
+	});
+
 	it('passes quarantine and source-ops metadata through updateSource', async () => {
 		const updateSource = vi.fn(async () => null);
 		const actions = _createSourceDetailActions({
+			getSourceById: vi.fn() as never,
 			updateSource: updateSource as never,
 			previewSource: vi.fn() as never,
 			ingestSource: vi.fn() as never,
@@ -1035,6 +1065,154 @@ describe('source detail actions', () => {
 				quarantined: false
 			})
 		);
+	});
+});
+
+describe('source edit form times', () => {
+	async function save(fields: Record<string, string>) {
+		const updateSource = vi.fn(async () => null);
+		const actions = _createSourceDetailActions({
+			getSourceById: vi.fn() as never,
+			updateSource: updateSource as never,
+			previewSource: vi.fn() as never,
+			ingestSource: vi.fn() as never,
+			runSourceNow: vi.fn() as never
+		});
+		await actions.updateSource!({
+			params: { id: 'source-1' },
+			request: new Request('http://localhost', {
+				method: 'POST',
+				body: new URLSearchParams({ name: 'Source', sourceUrl: 'https://example.test', ...fields })
+			})
+		} as never);
+		return (updateSource.mock.calls[0] as unknown[])[1] as Record<string, unknown>;
+	}
+
+	it('reads the next check time as Pacific time', async () => {
+		const zone = process.env.TZ;
+		try {
+			for (const server of ['UTC', 'America/New_York']) {
+				process.env.TZ = server;
+				const saved = await save({ nextCheckAt: '2026-06-08T10:00' });
+				expect((saved.nextCheckAt as Date).toISOString()).toBe('2026-06-08T17:00:00.000Z');
+				const winter = await save({ nextCheckAt: '2026-12-20T10:00' });
+				expect((winter.nextCheckAt as Date).toISOString()).toBe('2026-12-20T18:00:00.000Z');
+			}
+		} finally {
+			process.env.TZ = zone;
+		}
+	});
+
+	it('leaves the next check, pause and deprecated facts alone when the form sends none', async () => {
+		const saved = await save({ nextCheckAt: '' });
+		expect(saved.nextCheckAt).toBeUndefined();
+		expect('pausedAt' in saved || 'pauseReason' in saved).toBe(false);
+		expect('deprecatedAt' in saved).toBe(false);
+	});
+
+	it('saves the feed address where checks read it', async () => {
+		const old = 'https://example.test/feed/';
+		const next = 'https://example.test/new';
+		const loaded = {
+			adapterConfig: JSON.stringify({ fetchUrl: old, limit: 5 }),
+			loadedReaderAddress: old,
+			loadedSourceUrl: 'https://example.test'
+		};
+		// Untouched: the settings stay as posted and the separate field is not written.
+		const same = await save({ ...loaded, loadedFetchUrl: '', fetchUrl: old });
+		expect(same.adapterConfig).toEqual({ fetchUrl: old, limit: 5 });
+		expect('fetchUrl' in same).toBe(false);
+		// The separate field was a copy, stored without the final slash.
+		const copy = await save({ ...loaded, loadedFetchUrl: old.slice(0, -1), fetchUrl: next });
+		expect(copy.adapterConfig).toEqual({ fetchUrl: next, limit: 5 });
+		expect(copy.fetchUrl).toBe(next);
+		// A final slash can matter to the other website, so it is a change too.
+		const slash = await save({ ...loaded, loadedFetchUrl: '', fetchUrl: old.slice(0, -1) });
+		expect(slash.adapterConfig).toEqual({ fetchUrl: old.slice(0, -1), limit: 5 });
+		// It was empty on purpose, so only the settings change.
+		const apart = await save({ ...loaded, loadedFetchUrl: '', fetchUrl: next });
+		expect(apart.adapterConfig).toEqual({ fetchUrl: next, limit: 5 });
+		expect('fetchUrl' in apart).toBe(false);
+		const empty = await save({ ...loaded, loadedFetchUrl: old, fetchUrl: '' });
+		expect(JSON.stringify(empty.adapterConfig)).toBe('{"limit":5}');
+		expect(empty.fetchUrl).toBeNull();
+		// A source without an address in its settings keeps using the separate field.
+		expect(await save({ adapterConfig: '{}', fetchUrl: next })).toMatchObject({
+			adapterConfig: {},
+			fetchUrl: next
+		});
+	});
+
+	it('refuses a feed address in the settings that is not public', async () => {
+		const updateSource = vi.fn();
+		const actions = _createSourceDetailActions({ updateSource } as never);
+		const result = await actions.updateSource!({
+			params: { id: 'source-1' },
+			request: new Request('http://localhost', {
+				method: 'POST',
+				body: new URLSearchParams({
+					name: 'Source',
+					sourceUrl: 'https://example.test',
+					adapterConfig: '{"fetchUrl":"https://example.test/feed"}',
+					loadedReaderAddress: 'https://example.test/feed',
+					loadedFetchUrl: '',
+					fetchUrl: 'http://127.0.0.1/feed'
+				})
+			})
+		} as never);
+		expect(result).toMatchObject({
+			status: 400,
+			data: { error: 'Enter the full feed address, starting with https://' }
+		});
+		expect(updateSource).not.toHaveBeenCalled();
+	});
+});
+
+describe('source edit form opened before a run finished', () => {
+	async function save(fields: Record<string, string>) {
+		const updateSource = vi.fn(async () => null);
+		const actions = _createSourceDetailActions({
+			getSourceById: vi.fn() as never,
+			updateSource: updateSource as never,
+			previewSource: vi.fn() as never,
+			ingestSource: vi.fn() as never,
+			runSourceNow: vi.fn() as never
+		});
+		await actions.updateSource!({
+			params: { id: 'source-1' },
+			request: new Request('http://localhost', {
+				method: 'POST',
+				body: new URLSearchParams({ name: 'Source', sourceUrl: 'https://example.test', ...fields })
+			})
+		} as never);
+		return (updateSource.mock.calls[0] as unknown[])[1] as Record<string, unknown>;
+	}
+	const loaded = {
+		loadedStatus: 'active',
+		loadedHealthStatus: 'unknown',
+		loadedEnabled: 'true'
+	};
+
+	it('does not write status, health or enabled that staff left as loaded', async () => {
+		const saved = await save({
+			...loaded,
+			status: 'active',
+			healthStatus: 'unknown',
+			enabled: 'on'
+		});
+		expect(saved.status).toBeUndefined();
+		expect(saved.healthStatus).toBeUndefined();
+		expect(saved.enabled).toBeUndefined();
+	});
+
+	it('writes the ones staff changed', async () => {
+		const saved = await save({ ...loaded, status: 'configuring', healthStatus: 'broken' });
+		expect(saved).toMatchObject({ status: 'configuring', healthStatus: 'broken', enabled: false });
+	});
+
+	it('writes all three for a form without the loaded values', async () => {
+		const saved = await save({ status: 'active', enabled: 'on' });
+		expect(saved).toMatchObject({ status: 'active', healthStatus: 'unknown', enabled: true });
 	});
 });
 
@@ -1192,6 +1370,31 @@ describe('merge-safe source publishing', () => {
 		);
 		expect(merge.preservedFields).toHaveLength(0);
 		expect(merge.nextSnapshot.title).toBe('Knowledge Gathering 2026');
+	});
+
+	it('patches rescheduled event dates as Date values the timestamp columns accept', () => {
+		const snapshot = {
+			title: 'Knowledge Gathering',
+			start_date: '2026-05-10T18:00:00.000Z',
+			end_date: '2026-05-10T20:00:00.000Z'
+		};
+		const merge = planCandidateMerge(
+			'events',
+			{
+				coil: 'events',
+				title: 'Knowledge Gathering',
+				start_date: '2026-06-14T18:00:00.000Z',
+				end_date: '2026-06-14T20:00:00.000Z'
+			},
+			snapshot,
+			snapshot
+		);
+
+		expect(merge.appliedFields.map((field) => field.field)).toEqual(
+			expect.arrayContaining(['start_date', 'end_date'])
+		);
+		expect(merge.patch.startDate).toEqual(new Date('2026-06-14T18:00:00.000Z'));
+		expect(merge.patch.endDate).toEqual(new Date('2026-06-14T20:00:00.000Z'));
 	});
 
 	it('preserves curator-edited live values on update candidates', () => {
@@ -1391,8 +1594,9 @@ describe('approveCandidate publishing', () => {
 		expect(fakeDb.state.canonicalRecords[0]?.sourceSnapshot).toEqual(
 			expect.objectContaining({
 				title: 'Knowledge Gathering',
+				// Stored in published (sanitized) shape so it can be compared with the live row.
 				description:
-					'A community event <strong>with details</strong><img src="https://example.com/x.png" onerror="alert(1)"><script>alert(1)</script>'
+					'A community event <strong>with details</strong><img src="https://example.com/x.png" />'
 			})
 		);
 		expect(fakeDb.state.sourceRecordLinks).toHaveLength(1);
@@ -1496,6 +1700,7 @@ describe('approveCandidate publishing', () => {
 			events: [
 				{
 					id: 'evt-1',
+					startDate: new Date('2026-05-10T18:00:00.000Z'),
 					slug: 'knowledge-gathering',
 					title: 'Knowledge Gathering'
 				}
@@ -1636,153 +1841,50 @@ describe('approveCandidate publishing', () => {
 	});
 });
 
-describe.each(seedSourceFiles)(
-	'seeded automated source configs ($label)',
-	({ filePath, expectedAutomated }) => {
-		it('ship explicit config for all curated html and rss starter sources', () => {
-			const seedSources = JSON.parse(readFileSync(filePath, 'utf8')) as Array<
-				Record<string, unknown>
-			>;
-			const automated = seedSources.filter((source) =>
-				['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
-			);
-
-			if (expectedAutomated !== null) expect(automated).toHaveLength(expectedAutomated);
-			else expect(automated.length).toBeGreaterThan(0);
-
-			for (const source of automated) {
-				expect(source.adapter_config ?? source.adapterConfig).toBeTruthy();
-				expect(
-					Object.keys((source.adapter_config ?? source.adapterConfig) as Record<string, unknown>)
-				).not.toHaveLength(0);
-			}
-		});
-
-		it('validate cleanly through the app adapter registry', () => {
-			const seedSources = JSON.parse(readFileSync(filePath, 'utf8')) as Array<
-				Record<string, unknown>
-			>;
-			const automated = seedSources.filter((source) =>
-				['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
-			);
-
-			for (const source of automated) {
-				const validation = validateSourceConfig({
-					id: String(source.slug ?? source.name),
-					name: String(source.name),
-					slug: String(source.slug),
-					sourceUrl: String(source.source_url ?? source.sourceUrl ?? ''),
-					fetchUrl: (source.fetch_url ?? source.fetchUrl ?? null) as string | null,
-					adapterType: String(source.adapter_type ?? source.adapterType),
-					adapterConfig: (source.adapter_config ?? source.adapterConfig ?? {}) as Record<
-						string,
-						unknown
-					>
-				} as never);
-
-				expect(validation.valid, `${source.slug} should validate`).toBe(true);
-				expect(validation.errors).toHaveLength(0);
-			}
-		});
-	}
-);
-
-describe('source provenance helper', () => {
-	it('returns primary-source public provenance for a published record', async () => {
-		const canonical = {
-			id: 'canon-1',
-			coil: 'events',
-			publishedRecordId: 'evt-1',
-			primarySourceId: 'source-2',
-			sourceCount: 2
-		};
-		const joinedLinks = [
-			{
-				link: {
-					sourceItemUrl: 'https://example.com/secondary',
-					sourceAttribution: 'Secondary source',
-					lastSyncAt: new Date('2026-03-01T00:00:00.000Z'),
-					lastSeenAt: new Date('2026-03-01T00:00:00.000Z'),
-					isPrimary: false
-				},
-				source: {
-					id: 'source-1',
-					name: 'Secondary Source',
-					slug: 'secondary-source',
-					homepageUrl: 'https://example.com/secondary-home',
-					sourceUrl: 'https://example.com/secondary-source',
-					attributionText: 'Secondary attribution'
-				}
-			},
-			{
-				link: {
-					sourceItemUrl: 'https://example.com/original-listing',
-					sourceAttribution: null,
-					lastSyncAt: new Date('2026-03-15T00:00:00.000Z'),
-					lastSeenAt: new Date('2026-03-14T00:00:00.000Z'),
-					isPrimary: true
-				},
-				source: {
-					id: 'source-2',
-					name: 'Primary Source',
-					slug: 'primary-source',
-					homepageUrl: 'https://example.com/source-home',
-					sourceUrl: 'https://example.com/source',
-					attributionText: 'Primary attribution'
-				}
-			}
-		];
-
-		const database = {
-			select(selection?: unknown) {
-				if (selection) {
-					return {
-						from() {
-							return {
-								where() {
-									return {
-										limit: async () => [canonical]
-									};
-								},
-								innerJoin() {
-									return {
-										where: async () => joinedLinks
-									};
-								}
-							};
-						}
-					};
-				}
-
-				return {
-					from() {
-						return {
-							where() {
-								return {
-									limit: async () => [canonical]
-								};
-							}
-						};
-					}
-				};
-			}
-		};
-
-		const provenance = await getSourceProvenanceByPublishedRecord(
-			'events',
-			'evt-1',
-			database as never
+describe.each(seedSourceFiles)('seeded automated source configs (%s)', (filePath) => {
+	it('ship explicit config for all curated html and rss starter sources', () => {
+		const seedSources = JSON.parse(readFileSync(filePath, 'utf8')) as Array<
+			Record<string, unknown>
+		>;
+		const automated = seedSources.filter((source) =>
+			['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
 		);
 
-		expect(provenance).toEqual({
-			sourceName: 'Primary Source',
-			sourceSlug: 'primary-source',
-			sourceUrl: 'https://example.com/source-home',
-			sourceItemUrl: 'https://example.com/original-listing',
-			attributionText: 'Primary attribution',
-			lastSyncedAt: '2026-03-15T00:00:00.000Z',
-			sourceCount: 2
-		});
+		expect(automated.length).toBeGreaterThan(0);
+
+		for (const source of automated) {
+			expect(source.adapter_config ?? source.adapterConfig).toBeTruthy();
+			expect(
+				Object.keys((source.adapter_config ?? source.adapterConfig) as Record<string, unknown>)
+			).not.toHaveLength(0);
+		}
+	});
+
+	it('validate cleanly through the app adapter registry', () => {
+		const seedSources = JSON.parse(readFileSync(filePath, 'utf8')) as Array<
+			Record<string, unknown>
+		>;
+		const automated = seedSources.filter((source) =>
+			['html_selector', 'rss_generic'].includes(String(source.adapter_type ?? source.adapterType))
+		);
+
+		for (const source of automated) {
+			const validation = validateSourceConfig({
+				id: String(source.slug ?? source.name),
+				name: String(source.name),
+				slug: String(source.slug),
+				sourceUrl: String(source.source_url ?? source.sourceUrl ?? ''),
+				fetchUrl: (source.fetch_url ?? source.fetchUrl ?? null) as string | null,
+				adapterType: String(source.adapter_type ?? source.adapterType),
+				adapterConfig: (source.adapter_config ?? source.adapterConfig ?? {}) as Record<
+					string,
+					unknown
+				>
+			} as never);
+
+			expect(validation.valid, `${source.slug} should validate`).toBe(true);
+			expect(validation.errors).toHaveLength(0);
+		}
 	});
 });
 
@@ -1827,10 +1929,16 @@ function createFakeDb(initial: {
 								: tableName(table) === tableName(events)
 									? state.events
 									: [];
+				const project = (list: Array<Record<string, unknown>>) =>
+					list.map((row) => projectRow(row, selection));
 				return {
 					where: () => ({
-						limit: async (count: number) =>
-							rows.slice(0, count).map((row) => projectRow(row, selection))
+						limit: (count: number) => {
+							const result = Promise.resolve(project(rows.slice(0, count)));
+							// Row locks (`.for('update')`) are no-ops in this in-memory stand-in.
+							return Object.assign(result, { for: () => result });
+						},
+						for: async () => project(rows)
 					})
 				};
 			}
@@ -1874,11 +1982,13 @@ function createFakeDb(initial: {
 							}))
 						);
 						return {
-							returning: async () => rows
+							returning: async () => rows,
+							onConflictDoNothing: async () => []
 						};
 					}
 					return {
-						returning: async () => []
+						returning: async () => [],
+						onConflictDoNothing: async () => []
 					};
 				}
 			};

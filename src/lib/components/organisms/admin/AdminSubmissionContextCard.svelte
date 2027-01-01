@@ -1,15 +1,8 @@
 <script lang="ts">
-	import * as Card from '$lib/components/ui/card/index.js';
+	import { formatDateTime } from '$lib/admin/labels';
+	import Disclosure from './Disclosure.svelte';
 
-	interface Props {
-		createdAt?: string | null;
-		submitterName?: string | null;
-		submitterEmail?: string | null;
-		contactName?: string | null;
-		contactEmail?: string | null;
-		contactPhone?: string | null;
-	}
-
+	/** Who sent the listing in, and how to reach them. */
 	let {
 		createdAt = null,
 		submitterName = null,
@@ -17,62 +10,38 @@
 		contactName = null,
 		contactEmail = null,
 		contactPhone = null
-	}: Props = $props();
-
-	const hasSubmissionContext = $derived(
-		Boolean(
-			createdAt || submitterName || submitterEmail || contactName || contactEmail || contactPhone
-		)
+	}: {
+		createdAt?: string | null;
+		submitterName?: string | null;
+		submitterEmail?: string | null;
+		contactName?: string | null;
+		contactEmail?: string | null;
+		contactPhone?: string | null;
+	} = $props();
+	const sender = $derived(submitterName ?? submitterEmail);
+	const rows = $derived(
+		[
+			['Received', createdAt && formatDateTime(createdAt)],
+			['Sent by', submitterName],
+			['Their email', submitterEmail],
+			['Contact', contactName],
+			['Email', contactEmail === submitterEmail ? null : contactEmail],
+			['Phone', contactPhone]
+		].filter((row): row is [string, string] => Boolean(row[1]))
 	);
 </script>
 
-<Card.Root>
-	<Card.Header>
-		<Card.Title>Submission context</Card.Title>
-		<Card.Description
-			>Saved public-submission details and moderation handoff context.</Card.Description
-		>
-	</Card.Header>
-	<Card.Content class="space-y-2 text-sm">
-		{#if hasSubmissionContext}
-			{#if createdAt}
-				<p>
-					Submitted on
-					<span class="font-medium">{new Date(createdAt).toLocaleString()}</span>
-				</p>
-			{/if}
-			{#if submitterName || submitterEmail}
-				<p>
-					Submitted by
-					<span class="font-medium">{submitterName ?? submitterEmail}</span>
-				</p>
-			{/if}
-			{#if contactName || contactEmail || contactPhone}
-				<div
-					class="rounded-xl border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/45 p-3"
-				>
-					<p class="text-[11px] font-semibold tracking-[0.08em] text-[var(--mid)] uppercase">
-						Public contact
-					</p>
-					<div class="mt-2 space-y-1">
-						{#if contactName}
-							<p>{contactName}</p>
-						{/if}
-						{#if contactEmail}
-							<p>
-								<a class="text-[var(--teal)] hover:underline" href={`mailto:${contactEmail}`}>
-									{contactEmail}
-								</a>
-							</p>
-						{/if}
-						{#if contactPhone}
-							<p>{contactPhone}</p>
-						{/if}
-					</div>
-				</div>
-			{/if}
-		{:else}
-			<p class="text-[var(--mid)]">No public submission metadata is stored for this record.</p>
-		{/if}
-	</Card.Content>
-</Card.Root>
+{#if sender || contactName || contactEmail || contactPhone}
+	<Disclosure title={sender ? `From ${sender}` : 'Contact'}>
+		<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+			{#each rows as [label, text] (label)}
+				<dt>{label}</dt>
+				<dd class="wrap-anywhere text-foreground">
+					{#if text.includes('@')}<a class="text-link hover:text-primary" href="mailto:{text}"
+							>{text}</a
+						>{:else}{text}{/if}
+				</dd>
+			{/each}
+		</dl>
+	</Disclosure>
+{/if}

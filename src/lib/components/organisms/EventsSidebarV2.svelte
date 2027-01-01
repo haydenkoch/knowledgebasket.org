@@ -1,6 +1,9 @@
 <script lang="ts">
-	import { ChevronDown, Check, X, Sparkles, AlarmClock, Ban } from '@lucide/svelte';
-	import type { EventItem } from '$lib/data/kb';
+	import { resolve } from '$app/paths';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Check from '@lucide/svelte/icons/check';
+	import X from '@lucide/svelte/icons/x';
+	import type { EventsPageItem } from '$lib/server/listing-cards';
 	import * as Popover from '$lib/components/ui/popover/index.js';
 	import * as Command from '$lib/components/ui/command/index.js';
 	import * as Select from '$lib/components/ui/select/index.js';
@@ -9,58 +12,23 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import KbSidebar from '$lib/components/organisms/KbSidebar.svelte';
 	import EventsViewSelector from '$lib/components/molecules/EventsViewSelector.svelte';
-	import { eventTypeGroups } from '$lib/data/formSchema';
 	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
 	import { getEventCostFilterLabel } from '$lib/utils/event-pricing';
-	import { EVENTS_SORT_OPTIONS, type EventsSortKey } from '$lib/hooks/use-events-filters-v2.svelte';
-
-	type EventFiltersV2 = {
-		searchQuery: string;
-		regionSelect: string[];
-		typeSelect: string[];
-		costFilter: string[];
-		formatSelect: string[];
-		audienceSelect: string[];
-		sortBy: EventsSortKey;
-		featuredOnly: boolean;
-		hideSoldOut: boolean;
-		registrationOpen: boolean;
-		closingThisWeek: boolean;
-		regionValuesVisible: string[];
-		regionCountsInRange: Record<string, number>;
-		audienceValuesVisible: string[];
-		audienceCountsInRange: Record<string, number>;
-		costValuesVisible: string[];
-		costCountsInRange: Record<string, number>;
-		formatCountsInRange: Record<string, number>;
-		dateBuckets: {
-			buckets: { label: string; start: number; end: number; count: number }[];
-			maxCount: number;
-		};
-		numBuckets: number;
-		sliderMinIx: number;
-		sliderMaxIx: number;
-		rangeStart: number;
-		rangeEnd: number;
-		todayStart: number;
-		defaultRangeEnd: number;
-		typeTagsVisible: string[];
-		handleSliderChange: (vals: number[]) => void;
-		handleSliderCommit: (vals: number[]) => void;
-		setRangeFromIndices: (minIx: number, maxIx: number) => void;
-		clearFilters: () => void;
-		[key: string]: unknown;
-	};
+	import { siteNow, weekendRange } from '$lib/utils/format';
+	import {
+		EVENTS_SORT_OPTIONS,
+		type EventsSortKey,
+		type useEventsFiltersV2
+	} from '$lib/hooks/use-events-filters-v2.svelte';
 
 	interface Props {
-		filters: EventFiltersV2;
+		filters: ReturnType<typeof useEventsFiltersV2>;
 		eventView: 'cards' | 'list' | 'calendar';
 		mobileMode?: boolean;
 		formatCostLabel: () => string;
-		regionTriggerLabel: string;
 		activeFilterCount?: number;
 		isExpanded?: boolean;
-		mobileSuggestions?: EventItem[];
+		mobileSuggestions?: EventsPageItem[];
 		onTypeRemove: (label: string) => void;
 		onClear: () => void;
 	}
@@ -80,14 +48,8 @@
 	const mobileUi = $derived(mobileMode ?? isMobile.current);
 
 	// ── Slider local state ────────────────────────────────────────────────────
-	let localMin = $state(0);
-	let localMax = $state(23);
-	$effect(() => {
-		localMin = filters.sliderMinIx;
-	});
-	$effect(() => {
-		localMax = filters.sliderMaxIx;
-	});
+	let localMin = $derived(filters.sliderMinIx);
+	let localMax = $derived(filters.sliderMaxIx);
 
 	function onMinInput(e: Event) {
 		const v = Math.min(Number((e.target as HTMLInputElement).value), localMax - 1);
@@ -111,9 +73,24 @@
 		const d = new Date(ts);
 		return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}/${d.getFullYear()}`;
 	}
-	const fromLabel = $derived(fmtDate(filters.rangeStart));
-	const toLabel = $derived(fmtDate(filters.rangeEnd));
-
+	function inputDate(ts: number) {
+		const d = new Date(ts);
+		return [
+			d.getFullYear(),
+			String(d.getMonth() + 1).padStart(2, '0'),
+			String(d.getDate()).padStart(2, '0')
+		].join('-');
+	}
+	function setDate(input: HTMLInputElement, edge: 'from' | 'to') {
+		const from = edge === 'from';
+		if (!input.value || !input.validity.valid) {
+			input.value = inputDate(from ? filters.rangeStart : filters.rangeEnd);
+			return;
+		}
+		const time = new Date(input.value + (from ? 'T00:00:00' : 'T23:59:59.999')).getTime();
+		if (from) filters.rangeStart = time;
+		else filters.rangeEnd = time;
+	}
 	// ── Date presets ─────────────────────────────────────────────────────────
 	type PresetId = 'today' | 'weekend' | 'next7' | 'thisMonth' | 'next3mo' | 'all';
 	const DATE_PRESETS: { id: PresetId; label: string }[] = [
@@ -126,7 +103,7 @@
 	];
 
 	function presetRange(id: PresetId): { start: number; end: number } {
-		const now = new Date();
+		const now = siteNow();
 		const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
 		const endOfToday = new Date(
 			now.getFullYear(),
@@ -140,13 +117,8 @@
 		switch (id) {
 			case 'today':
 				return { start: startOfToday, end: endOfToday };
-			case 'weekend': {
-				const dow = now.getDay();
-				const daysUntilSat = (6 - dow + 7) % 7;
-				const sat = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysUntilSat);
-				const sun = new Date(sat.getFullYear(), sat.getMonth(), sat.getDate() + 1, 23, 59, 59, 999);
-				return { start: sat.getTime(), end: sun.getTime() };
-			}
+			case 'weekend':
+				return weekendRange(now);
 			case 'next7':
 				return {
 					start: startOfToday,
@@ -255,19 +227,6 @@
 		filters.rangeStart !== filters.todayStart || filters.rangeEnd !== filters.defaultRangeEnd
 	);
 
-	const hasActiveFilters = $derived(
-		filters.regionSelect.length > 0 ||
-			filters.typeSelect.length > 0 ||
-			filters.costFilter.length > 0 ||
-			filters.formatSelect.length > 0 ||
-			filters.audienceSelect.length > 0 ||
-			filters.featuredOnly ||
-			filters.hideSoldOut ||
-			filters.registrationOpen ||
-			filters.closingThisWeek ||
-			dateRangeIsCustom
-	);
-
 	// ── Active filter chip list (for the bar above sections) ─────────────────
 	type ActiveChip = { key: string; label: string; remove: () => void };
 	const activeChips = $derived.by<ActiveChip[]>(() => {
@@ -354,7 +313,8 @@
 <KbSidebar
 	searchPlaceholder="Search events…"
 	bind:searchQuery={filters.searchQuery}
-	{hasActiveFilters}
+	hasActiveFilters={activeFilterCount > 0}
+	{activeFilterCount}
 	{onClear}
 	showEyebrow={!mobileUi}
 	showToolbar={!mobileUi}
@@ -362,12 +322,15 @@
 >
 	{#snippet searchSuggestions()}
 		{#if mobileUi && !isExpanded && mobileSuggestions.length > 0}
-			<div class="events-sidebar__suggestions" data-peek-ignore-drag>
+			<div class="events-sidebar__suggestions">
 				<div class="events-sidebar__suggestions-label">Suggested events</div>
 				<ul class="events-sidebar__suggestions-list">
 					{#each mobileSuggestions as event (event.slug ?? event.id)}
 						<li>
-							<a href={`/events/${event.slug ?? event.id}`} class="events-sidebar__suggestion-link">
+							<a
+								href={resolve('/events/[slug]', { slug: event.slug ?? event.id })}
+								class="events-sidebar__suggestion-link"
+							>
 								<span class="events-sidebar__suggestion-title">{event.title}</span>
 								{#if event.location}
 									<span class="events-sidebar__suggestion-meta">{event.location}</span>
@@ -403,22 +366,20 @@
 						</span>
 					{/each}
 				</div>
-				<button type="button" class="kb-active-chips-clear" onclick={onClear}>Clear all</button>
 			</div>
 		</div>
 	{/if}
 
 	<!-- Date range -->
 	<div class="kb-section">
-		<div class="kb-section__title">Date Range</div>
+		<div class="kb-section__title">Date range</div>
 
 		<!-- Quick presets -->
 		<div class="kb-date-presets" role="group" aria-label="Date range presets">
 			{#each DATE_PRESETS as preset (preset.id)}
 				<button
 					type="button"
-					class="kb-date-preset"
-					class:kb-date-preset--active={activePreset === preset.id}
+					class={['kb-date-preset', { 'kb-date-preset--active': activePreset === preset.id }]}
 					aria-pressed={activePreset === preset.id}
 					onclick={() => applyPreset(preset.id)}
 				>
@@ -429,7 +390,7 @@
 
 		<!-- Histogram -->
 		<div class="kb-histogram" aria-hidden="true">
-			{#each filters.dateBuckets.buckets as bucket, i}
+			{#each filters.dateBuckets.buckets as bucket, i (bucket.start)}
 				{@const pct =
 					filters.dateBuckets.maxCount > 0
 						? (bucket.count / filters.dateBuckets.maxCount) * 100
@@ -473,26 +434,27 @@
 			<div class="kb-range-labels__col">
 				<span class="kb-range-labels__label">From</span>
 				<input
-					type="text"
-					readonly
+					type="date"
 					class="kb-range-labels__input"
-					value={fromLabel}
+					value={inputDate(filters.rangeStart)}
+					max={inputDate(filters.rangeEnd)}
+					onchange={(e) => setDate(e.currentTarget, 'from')}
 					aria-label="Date range from"
 				/>
 			</div>
 			<div class="kb-range-labels__col">
 				<span class="kb-range-labels__label">To</span>
 				<input
-					type="text"
-					readonly
+					type="date"
 					class="kb-range-labels__input"
-					value={toLabel}
+					value={inputDate(filters.rangeEnd)}
+					min={inputDate(filters.rangeStart)}
+					onchange={(e) => setDate(e.currentTarget, 'to')}
 					aria-label="Date range to"
 				/>
 			</div>
 		</div>
 	</div>
-
 	<!-- Format -->
 	<div class="kb-section">
 		<div class="kb-section__title">Format</div>
@@ -515,7 +477,7 @@
 
 	<!-- Filter: Cost + Geography + Audience -->
 	<div class="kb-section">
-		<div class="kb-section__title">Filter</div>
+		<div class="kb-section__title">More filters</div>
 		<div class="kb-section__stack">
 			<!-- Cost -->
 			<Popover.Root bind:open={costOpen}>
@@ -524,10 +486,10 @@
 					<ChevronDown class="h-4 w-4 shrink-0 opacity-50" />
 				</Popover.Trigger>
 				<Popover.Content class="kb-filter-popover-content p-0" align="start" sideOffset={4}>
-					<Command.Root>
+					<Command.Root label="Cost">
 						<Command.List>
 							<Command.Empty>No options.</Command.Empty>
-							{#each filters.costValuesVisible as cost}
+							{#each filters.costValuesVisible as cost (cost)}
 								{@const sel = filters.costFilter.includes(cost)}
 								{@const cnt = filters.costCountsInRange[cost] ?? 0}
 								<Command.Item
@@ -554,10 +516,10 @@
 					<ChevronDown class="h-4 w-4 shrink-0 opacity-50" />
 				</Popover.Trigger>
 				<Popover.Content class="kb-filter-popover-content p-0" align="start" sideOffset={4}>
-					<Command.Root>
+					<Command.Root label="Region">
 						<Command.List>
 							<Command.Empty>No regions.</Command.Empty>
-							{#each filters.regionValuesVisible as region}
+							{#each filters.regionValuesVisible as region (region)}
 								{@const sel = filters.regionSelect.includes(region)}
 								{@const cnt = filters.regionCountsInRange[region] ?? 0}
 								<Command.Item
@@ -585,10 +547,10 @@
 						<ChevronDown class="h-4 w-4 shrink-0 opacity-50" />
 					</Popover.Trigger>
 					<Popover.Content class="kb-filter-popover-content p-0" align="start" sideOffset={4}>
-						<Command.Root>
+						<Command.Root label="Audience">
 							<Command.List>
 								<Command.Empty>No audiences.</Command.Empty>
-								{#each filters.audienceValuesVisible as audience}
+								{#each filters.audienceValuesVisible as audience (audience)}
 									{@const sel = filters.audienceSelect.includes(audience)}
 									{@const cnt = filters.audienceCountsInRange[audience] ?? 0}
 									<Command.Item
@@ -613,31 +575,19 @@
 		<!-- Quick toggles -->
 		<div class="kb-toggle-stack">
 			<label class="kb-toggle-row">
-				<span class="kb-toggle-row__label">
-					<Sparkles class="size-3.5 opacity-70" />
-					Featured only
-				</span>
+				<span>Featured only</span>
 				<Switch bind:checked={filters.featuredOnly} size="sm" />
 			</label>
 			<label class="kb-toggle-row">
-				<span class="kb-toggle-row__label">
-					<Ban class="size-3.5 opacity-70" />
-					Hide sold out
-				</span>
+				<span>Hide sold out</span>
 				<Switch bind:checked={filters.hideSoldOut} size="sm" />
 			</label>
 			<label class="kb-toggle-row">
-				<span class="kb-toggle-row__label">
-					<Check class="size-3.5 opacity-70" />
-					Registration open
-				</span>
+				<span>Registration open</span>
 				<Switch bind:checked={filters.registrationOpen} size="sm" />
 			</label>
 			<label class="kb-toggle-row">
-				<span class="kb-toggle-row__label">
-					<AlarmClock class="size-3.5 opacity-70" />
-					Closing this week
-				</span>
+				<span>Closing this week</span>
 				<Switch bind:checked={filters.closingThisWeek} size="sm" />
 			</label>
 		</div>
@@ -645,55 +595,27 @@
 
 	<!-- Type: chip selector -->
 	<div class="kb-section">
-		<div class="kb-section__title">Type</div>
+		<div class="kb-section__title">Event type</div>
 		<Popover.Root bind:open={typeOpen}>
-			<Popover.Trigger class="kb-refine-type-trigger-wrap" aria-label="Add event types">
-				<div class="kb-form-type-trigger" class:empty={filters.typeSelect.length === 0}>
-					{#if filters.typeSelect.length > 0}
-						<span class="kb-form-type-chips">
-							{#each filters.typeSelect as tag (tag)}
-								<span class="kb-form-type-chip">
-									{tag}
-									<button
-										type="button"
-										class="kb-form-type-chip-remove"
-										aria-label="Remove {tag}"
-										onclick={(e) => {
-											e.preventDefault();
-											e.stopPropagation();
-											onTypeRemove(tag);
-										}}
-									>
-										<X class="size-3" />
-									</button>
-								</span>
-							{/each}
-						</span>
-					{/if}
-					<span class="kb-form-type-placeholder">
-						{filters.typeSelect.length ? 'Add another…' : 'Search to add types…'}
-					</span>
-				</div>
+			<Popover.Trigger class="kb-refine-select" aria-label="Add event types">
+				<span>{filters.typeSelect.length ? 'Add another type' : 'Any event type'}</span>
+				<ChevronDown class="size-4 shrink-0 opacity-50" aria-hidden="true" />
 			</Popover.Trigger>
 			<Popover.Content class="kb-filter-popover-content p-0" align="start" sideOffset={4}>
-				<Command.Root>
+				<Command.Root label="Event type">
 					<Command.Input placeholder="Search types…" />
 					<Command.List>
 						<Command.Empty>No type found.</Command.Empty>
-						{#each eventTypeGroups as group (group.id)}
-							<Command.Group heading={group.label}>
-								{#each group.tags as tag (tag)}
-									{@const sel = filters.typeSelect.includes(tag)}
-									<Command.Item
-										value={tag}
-										onSelect={() => toggleType(tag)}
-										class="kb-filter-item {sel ? 'kb-filter-item--checked' : ''}"
-									>
-										<Check class="h-4 w-4 text-current {sel ? 'opacity-100' : 'opacity-0'}" />
-										<span class="kb-filter-item__label">{tag}</span>
-									</Command.Item>
-								{/each}
-							</Command.Group>
+						{#each filters.typeTags as tag (tag)}
+							{@const sel = filters.typeSelect.includes(tag)}
+							<Command.Item
+								value={tag}
+								onSelect={() => toggleType(tag)}
+								class="kb-filter-item {sel ? 'kb-filter-item--checked' : ''}"
+							>
+								<Check class="h-4 w-4 text-current {sel ? 'opacity-100' : 'opacity-0'}" />
+								<span class="kb-filter-item__label">{tag}</span>
+							</Command.Item>
 						{/each}
 					</Command.List>
 				</Command.Root>
@@ -722,26 +644,6 @@
 </KbSidebar>
 
 <style>
-	/* ── Section spacing (shared across all events filter sections) ───── */
-	.kb-section {
-		margin-bottom: 20px;
-		padding-bottom: 16px;
-		border-bottom: 1px solid color-mix(in srgb, var(--rule, #e5e5e5) 60%, transparent);
-	}
-	.kb-section:last-child {
-		border-bottom: none;
-		margin-bottom: 0;
-		padding-bottom: 0;
-	}
-	.kb-section__title {
-		font-family: var(--font-sans);
-		font-size: 11px;
-		font-weight: 700;
-		letter-spacing: 0.1em;
-		text-transform: uppercase;
-		color: var(--muted-foreground);
-		margin-bottom: 12px;
-	}
 	.kb-section__stack {
 		display: flex;
 		flex-direction: column;
@@ -765,50 +667,30 @@
 		flex-wrap: wrap;
 		gap: 4px;
 	}
-	.kb-active-chips-clear {
-		align-self: flex-start;
-		background: transparent;
-		border: none;
-		padding: 0;
-		font-family: var(--font-sans);
-		font-size: 11px;
-		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--muted-foreground);
-		cursor: pointer;
-	}
-	.kb-active-chips-clear:hover {
-		color: var(--foreground);
-		text-decoration: underline;
-	}
-
 	/* ── Date preset bar ──────────────────────────────────────────────── */
 	.kb-date-presets {
 		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 0;
 		margin-bottom: 14px;
 		border: 1px solid var(--border);
 		border-radius: var(--radius, 6px);
 		overflow: hidden;
 		background: var(--card);
-		box-shadow: 0 1px 0 rgba(15, 23, 42, 0.03);
 	}
 	.kb-date-preset {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		font-family: var(--font-sans);
-		font-size: 11px;
-		font-weight: 600;
-		letter-spacing: 0.01em;
-		padding: 7px 6px;
+		font-size: 0.875rem;
+		min-height: 32px;
+		padding: 0 6px;
 		border: none;
 		border-right: 1px solid var(--border);
 		border-bottom: 1px solid var(--border);
 		background: transparent;
-		color: var(--muted-foreground);
+		color: var(--foreground);
 		cursor: pointer;
 		white-space: nowrap;
 		min-width: 0;
@@ -820,15 +702,14 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.kb-date-preset:nth-child(3n) {
+	.kb-date-preset:nth-child(2n) {
 		border-right: none;
 	}
-	.kb-date-preset:nth-last-child(-n + 3) {
+	.kb-date-preset:nth-last-child(-n + 2) {
 		border-bottom: none;
 	}
 	.kb-date-preset:hover {
-		background: color-mix(in srgb, var(--accent) 70%, transparent);
-		color: var(--foreground);
+		background: var(--sand);
 	}
 	.kb-date-preset--active {
 		background: var(--color-lakebed-950, #172647);
@@ -846,14 +727,9 @@
 		gap: 6px;
 	}
 	:global(.kb-format-button) {
+		min-height: 32px;
 		flex: 1 1 0;
 		min-width: 0;
-	}
-	:global(.kb-format-button .kb-format-button__badge) {
-		height: 16px;
-		padding: 0 5px;
-		font-size: 9px;
-		line-height: 1;
 	}
 
 	/* ── Toggle row stack ─────────────────────────────────────────────── */
@@ -868,17 +744,12 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 8px;
-		padding: 4px 2px;
+		min-height: 32px;
+		padding: 0 2px;
 		font-family: var(--font-sans);
-		font-size: 12px;
+		font-size: 14px;
 		color: var(--foreground);
 		cursor: pointer;
-	}
-	.kb-toggle-row__label {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		min-width: 0;
 	}
 
 	/* ── Histogram ────────────────────────────────────────────────────── */
@@ -984,6 +855,7 @@
 		margin-top: 4px;
 	}
 	.kb-range-labels__col {
+		min-width: 0;
 		flex: 1;
 		display: flex;
 		flex-direction: column;
@@ -991,14 +863,14 @@
 	}
 	.kb-range-labels__label {
 		font-family: var(--font-sans);
-		font-size: 11px;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
+		font-size: 0.875rem;
 		color: var(--muted-foreground);
 	}
 	.kb-range-labels__input {
+		min-width: 0;
+		min-height: 36px;
 		font-family: var(--font-sans);
-		font-size: 12px;
+		font-size: 0.875rem;
 		border-radius: var(--radius, 6px);
 		border: 1px solid var(--border);
 		padding: 4px 6px;
@@ -1007,87 +879,21 @@
 		width: 100%;
 		box-sizing: border-box;
 	}
-
-	/* ── Combobox trigger ────────────────────────────────────────────── */
-	:global(.kb-refine-select) {
-		display: flex !important;
-		align-items: center !important;
-		justify-content: space-between !important;
-		gap: 0.5rem;
-		width: 100% !important;
-		min-width: 0;
-		min-height: 2.25rem;
-		height: 2.25rem;
-		padding-left: 0.75rem;
-		padding-right: 0.75rem;
-		color: var(--foreground) !important;
-		background: var(--card) !important;
-		border: 1px solid var(--border) !important;
-		border-radius: var(--radius);
-		font-family: var(--font-sans);
-		font-size: 13px;
-		cursor: pointer;
-		box-sizing: border-box;
-	}
-	:global(.kb-refine-select > :first-child) {
-		flex: 1 1 auto;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		text-align: left;
-	}
-	:global(.kb-refine-select > svg:last-child) {
-		flex-shrink: 0;
-		margin-left: auto;
-		max-width: 24px;
-	}
-
-	/* ── Type chip trigger ───────────────────────────────────────────── */
-	:global(.kb-refine-type-trigger-wrap) {
-		width: 100%;
-		min-width: 0;
-		display: block;
-		background: transparent;
-		border: none;
-		padding: 0;
-		cursor: pointer;
-		text-align: left;
-	}
-	.kb-form-type-trigger {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 4px;
-		min-height: 2.25rem;
-		padding: 4px 10px;
-		border: 1px solid var(--input);
-		border-radius: var(--radius, 6px);
-		background: var(--card);
-		cursor: pointer;
-		width: 100%;
-		box-sizing: border-box;
-	}
-	.kb-form-type-trigger:hover {
-		border-color: var(--primary);
-	}
-	.kb-form-type-chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px;
-	}
 	.kb-form-type-chip {
 		display: inline-flex;
 		align-items: center;
 		gap: 3px;
 		background: var(--color-lakebed-950, #172647);
 		color: #fff;
-		font-size: 11px;
-		font-weight: 500;
-		padding: 2px 6px;
-		border-radius: 9999px;
+		font-size: 0.875rem;
+		padding: 2px 2px 2px 10px;
+		border-radius: var(--radius);
 		white-space: nowrap;
 	}
 	.kb-form-type-chip-remove {
+		min-width: 24px;
+		min-height: 24px;
+		justify-content: center;
 		display: inline-flex;
 		align-items: center;
 		background: transparent;
@@ -1101,76 +907,19 @@
 	.kb-form-type-chip-remove:hover {
 		opacity: 1;
 	}
-	.kb-form-type-placeholder {
-		font-size: 13px;
-		color: var(--muted-foreground);
-	}
-
-	/* ── Popover dropdown ────────────────────────────────────────────── */
-	:global(.kb-filter-popover-content) {
-		width: var(--bits-popover-anchor-width, 232px);
-		min-width: var(--bits-popover-anchor-width, 200px);
-		max-width: var(--bits-popover-anchor-width, 280px);
-		box-sizing: border-box;
-	}
-	:global(.kb-filter-popover-content [data-slot='command-list']) {
-		scrollbar-width: none;
-	}
-	:global(.kb-filter-popover-content [data-slot='command-list']::-webkit-scrollbar) {
-		display: none;
-	}
-
-	/* ── Filter item (inside popover) ────────────────────────────────── */
-	:global(.kb-filter-item) {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		width: 100%;
-	}
-	:global(.kb-filter-item__label) {
-		flex: 1 1 auto;
-		min-width: 0;
-		overflow: visible;
-		white-space: normal;
-		word-break: break-word;
-	}
-	:global(.kb-filter-item__badge) {
-		flex-shrink: 0;
-		margin-left: auto;
-		display: inline-flex;
-		align-items: center;
-		border-radius: 9999px;
-		padding: 1px 6px;
-		font-size: 10px;
-		font-weight: 600;
-		background: var(--color-lakebed-950) !important;
-		color: #ffffff !important;
-		border: none !important;
-	}
-	:global(.kb-filter-popover-content .kb-filter-item[aria-selected='true']) {
-		background: var(--color-lakebed-950);
-		color: #ffffff;
-	}
-	:global(.kb-filter-popover-content .kb-filter-item[aria-selected='true'] .kb-filter-item__badge) {
-		background: #ffffff !important;
-		color: var(--color-lakebed-950) !important;
-	}
-
 	.events-sidebar__suggestions {
 		overflow: hidden;
 		border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-		border-radius: 1rem;
-		background: color-mix(in srgb, var(--background) 97%, white);
-		box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+		border-radius: 0.5rem;
+		background: var(--card);
+		box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
 	}
 
 	.events-sidebar__suggestions-label {
 		padding: 0.7rem 0.85rem 0.45rem;
 		font-family: var(--font-sans);
-		font-size: 0.67rem;
+		font-size: 0.875rem;
 		font-weight: 700;
-		letter-spacing: 0.1em;
-		text-transform: uppercase;
 		color: var(--muted-foreground);
 	}
 
@@ -1190,20 +939,20 @@
 	}
 
 	.events-sidebar__suggestion-link:hover {
-		background: color-mix(in srgb, var(--accent) 72%, white);
+		background: var(--sand);
 		text-decoration: none;
 	}
 
 	.events-sidebar__suggestion-title {
 		font-family: var(--font-sans);
-		font-size: 0.87rem;
+		font-size: 0.9375rem;
 		font-weight: 600;
 		line-height: 1.3;
 	}
 
 	.events-sidebar__suggestion-meta {
 		font-family: var(--font-sans);
-		font-size: 0.76rem;
+		font-size: 0.875rem;
 		color: var(--muted-foreground);
 		line-height: 1.3;
 	}

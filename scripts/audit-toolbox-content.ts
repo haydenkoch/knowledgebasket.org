@@ -70,10 +70,10 @@ type Change = {
 
 const REQUIRED_ENV_VARS = [
 	'DATABASE_URL',
-	'MINIO_ENDPOINT',
-	'MINIO_ACCESS_KEY',
-	'MINIO_SECRET_KEY',
-	'MINIO_BUCKET'
+	'R2_ENDPOINT',
+	'R2_ACCESS_KEY_ID',
+	'R2_SECRET_ACCESS_KEY',
+	'R2_BUCKET'
 ];
 
 const DIRECT_PDF_PATTERNS = [/\.pdf(?:$|[?#])/i, /\/printable\/pdf(?:$|[?#])/i];
@@ -98,21 +98,22 @@ const REPLACEMENTS: Record<string, Replacement> = {
 			'https://gender.stanford.edu/events/clayman-conversations-presents-why-indigenous-land-back-feminist-issue'
 	},
 	'native-business-development-resources': {
-		externalUrl: 'https://acf.gov/ana/outreach-material/economic-development-resources'
+		externalUrl: 'https://acf.gov/archive/ana/outreach-material/economic-development-resources'
 	},
 	'native-language-preservation-toolkit': {
 		externalUrl: 'https://fpcc.ca/stories/fpcc-language-resources/'
 	},
 	'rebuilding-native-nations-strategies-for-governance-and-development-native-nations-institute': {
-		externalUrl: 'https://nni.arizona.edu/our-work/digital-resources'
+		externalUrl:
+			'https://nni.arizona.edu/our-work/education-professional-development/rebuilding-native-nations-online'
 	},
 	'self-governance-compacting-a-guide-for-tribes-self-governance-communication-and-education-tribal-con':
 		{
-			externalUrl: 'https://www.tribalselfgov.org/about/sgcetc/'
+			externalUrl: 'https://tribalselfgov.org/about-tsg/'
 		},
 	'traditional-ecological-knowledge-and-climate-adaptation': {
 		externalUrl: 'https://research.fs.usda.gov/treesearch/58352',
-		remotePdfUrl: 'https://research.fs.usda.gov/treesearch/download/58352.pdf'
+		remotePdfUrl: 'https://research.fs.usda.gov/download/treesearch/58352.pdf'
 	},
 	'tribal-government-handbook-essential-resources-for-tribal-leaders': {
 		externalUrl: 'https://www.bia.gov/service/tribal-leaders-directory'
@@ -128,8 +129,7 @@ const REPLACEMENTS: Record<string, Replacement> = {
 	},
 	'tribal-nations-and-the-united-states-an-introduction-ncai': {
 		remotePdfUrl:
-			'https://archive.ncai.org/tribalnations/introduction/Indian_Country_101_Updated_February_2019.pdf',
-		insecurePdfSource: true,
+			'https://www.nnigovernance.arizona.edu/sites/default/files/2025-06/NCAI-Tribal-Nations-US.pdf',
 		dropExternal: true
 	},
 	'good-practices-in-participatory-mapping-a-review-for-ifad': {
@@ -247,12 +247,12 @@ function assertEnv() {
 
 function createStorageClient() {
 	return new S3Client({
-		region: 'us-east-1',
-		endpoint: process.env.MINIO_ENDPOINT,
+		region: 'auto',
+		endpoint: process.env.R2_ENDPOINT,
 		forcePathStyle: true,
 		credentials: {
-			accessKeyId: process.env.MINIO_ACCESS_KEY ?? '',
-			secretAccessKey: process.env.MINIO_SECRET_KEY ?? ''
+			accessKeyId: process.env.R2_ACCESS_KEY_ID ?? '',
+			secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? ''
 		}
 	});
 }
@@ -588,7 +588,7 @@ async function uploadObject(
 ) {
 	const sha256 = createHash('sha256').update(bytes).digest('hex');
 	const objectKey = `${options.prefix}/${sha256}.${options.extension}`;
-	const bucket = process.env.MINIO_BUCKET!;
+	const bucket = process.env.R2_BUCKET!;
 
 	try {
 		await storage.send(new HeadObjectCommand({ Bucket: bucket, Key: objectKey }));

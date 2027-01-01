@@ -1,131 +1,117 @@
+import { loadedRevision } from '$lib/server/edit-revision';
+import { publicationIssue, moderationResult } from '$lib/server/publication';
+import { notifyDecision } from '$lib/server/submission-updates';
 import type { PageServerLoad, Actions } from './$types';
+import { siteTimeToDate } from '$lib/utils/deadline';
 import { error, fail, redirect } from '@sveltejs/kit';
 import {
 	getEventById,
+	getEventModerationTimes,
 	getEventSubmissionInfo,
 	updateEvent,
-	approveEvent,
 	rejectEvent,
-	cancelEvent,
 	deleteEvent,
 	getChildEvents,
-	cloneEvent
+	cloneEvent,
+	SeriesCycleError
 } from '$lib/server/events';
-import { indexEvent, removeDocument } from '$lib/server/meilisearch';
-import { isPublicSearchItem } from '$lib/server/search-visibility';
-import { getAllOrganizations } from '$lib/server/organizations';
-import { getAllVenues } from '$lib/server/venues';
-import { getTags, getOptions } from '$lib/server/taxonomy';
-import { uploadImage } from '$lib/server/upload';
-import type { PricingTier } from '$lib/data/kb';
+import { getOrganizationChoices } from '$lib/server/organizations';
+import { getVenueChoices } from '$lib/server/venues';
+import { getFeaturingList } from '$lib/server/event-lists';
+import { getEventChoices } from '$lib/server/taxonomy';
+import { storeCoverPicture, validateCoverPicture } from '$lib/server/editor-image';
 import {
 	parseString,
+	eventTypeFields,
 	nullableString,
 	parseList,
+	parsePricingTiers,
 	normalizeStatus,
 	validateRequired,
 	validateDateOrder,
 	validateHttpUrl,
 	buildModerationFields
 } from '$lib/server/admin-content';
+import { adminActions, adminLoad } from '$lib/server/access-control';
 
-export const load: PageServerLoad = async ({ params }) => {
-	const [event, orgs, vens, tags, regionOpts, audienceOpts, costOpts, submissionInfo] =
-		await Promise.all([
-			getEventById(params.id),
-			getAllOrganizations(),
-			getAllVenues(),
-			getTags(),
-			getOptions('region'),
-			getOptions('audience'),
-			getOptions('cost'),
-			getEventSubmissionInfo(params.id)
-		]);
+export const load: PageServerLoad = adminLoad(async ({ params }) => {
+	const [event, orgs, vens, choices, submissionInfo, featuredBy] = await Promise.all([
+		getEventById(params.id),
+		getOrganizationChoices(),
+		getVenueChoices(),
+		getEventChoices(),
+		getEventSubmissionInfo(params.id),
+		getFeaturingList(params.id)
+	]);
 	if (!event) throw error(404, 'Event not found');
 	const children = await getChildEvents(params.id);
 	return {
 		event: { ...event, ...submissionInfo },
 		children,
-		organizations: orgs.map((o) => ({ id: o.id, name: o.name })),
-		venues: vens.map((v) => ({ id: v.id, name: v.name })),
-		taxonomyTags: tags,
-		regionOptions: regionOpts,
-		audienceOptions: audienceOpts,
-		costOptions: costOpts
+		organizations: orgs,
+		venues: vens,
+		featuredBy,
+		...choices
 	};
-};
+});
 
-export const actions: Actions = {
+export const actions: Actions = adminActions({
 	update: async ({ params, request, locals }) => {
 		const fd = await request.formData();
 		const title = parseString(fd, 'title');
 		const issues: string[] = [];
-		validateRequired(issues, title, 'Title is required');
+		validateRequired(issues, title, 'Add a title.');
 		validateDateOrder(
 			issues,
 			parseString(fd, 'startDate'),
 			parseString(fd, 'endDate'),
-			'End date must be after the start date.'
+			'The event ends before it starts.'
 		);
 		validateHttpUrl(
 			issues,
 			nullableString(fd, 'eventUrl'),
-			'Event URL must be a valid http or https URL.'
+			'Check the event page link. It should start with https://'
 		);
 		validateHttpUrl(
 			issues,
 			nullableString(fd, 'registrationUrl'),
-			'Registration URL must be a valid http or https URL.'
+			'Check the sign-up link. It should start with https://'
 		);
-		validateHttpUrl(
-			issues,
-			nullableString(fd, 'imageUrl'),
-			'Image URL must be a valid http or https URL.'
-		);
+		validateCoverPicture(issues, fd);
 		validateHttpUrl(
 			issues,
 			nullableString(fd, 'virtualEventUrl'),
-			'Virtual event URL must be a valid http or https URL.'
+			'Check the link to join online. It should start with https://'
 		);
 		validateHttpUrl(
 			issues,
 			nullableString(fd, 'waitlistUrl'),
-			'Waitlist URL must be a valid http or https URL.'
+			'Check the waitlist link. It should start with https://'
 		);
 		const priceMinRaw = (fd.get('priceMin') as string | null)?.trim() ?? '';
 		const priceMaxRaw = (fd.get('priceMax') as string | null)?.trim() ?? '';
 		const priceMin = priceMinRaw ? Number(priceMinRaw) : null;
 		const priceMax = priceMaxRaw ? Number(priceMaxRaw) : null;
 		if (priceMinRaw && !Number.isFinite(priceMin))
-			issues.push('Minimum price must be a valid number.');
+			issues.push('Type the lowest price as a number.');
 		if (priceMaxRaw && !Number.isFinite(priceMax))
-			issues.push('Maximum price must be a valid number.');
+			issues.push('Type the highest price as a number.');
 		if (priceMin != null && priceMax != null && priceMax < priceMin) {
-			issues.push('Maximum price must be greater than or equal to minimum price.');
+			issues.push('The highest price is below the lowest price.');
 		}
 		if (issues.length > 0) return fail(400, { error: issues[0], issues });
 		const current = await getEventById(params.id);
 		if (!current) return fail(404, { error: 'Event not found' });
 
-		let pricingTiers: PricingTier[] = [];
-		try {
-			const raw = fd.get('pricingTiers') as string;
-			if (raw) pricingTiers = JSON.parse(raw);
-		} catch {
-			/* ignore */
+		const pricingTiers = parsePricingTiers(fd);
+		if (!pricingTiers) {
+			return fail(400, { error: 'The ticket prices could not be read. Check their format.' });
 		}
 
 		const tags = parseList(fd, 'tags') ?? [];
 
-		let imageUrl: string | undefined;
-		const image = fd.get('image') as File | null;
-		if (image && image.size > 0) {
-			try {
-				imageUrl = await uploadImage(image, 'events');
-			} catch (e) {
-				return fail(400, { error: e instanceof Error ? e.message : 'Image upload failed' });
-			}
-		}
+		const pictureProblem = await storeCoverPicture(fd, 'events');
+		if (pictureProblem) return fail(400, { error: pictureProblem });
 
 		const latStr = (fd.get('lat') as string)?.trim();
 		const lngStr = (fd.get('lng') as string)?.trim();
@@ -149,15 +135,18 @@ export const actions: Actions = {
 					.filter(Boolean)
 			: [];
 
-		const moderationFields = buildModerationFields(current, {
-			status,
-			reviewerId: locals.user?.id ?? current.reviewedById ?? null,
-			rejectionReason: nullableString(fd, 'rejectionReason'),
-			allowCancelled: true,
-			preservePublishedOnCancel: true
-		});
+		const moderationFields = buildModerationFields(
+			{ ...current, ...(await getEventModerationTimes(params.id)) },
+			{
+				status,
+				reviewerId: locals.user?.id ?? current.reviewedById ?? null,
+				rejectionReason: nullableString(fd, 'rejectionReason'),
+				allowCancelled: true,
+				preservePublishedOnCancel: true
+			}
+		);
 
-		await updateEvent(params.id, {
+		const changes = {
 			title,
 			...(slug ? { slug } : {}),
 			description: (fd.get('description') as string) || null,
@@ -167,21 +156,22 @@ export const actions: Actions = {
 			audience: (fd.get('audience') as string) || null,
 			cost: (fd.get('cost') as string) || null,
 			eventUrl: (fd.get('eventUrl') as string) || null,
-			startDate: (fd.get('startDate') as string) ? new Date(fd.get('startDate') as string) : null,
-			endDate: (fd.get('endDate') as string) ? new Date(fd.get('endDate') as string) : null,
+			startDate: (fd.get('startDate') as string)
+				? siteTimeToDate(fd.get('startDate') as string)
+				: null,
+			endDate: (fd.get('endDate') as string) ? siteTimeToDate(fd.get('endDate') as string) : null,
 			hostOrg: (fd.get('hostOrg') as string) || null,
-			type: (fd.get('type') as string) || null,
+			...eventTypeFields(fd, current),
 			organizationId: (fd.get('organizationId') as string) || null,
 			venueId: (fd.get('venueId') as string) || null,
 			parentEventId: (fd.get('parentEventId') as string) || null,
 			registrationUrl: (fd.get('registrationUrl') as string) || null,
 			registrationDeadline: (fd.get('registrationDeadline') as string)
-				? new Date(fd.get('registrationDeadline') as string)
+				? siteTimeToDate(fd.get('registrationDeadline') as string)
 				: null,
 			eventFormat: (fd.get('eventFormat') as string) || null,
-			timezone: (fd.get('timezone') as string) || null,
 			doorsOpenAt: (fd.get('doorsOpenAt') as string)
-				? new Date(fd.get('doorsOpenAt') as string)
+				? siteTimeToDate(fd.get('doorsOpenAt') as string)
 				: null,
 			capacity: Number.isInteger(capacityNum) && capacityNum! >= 0 ? capacityNum : null,
 			soldOut: fd.has('soldOut'),
@@ -200,36 +190,38 @@ export const actions: Actions = {
 			pricingTiers,
 			priceMin,
 			priceMax,
-			imageUrl: imageUrl ?? imageUrlInput ?? null,
+			imageUrl: imageUrlInput ?? null,
 			lat: Number.isFinite(lat) ? lat! : null,
 			lng: Number.isFinite(lng) ? lng! : null,
 			...moderationFields,
 			unlisted: fd.has('unlisted')
-		});
-		// indexEvent skips unlisted events, so anything not publicly searchable
-		// must be removed or a previously indexed copy stays in search.
-		const item = status === 'published' ? await getEventById(params.id) : null;
-		if (item && isPublicSearchItem(item)) {
-			await indexEvent(item);
-		} else {
-			await removeDocument('events', params.id);
+		};
+		if (status === 'published' && (current.status !== 'published' || !changes.unlisted)) {
+			const issue = publicationIssue({ ...changes, kind: 'events' });
+			if (issue) return fail(400, { error: issue });
 		}
+		let saved;
+		try {
+			saved = await updateEvent(params.id, changes, undefined, {
+				status: current.status,
+				updatedAt: loadedRevision(fd)
+			});
+		} catch (err) {
+			if (err instanceof SeriesCycleError) return fail(409, { error: err.message });
+			throw err;
+		}
+		if (!saved)
+			return fail(409, {
+				error: 'This was saved somewhere else first. Copy your changes before you reload.'
+			});
 
-		return { success: true };
-	},
-	approve: async ({ params, locals }) => {
-		await approveEvent(params.id, locals.user!.id);
+		await notifyDecision(current, status);
 		return { success: true };
 	},
 	reject: async ({ params, request, locals }) => {
 		const fd = await request.formData();
 		const reason = fd.get('reason') as string | null;
-		await rejectEvent(params.id, locals.user!.id, reason ?? undefined);
-		return { success: true };
-	},
-	cancel: async ({ params }) => {
-		await cancelEvent(params.id);
-		return { success: true };
+		return moderationResult(rejectEvent(params.id, locals.user!.id, reason ?? undefined));
 	},
 	delete: async ({ params }) => {
 		await deleteEvent(params.id);
@@ -237,7 +229,8 @@ export const actions: Actions = {
 	},
 	clone: async ({ params }) => {
 		const cloned = await cloneEvent(params.id);
-		if (!cloned) throw error(404, 'Event not found');
+		if (!cloned)
+			return fail(404, { error: 'This event was deleted, so there is nothing to copy.' });
 		throw redirect(303, '/admin/events/' + cloned.id);
 	}
-};
+});

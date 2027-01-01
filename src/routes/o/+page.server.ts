@@ -1,4 +1,5 @@
 import { env } from '$env/dynamic/private';
+import { pageNumber } from '$lib/server/paging';
 import { getOrganizations, getOrganizationMapPoints } from '$lib/server/organizations';
 import { toPublicOrganization } from '$lib/server/public-item';
 
@@ -6,7 +7,7 @@ const PAGE_SIZE = 24;
 
 export async function load({ url }) {
 	const search = url.searchParams.get('q')?.trim() ?? '';
-	const page = Math.max(1, Number(url.searchParams.get('page') ?? '1') || 1);
+	const page = pageNumber(url);
 	const [{ orgs, total }, mapPoints] = await Promise.all([
 		getOrganizations({
 			search: search || undefined,

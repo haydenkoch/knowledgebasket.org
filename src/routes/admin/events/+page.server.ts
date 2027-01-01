@@ -1,18 +1,22 @@
+import { fail, redirect } from '@sveltejs/kit';
+import { approveSelection } from '$lib/server/publication';
 import type { PageServerLoad, Actions } from './$types';
 import {
 	getEventsForAdmin,
-	bulkApproveEvents,
+	approveEvent,
 	bulkRejectEvents,
 	bulkDeleteEvents,
 	getEventStatusCounts
 } from '$lib/server/events';
-import { createList, getAllListsWithCounts } from '$lib/server/event-lists';
+import { createList, getAllListsWithCounts, getListByTitle } from '$lib/server/event-lists';
+import { adminActions, adminLoad } from '$lib/server/access-control';
+import { pageNumber, stayOnList } from '$lib/server/paging';
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = adminLoad(async ({ url }) => {
 	const tab = url.searchParams.get('tab') === 'lists' ? 'lists' : 'queue';
 	const status = url.searchParams.get('status') ?? 'all';
 	const search = url.searchParams.get('search') ?? '';
-	const page = parseInt(url.searchParams.get('page') ?? '1', 10);
+	const page = pageNumber(url);
 	const sort = (url.searchParams.get('sort') ?? 'updated') as 'updated' | 'start' | 'title';
 	const order = (url.searchParams.get('order') ?? 'desc') as 'asc' | 'desc';
 
@@ -26,8 +30,9 @@ export const load: PageServerLoad = async ({ url }) => {
 			order
 		}),
 		getEventStatusCounts(),
-		getAllListsWithCounts()
+		tab === 'lists' ? getAllListsWithCounts() : []
 	]);
+	stayOnList(url, page, total, 25);
 	return {
 		currentTab: tab,
 		events,
@@ -40,24 +45,25 @@ export const load: PageServerLoad = async ({ url }) => {
 		currentSort: sort,
 		currentOrder: order
 	};
-};
+});
 
-export const actions: Actions = {
+export const actions: Actions = adminActions({
 	createList: async ({ request }) => {
 		const formData = await request.formData();
 		const title = (formData.get('title') as string | null)?.trim();
 		const rawSlug = (formData.get('slug') as string | null)?.trim();
 		const slug = (rawSlug || title || 'list').toLowerCase().replace(/[^a-z0-9-]/g, '-');
-		if (!title) return { success: false, error: 'Title is required' };
-		await createList({ title, slug });
-		return { success: true };
+		if (!title) return { success: false, error: 'Give the list a name.' };
+		const list = (await getListByTitle(title)) ? null : await createList({ title, slug });
+		if (!list)
+			return fail(409, { error: 'A list with this name or address exists. Choose another.' });
+		redirect(303, `/admin/events/lists/${list.id}`);
 	},
 	bulkApprove: async ({ request, locals }) => {
 		const formData = await request.formData();
 		const ids = formData.getAll('ids') as string[];
 		if (ids.length === 0) return { success: false };
-		const count = await bulkApproveEvents(ids, locals.user!.id);
-		return { success: true, count };
+		return approveSelection(ids, locals.user!.id, approveEvent, formData.getAll('pending'));
 	},
 	bulkReject: async ({ request, locals }) => {
 		const formData = await request.formData();
@@ -74,4 +80,4 @@ export const actions: Actions = {
 		const count = await bulkDeleteEvents(ids);
 		return { success: true, count };
 	}
-};
+});

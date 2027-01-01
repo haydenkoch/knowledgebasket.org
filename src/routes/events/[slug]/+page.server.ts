@@ -1,4 +1,5 @@
 import { getEventBySlugOrIcalId, getRelatedEvents, getRedirectToSlug } from '$lib/server/events';
+import { listingCard } from '$lib/server/listing-cards';
 import { isBookmarked, toggleBookmark } from '$lib/server/personalization';
 import { env } from '$env/dynamic/private';
 import { canViewItemDetail } from '$lib/server/public-item';
@@ -13,15 +14,18 @@ export async function load({ params, url, locals }) {
 	}
 	if (!canViewItemDetail(event, locals.user)) throw error(404, 'Event not found');
 	const isIcalEvent = event.id.startsWith('ical-');
-	const relatedEvents = isIcalEvent
-		? []
-		: await getRelatedEvents(event.id, event.organizationId ?? null, event.venueId ?? null);
+	const [relatedEvents, saved] = await Promise.all([
+		isIcalEvent
+			? []
+			: getRelatedEvents(event.id, event.organizationId ?? null, event.venueId ?? null),
+		isBookmarked(locals.user?.id, 'event', event.id)
+	]);
 	return {
 		event,
-		relatedEvents,
+		relatedEvents: relatedEvents.map((related) => listingCard('events', related)),
 		origin: url.origin,
 		isIcalEvent,
-		isBookmarked: await isBookmarked(locals.user?.id, 'event', event.id),
+		isBookmarked: saved,
 		mapboxToken: env.MAPBOX_ACCESS_TOKEN ?? env.MAPBOX_TOKEN ?? null
 	};
 }

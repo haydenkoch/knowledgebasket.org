@@ -1,4 +1,3 @@
-export const LEGAL_EFFECTIVE_DATE = 'April 5, 2026';
 export const LEGAL_LAST_UPDATED_DATE = 'April 5, 2026';
 export const CONSENT_VERSION = '2026-04-05';
 
@@ -18,20 +17,20 @@ export const legalConfig = {
 			purpose: 'Account authentication, session handling, and email verification'
 		},
 		{
-			name: 'Postgres',
+			name: 'Neon PostgreSQL',
 			purpose:
-				'Primary application database for accounts, submissions, moderation, and request history'
+				'Primary application database for accounts, submissions, moderation, search, and request history'
 		},
 		{
-			name: 'MinIO / S3-compatible object storage',
+			name: 'Cloudflare R2',
 			purpose: 'Uploaded image and file storage'
 		},
 		{
-			name: 'Meilisearch',
-			purpose: 'Cross-coil search indexing'
+			name: 'Cloudflare Workers',
+			purpose: 'Website hosting and scheduled imports'
 		},
 		{
-			name: 'SMTP mail provider',
+			name: 'Cloudflare Email Service',
 			purpose: 'Password reset, verification, and operational email delivery'
 		},
 		{
@@ -55,5 +54,5 @@ export const legalNavLinks = [
 	{ href: '/privacy', label: 'Privacy' },
 	{ href: '/terms', label: 'Terms' },
 	{ href: '/cookies', label: 'Cookies' },
-	{ href: '/privacy/requests', label: 'Privacy Requests' }
+	{ href: '/privacy/requests', label: 'Privacy requests' }
 ] as const;

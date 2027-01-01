@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { backfillGoogleProfile } from '../src/lib/server/google-profile';
+import { backfillGoogleProfile, updateEmptyProfileFields } from '../src/lib/server/google-profile';
 
 const headers = new Headers();
 
@@ -79,5 +79,36 @@ describe('backfillGoogleProfile account lookup', () => {
 		});
 
 		expect(getGoogleAccountInfo).toHaveBeenCalledWith('account-row-1', headers);
+	});
+});
+
+describe('updateEmptyProfileFields', () => {
+	const runIfDb = it.runIf(Boolean(process.env.DATABASE_URL));
+
+	runIfDb('fills empty fields of a live account and never writes to an erased one', async () => {
+		const { db } = await import('$lib/server/db');
+		const { user } = await import('$lib/server/db/schema');
+		const { buildDeletedEmail } = await import('$lib/server/privacy');
+		const { eq } = await import('drizzle-orm');
+		const live = crypto.randomUUID();
+		const erased = crypto.randomUUID();
+		await db.insert(user).values([
+			{ id: live, name: '', email: live + '@example.test', image: null },
+			{ id: erased, name: '', email: buildDeletedEmail(erased), image: null }
+		]);
+		const row = async (id: string) => (await db.select().from(user).where(eq(user.id, id)))[0];
+		const google = { name: 'Google Name', image: 'https://example.com/google-avatar.png' };
+		try {
+			await expect(updateEmptyProfileFields(live, google)).resolves.toBe(true);
+			expect(await row(live)).toMatchObject(google);
+			// A second sign-in does not overwrite what is now set.
+			await expect(updateEmptyProfileFields(live, { name: 'Other' })).resolves.toBe(false);
+
+			await expect(updateEmptyProfileFields(erased, google)).resolves.toBe(false);
+			expect(await row(erased)).toMatchObject({ name: '', image: null });
+		} finally {
+			await db.delete(user).where(eq(user.id, live));
+			await db.delete(user).where(eq(user.id, erased));
+		}
 	});
 });

@@ -3,9 +3,7 @@
 Schema changes reach deployed databases only through committed SQL migrations in `drizzle/`.
 Nothing diffs the live database against the schema code at deploy time.
 
-Production moved to Neon on 11 December 2026. Railway still hosts the web service,
-Meilisearch and MinIO. The former Railway Postgres database is reserved for rollback.
-Do not target it for routine migrations or assume it contains writes made since cutover.
+Production moved to Neon on 11 December 2026. Use the direct connection to the target Neon branch for migration work. The former PostgreSQL database is a historical rollback point and lacks subsequent writes.
 
 ## Rules
 
@@ -14,9 +12,7 @@ Do not target it for routine migrations or assume it contains writes made since 
   the Drizzle journal and checks applied timestamps and hashes before running pending SQL.
   The SQL and ledger updates run in one transaction. Keep migration SQL transactional
   and leave transaction control to the runner.
-- Railway runs `pnpm db:migrate` before starting the web service with `pnpm start:app`
-  ([deployment config](../railway.toml)). A migration failure stops deployment.
-  The standalone `pnpm start` command also runs migrations on boot.
+- Apply `pnpm db:migrate` once before releasing the Workers. A failed migration blocks the release. Follow the [production runbook](PRODUCTION_RUNBOOK.md). Worker startup never migrates the database.
 - `pnpm db:push` (`drizzle-kit push`) is for disposable local databases only.
   The package command uses the repository config, which requires a single loopback
   host and rejects URL parameters other than SSL options.
@@ -42,6 +38,29 @@ older than the baseline, so an earlier timestamp (for example, a migration gener
 before the baseline existed, or on a machine with a wrong clock) would be skipped there.
 `pnpm db:check-migrations` fails when this rule is broken.
 
+## Data migrations
+
+`0004_join_duplicate_labels` changes rows, not tables. The public filters showed one choice for each
+stored spelling, so `tribal_gov` and `Tribal governments`, or `full_time` and `full-time`, appeared
+twice and each found only part of the listings. It touches `jobs.job_type` and
+`funding.eligibility_types`, keeps words it does not know, and does not move `updated_at`.
+Links with a retired spelling go to the
+new one. `funding.eligibility_type` (one line of text, not a filter) stays as written. There is no down
+migration: the old spellings are only in the backup taken before the release.
+
+Count what is stored before and after:
+
+```sql
+SELECT 'job type' AS field, job_type AS stored, count(*) FROM jobs GROUP BY job_type
+UNION ALL
+SELECT 'who can apply', entry, count(*) FROM funding, unnest(eligibility_types) AS entry GROUP BY entry
+ORDER BY 1, 3 DESC;
+```
+
+Deploy both Workers right after it. Until then the old site finds nothing under a retired spelling,
+and its editor (`Nonprofits`) and imports (`full_time`) can still save one. The new site finds and
+counts such a listing under the current label, so nothing needs to run twice.
+
 ## CI checks
 
 The `database` job in `.github/workflows/ci.yml`:
@@ -49,8 +68,8 @@ The `database` job in `.github/workflows/ci.yml`:
 1. `pnpm db:check-migrations` checks that journal timestamps increase strictly, then runs
    `drizzle-kit generate` against a temporary copy of
    `drizzle/` and fails if the schema code has changes with no committed migration.
-2. `pnpm db:migrate` builds the CI database from the committed migrations. The seed and search
-   contract tests then run against it. The `test` and `e2e` jobs each migrate and seed their own
+2. `pnpm db:migrate` builds the CI database from the committed migrations. The seed
+   then runs against it. The `test` and `e2e` jobs each migrate and seed their own
    database the same way.
 3. A second database is built with `drizzle-kit push` straight from the schema code, and
    `scripts/db-schema-diff.sh` compares the two with `pg_dump --schema-only`. This catches

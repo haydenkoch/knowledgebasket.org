@@ -17,45 +17,75 @@ vi.mock('../src/lib/server/settings', () => ({
 }));
 
 vi.mock('../src/lib/server/events', () => ({
-	getEventById: vi.fn(),
+	getEvents: vi.fn(),
 	queryEventsForHomepage: vi.fn()
 }));
 
 vi.mock('../src/lib/server/funding', () => ({
-	getFundingById: vi.fn(),
+	getPublishedFunding: vi.fn(),
 	queryFundingForHomepage: vi.fn()
 }));
 
 vi.mock('../src/lib/server/jobs', () => ({
-	getJobById: vi.fn(),
+	getPublishedJobs: vi.fn(),
 	queryJobsForHomepage: vi.fn()
 }));
 
 vi.mock('../src/lib/server/toolbox', () => ({
-	getResourceById: vi.fn(),
+	getPublishedResources: vi.fn(),
 	queryResourcesForHomepage: vi.fn()
 }));
 
 vi.mock('../src/lib/server/red-pages', () => ({
-	getBusinessById: vi.fn(),
+	getPublishedBusinesses: vi.fn(),
 	queryBusinessesForHomepage: vi.fn()
 }));
 
-import {
-	getHomepageConfig,
-	saveHomepageConfig,
-	HOMEPAGE_CONFIG_KEY
-} from '../src/lib/server/homepage';
+import { getHomepageConfig } from '../src/lib/server/homepage';
 import {
 	buildHomepageItemHref,
 	buildHomepageSectionMoreHref,
-	resolveSectionLayoutPreset
+	createSection,
+	homepageSectionShows,
+	resolveSectionLayoutPreset,
+	type HomepageSectionConfig,
+	type SectionSource
 } from '../src/lib/data/homepage';
 
 describe('homepage config', () => {
 	beforeEach(() => {
 		getSetting.mockReset();
 		setSetting.mockReset();
+	});
+
+	it('drops stored picture links that could run a script', async () => {
+		const picture = {
+			source: 'image',
+			imageUrl: 'https://example.com/a.webp',
+			imageHref: 'javascript:alert(1)'
+		};
+		getSetting.mockResolvedValue(
+			JSON.stringify({ sections: [picture, { source: 'container', children: [picture] }] })
+		);
+		const [top, columns] = (await getHomepageConfig()).sections;
+		for (const section of [top, columns.children![0]]) {
+			expect(section.imageHref).toBeUndefined();
+			expect(section.imageUrl).toBe('https://example.com/a.webp');
+		}
+	});
+
+	it('leaves out sections with nothing to show', () => {
+		const section = (source: SectionSource, rest = {}) =>
+			createSection(source, { id: source, visible: true, ...rest });
+		const items = { events: [{}] };
+		expect(homepageSectionShows(section('events'), items)).toBe(true);
+		expect(homepageSectionShows(section('events', { visible: false }), items)).toBe(false);
+		expect(homepageSectionShows(section('jobs'), items)).toBe(false);
+		expect(homepageSectionShows(section('image'), items)).toBe(false);
+		expect(homepageSectionShows(section('richtext', { content: '<p>Hi</p>' }), items)).toBe(true);
+		const columns = (children: HomepageSectionConfig[]) => section('container', { children });
+		expect(homepageSectionShows(columns([section('image')]), items)).toBe(false);
+		expect(homepageSectionShows(columns([section('image'), section('events')]), items)).toBe(true);
 	});
 
 	it('rehydrates rich text content and keyword filters from stored settings', async () => {
@@ -241,33 +271,6 @@ describe('homepage config', () => {
 		expect(config.sections[0]?.source).toBe('jobs');
 	});
 
-	it('saves a cloned payload instead of mutating the caller state', async () => {
-		const config = {
-			featured: [{ coil: 'events' as const, itemId: 'event-1', title: 'Lead' }],
-			sections: [
-				{
-					id: 'announcement',
-					source: 'richtext' as const,
-					visible: true,
-					limit: 1,
-					sortBy: 'published' as const,
-					sortDir: 'desc' as const,
-					futureOnly: false,
-					heading: 'Announcements',
-					content: '<p>Hello</p>'
-				}
-			]
-		};
-
-		await saveHomepageConfig(config);
-		config.sections[0]!.heading = 'Changed after save';
-
-		expect(setSetting).toHaveBeenCalledWith(
-			HOMEPAGE_CONFIG_KEY,
-			expect.stringContaining('"heading":"Announcements"')
-		);
-	});
-
 	it('builds section see-more URLs from homepage filters', () => {
 		expect(
 			buildHomepageSectionMoreHref({
@@ -286,18 +289,9 @@ describe('homepage config', () => {
 	});
 
 	it('builds homepage item URLs with coil route aliases', () => {
+		expect(buildHomepageItemHref({ id: 'event-1', coil: 'events' })).toBe('/events/event-1');
 		expect(
-			buildHomepageItemHref('redpages', {
-				id: 'business-1',
-				slug: 'capital-city-beads'
-			})
-		).toBe('/red-pages/capital-city-beads');
-		expect(
-			buildHomepageItemHref('featured', {
-				id: 'business-1',
-				slug: 'capital-city-beads',
-				coil: 'redpages'
-			})
+			buildHomepageItemHref({ id: 'business-1', slug: 'capital-city-beads', coil: 'redpages' })
 		).toBe('/red-pages/capital-city-beads');
 	});
 });

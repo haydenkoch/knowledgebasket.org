@@ -4,12 +4,14 @@
 	let {
 		noun,
 		closedAt,
+		cancelled = false,
 		browseHref,
 		browseLabel
 	}: {
 		/** What closed, in a sentence: "job", "funding opportunity". */
 		noun: string;
 		closedAt?: string | null;
+		cancelled?: boolean;
 		browseHref: string;
 		browseLabel: string;
 	} = $props();
@@ -27,7 +29,9 @@
 
 <div class="kb-listing-closed" role="status">
 	<p>
-		{#if closedOn}
+		{#if cancelled}
+			This {noun} has been cancelled.
+		{:else if closedOn}
 			This {noun} closed on {closedOn} and is no longer accepting applications.
 		{:else}
 			This {noun} is closed and no longer accepting applications.
@@ -48,9 +52,10 @@
 	}
 	.kb-listing-closed a {
 		margin-left: 0.25rem;
-		color: var(--foreground);
+		color: var(--link);
 		font-weight: 600;
-		text-decoration: underline;
-		text-underline-offset: 2px;
+	}
+	.kb-listing-closed a:hover {
+		color: var(--navy);
 	}
 </style>

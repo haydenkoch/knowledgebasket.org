@@ -1,6 +1,10 @@
-import { and, desc, eq, gte, ilike, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
+import { pageTotal } from '$lib/server/page-total';
+import { unchangedSince } from '$lib/server/edit-revision';
+import { nameWithin } from '$lib/server/name-match';
+import { and, desc, eq, gte, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
+import { matchesWords } from '$lib/server/search-fold';
 import { db } from '$lib/server/db';
-import { events, venues } from '$lib/server/db/schema';
+import { events, importedCandidates, venues } from '$lib/server/db/schema';
 import { resolveAbsoluteUrl } from '$lib/config/public-assets';
 import { stripHtml } from '$lib/utils/format';
 
@@ -69,6 +73,11 @@ export type VenueMatchInput = {
 	state?: string | null;
 	organizationId?: string | null;
 	limit?: number;
+	/**
+	 * Also find records whose whole name is part of this one. For lists a person chooses from:
+	 * imports link the best match by themselves, so they leave this off.
+	 */
+	shorterNames?: boolean;
 };
 
 export type VenueMatchSuggestion = {
@@ -82,34 +91,6 @@ export type VenueImpact = {
 	venueId: string;
 	events: number;
 };
-
-type VenueRowCompat = Omit<VenueRow, 'aliases'> & { aliases?: string[] | null };
-
-const venueSelectWithoutAliases = {
-	id: venues.id,
-	slug: venues.slug,
-	name: venues.name,
-	description: venues.description,
-	address: venues.address,
-	city: venues.city,
-	state: venues.state,
-	zip: venues.zip,
-	lat: venues.lat,
-	lng: venues.lng,
-	website: venues.website,
-	imageUrl: venues.imageUrl,
-	venueType: venues.venueType,
-	organizationId: venues.organizationId,
-	createdAt: venues.createdAt,
-	updatedAt: venues.updatedAt
-};
-
-const venueSelectWithAliases = {
-	...venueSelectWithoutAliases,
-	aliases: venues.aliases
-};
-
-let hasVenueAliasesColumnPromise: Promise<boolean> | null = null;
 
 function slugify(name: string): string {
 	return (
@@ -137,7 +118,7 @@ function parseAliasesInput(value?: string | string[] | null): string[] {
 	return Array.from(new Set(values.map((entry) => entry.trim()).filter(Boolean)));
 }
 
-function normalizeVenueRow(row: VenueRowCompat): VenueRow {
+function normalizeVenueRow(row: VenueRow): VenueRow {
 	return {
 		...row,
 		imageUrl: resolveAbsoluteUrl(row.imageUrl) ?? null,
@@ -145,43 +126,14 @@ function normalizeVenueRow(row: VenueRowCompat): VenueRow {
 	};
 }
 
-function venueSelection(includeAliases: boolean) {
-	return includeAliases ? venueSelectWithAliases : venueSelectWithoutAliases;
-}
-
-async function hasVenueAliasesColumn(): Promise<boolean> {
-	if (!hasVenueAliasesColumnPromise) {
-		hasVenueAliasesColumnPromise = db
-			.execute(
-				sql<{ present: number }[]>`
-					select 1 as present
-					from information_schema.columns
-					where table_schema = 'public'
-						and table_name = 'venues'
-						and column_name = 'aliases'
-					limit 1
-				`
-			)
-			.then((rows) => rows.length > 0)
-			.catch(() => false);
-	}
-
-	return hasVenueAliasesColumnPromise;
-}
-
-function buildSearchWhere(search?: string, includeAliases = true) {
-	if (!search?.trim()) return undefined;
-	const pattern = `%${search.trim()}%`;
-	const conditions = [
-		ilike(venues.name, pattern),
-		ilike(venues.address, pattern),
-		ilike(venues.city, pattern),
-		ilike(venues.state, pattern)
-	];
-	if (includeAliases) {
-		conditions.push(sql`array_to_string(${venues.aliases}, ' ') ilike ${pattern}`);
-	}
-	return or(...conditions);
+function buildSearchWhere(search?: string) {
+	return matchesWords(search ?? '', [
+		venues.name,
+		venues.address,
+		venues.city,
+		venues.state,
+		sql`array_to_string(${venues.aliases}, ' ')`
+	]);
 }
 
 async function uniqueSlug(base: string): Promise<string> {
@@ -203,25 +155,25 @@ export async function getVenues(opts?: {
 	search?: string;
 	page?: number;
 	limit?: number;
+	/** A to Z. Otherwise the most recently changed come first. */
+	byName?: boolean;
+	/** Also find the ones whose whole name is part of this one, in lower case. */
+	nameWithin?: string;
 	geo?: GeoFilter;
 }): Promise<{ venues: VenueRow[]; total: number }> {
-	const includeAliases = await hasVenueAliasesColumn();
 	const page = opts?.page ?? 1;
 	const limit = opts?.limit ?? 50;
 
-	const searchWhere = buildSearchWhere(opts?.search, includeAliases);
+	const named = buildSearchWhere(opts?.search);
+	const searchWhere =
+		named && opts?.nameWithin ? or(named, nameWithin(venues.name, opts.nameWithin)) : named;
 	const geoWhere = buildGeoBoundingBoxWhere(opts?.geo);
 	const where = geoWhere && searchWhere ? and(geoWhere, searchWhere) : (geoWhere ?? searchWhere);
 
 	// Geo path: load a generous slice of the bounding box, refine in JS by
 	// precise haversine distance, then paginate.
 	if (opts?.geo) {
-		const rows = await db
-			.select(venueSelection(includeAliases))
-			.from(venues)
-			.where(where)
-			.orderBy(venues.name)
-			.limit(1500);
+		const rows = await db.select().from(venues).where(where).orderBy(venues.name).limit(1500);
 
 		const geo = opts.geo;
 		const withDistance = rows
@@ -244,19 +196,14 @@ export async function getVenues(opts?: {
 
 	const offset = (page - 1) * limit;
 
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(venues)
-		.where(where);
-	const total = countResult?.count ?? 0;
-
 	const rows = await db
-		.select(venueSelection(includeAliases))
+		.select()
 		.from(venues)
 		.where(where)
-		.orderBy(desc(venues.updatedAt))
+		.orderBy(opts?.byName ? sql`lower(${venues.name})` : desc(venues.updatedAt), desc(venues.id))
 		.limit(limit)
 		.offset(offset);
+	const total = await pageTotal(rows.length, limit, offset, () => db.$count(venues, where));
 
 	return { venues: rows.map((row) => normalizeVenueRow(row)), total };
 }
@@ -280,9 +227,8 @@ export async function getVenueMapPoints(opts?: {
 	limit?: number;
 	geo?: GeoFilter;
 }): Promise<VenueMapPoint[]> {
-	const includeAliases = await hasVenueAliasesColumn();
 	const limit = opts?.limit ?? 500;
-	const searchWhere = buildSearchWhere(opts?.search, includeAliases);
+	const searchWhere = buildSearchWhere(opts?.search);
 	const geoWhere = buildGeoBoundingBoxWhere(opts?.geo);
 	const baseNonNull = and(isNotNull(venues.lat), isNotNull(venues.lng));
 	const where = geoWhere
@@ -345,29 +291,18 @@ export async function getVenueMapPoints(opts?: {
 }
 
 export async function getVenueById(id: string): Promise<VenueRow | null> {
-	const includeAliases = await hasVenueAliasesColumn();
-	const [row] = await db
-		.select(venueSelection(includeAliases))
-		.from(venues)
-		.where(eq(venues.id, id))
-		.limit(1);
+	const [row] = await db.select().from(venues).where(eq(venues.id, id)).limit(1);
 	return row ? normalizeVenueRow(row) : null;
 }
 
 export async function getVenueBySlug(slug: string): Promise<VenueRow | null> {
-	const includeAliases = await hasVenueAliasesColumn();
-	const [row] = await db
-		.select(venueSelection(includeAliases))
-		.from(venues)
-		.where(eq(venues.slug, slug))
-		.limit(1);
+	const [row] = await db.select().from(venues).where(eq(venues.slug, slug)).limit(1);
 	return row ? normalizeVenueRow(row) : null;
 }
 
 export async function getVenuesByOrganizationId(organizationId: string): Promise<VenueRow[]> {
-	const includeAliases = await hasVenueAliasesColumn();
 	const rows = await db
-		.select(venueSelection(includeAliases))
+		.select()
 		.from(venues)
 		.where(eq(venues.organizationId, organizationId))
 		.orderBy(venues.name);
@@ -375,10 +310,12 @@ export async function getVenuesByOrganizationId(organizationId: string): Promise
 	return rows.map((row) => normalizeVenueRow(row));
 }
 
-export async function getAllVenues(): Promise<VenueRow[]> {
-	const includeAliases = await hasVenueAliasesColumn();
-	const rows = await db.select(venueSelection(includeAliases)).from(venues).orderBy(venues.name);
-	return rows.map((row) => normalizeVenueRow(row));
+/** Every venue, with just what a picker shows. */
+export function getVenueChoices() {
+	return db
+		.select({ id: venues.id, name: venues.name, city: venues.city, address: venues.address })
+		.from(venues)
+		.orderBy(venues.name);
 }
 
 export async function createVenue(
@@ -386,7 +323,6 @@ export async function createVenue(
 		aliases?: string[] | string | null;
 	}
 ): Promise<VenueRow> {
-	const includeAliases = await hasVenueAliasesColumn();
 	const slug = await uniqueSlug(slugify(data.name));
 	const values = {
 		...data,
@@ -394,8 +330,8 @@ export async function createVenue(
 	};
 	const [row] = await db
 		.insert(venues)
-		.values(includeAliases ? { ...values, aliases: parseAliasesInput(data.aliases) } : values)
-		.returning(venueSelection(includeAliases));
+		.values({ ...values, aliases: parseAliasesInput(data.aliases) })
+		.returning();
 	if (!row) throw new Error('Insert did not return row');
 	return normalizeVenueRow(row);
 }
@@ -404,26 +340,118 @@ export async function updateVenue(
 	id: string,
 	data: Partial<Omit<VenueInsert, 'id' | 'createdAt'>> & {
 		aliases?: string[] | string | null;
-	}
-): Promise<VenueRow | null> {
-	const includeAliases = await hasVenueAliasesColumn();
+	},
+	/** The save applies only while the row is still as this editor loaded it. */
+	loadedAt?: Date
+): Promise<
+	(VenueRow & { listingsRenamed: number; listingsMoved: number; pinRemoved: boolean }) | null
+> {
 	const values = {
 		...data,
 		...(data.aliases !== undefined ? { aliases: parseAliasesInput(data.aliases) } : {})
 	};
-	const { aliases, ...valuesWithoutAliases } = values;
-	void aliases;
-	const [row] = await db
-		.update(venues)
-		.set(includeAliases ? values : valuesWithoutAliases)
-		.where(eq(venues.id, id))
-		.returning(venueSelection(includeAliases));
-	return row ? normalizeVenueRow(row) : null;
+	return db.transaction(async (tx) => {
+		const [before] = await tx
+			.select({
+				name: venues.name,
+				address: venues.address,
+				city: venues.city,
+				state: venues.state,
+				lat: venues.lat
+			})
+			.from(venues)
+			.where(eq(venues.id, id))
+			.for('update');
+		// The map pin belongs to the old address. Spaces, capitals and the ZIP don't move a place.
+		const moved = (['address', 'city', 'state'] as const).some(
+			(part) =>
+				before &&
+				data[part] !== undefined &&
+				normalizeText(data[part]) !== normalizeText(before[part])
+		);
+		const saving = {
+			...(moved && { lat: null, lng: null }),
+			...values
+		};
+		const [row] = await tx
+			.update(venues)
+			.set(saving)
+			.where(and(eq(venues.id, id), loadedAt && unchangedSince(venues.updatedAt, loadedAt)))
+			.returning();
+		if (!row) return null;
+		return {
+			...normalizeVenueRow(row),
+			listingsRenamed: await renameOnEvents(tx, id, before.name, row.name),
+			listingsMoved: await moveEvents(tx, id, before.address, row.address),
+			pinRemoved: before.lat !== null && row.lat === null
+		};
+	});
+}
+
+/** Choosing a venue copies its name to the event. Where it is still exactly that, it follows. */
+async function renameOnEvents(
+	tx: Pick<typeof db, 'update'>,
+	venueId: string,
+	from: string,
+	to: string
+): Promise<number> {
+	if (from === to) return 0;
+	const changed = await tx
+		.update(events)
+		.set({ location: to })
+		.where(and(eq(events.venueId, venueId), eq(events.location, from)))
+		.returning({ id: events.id });
+	return changed.length;
+}
+
+/** Events still to come that show exactly the old street address get the new one. */
+async function moveEvents(
+	tx: Pick<typeof db, 'update'>,
+	venueId: string,
+	from: string | null,
+	to: string | null
+): Promise<number> {
+	if (!from || !to || from === to) return 0;
+	const changed = await tx
+		.update(events)
+		.set({ address: to })
+		.where(
+			and(
+				eq(events.venueId, venueId),
+				eq(events.address, from),
+				sql`coalesce(${events.endDate}, ${events.startDate}) > now() - interval '1 day'`
+			)
+		)
+		.returning({ id: events.id });
+	return changed.length;
 }
 
 export async function deleteVenue(id: string): Promise<boolean> {
-	const result = await db.delete(venues).where(eq(venues.id, id)).returning();
-	return result.length > 0;
+	return db.transaction(async (tx) => {
+		const result = await tx.delete(venues).where(eq(venues.id, id)).returning({ id: venues.id });
+		// Imports waiting for review remember their matched venue by id.
+		await tx
+			.update(importedCandidates)
+			.set({ normalizedData: sql`${importedCandidates.normalizedData} - 'venue_id'` })
+			.where(
+				and(
+					inArray(importedCandidates.status, ['pending_review', 'needs_info']),
+					eq(sql`${importedCandidates.normalizedData}->>'venue_id'`, id)
+				)
+			);
+		return result.length > 0;
+	});
+}
+
+/** How many events name each venue, in one query for a whole page of the list. */
+export async function countVenueEvents(ids: string[]): Promise<Record<string, number>> {
+	if (!ids.length) return {};
+	const rows = await db
+		.select({ id: events.venueId, count: sql<number>`count(*)::int` })
+		.from(events)
+		.where(inArray(events.venueId, ids))
+		.groupBy(events.venueId);
+	return Object.fromEntries(rows.map(({ id, count }) => [id, count]));
 }
 
 export async function getVenueImpact(id: string): Promise<VenueImpact> {
@@ -442,95 +470,78 @@ export async function suggestVenueMatches(input: VenueMatchInput): Promise<Venue
 	const normalizedAddress = normalizeText(input.address);
 	const normalizedCity = normalizeText(input.city);
 	const normalizedState = normalizeText(input.state);
-	const terms = [input.name, input.address, input.city, input.state]
-		.filter(Boolean)
-		.join(' ')
-		.trim();
-
+	// Search by name alone: no column holds "name address city state" as one
+	// phrase, so searching for all of them matched nothing. Scoring uses the rest.
 	const { venues: rows } = await getVenues({
-		search: terms || input.name || input.address || '',
+		search: input.name || input.address || '',
+		nameWithin: input.shorterNames ? normalizedName : undefined,
 		limit: Math.max(input.limit ?? 8, 12)
 	});
 
-	const suggestions = await Promise.all(
-		rows.map(async (venue) => {
-			let score = 0;
-			const reasons: string[] = [];
-			const venueName = normalizeText(venue.name);
-			const venueAddress = normalizeText(venue.address);
-			const venueCity = normalizeText(venue.city);
-			const venueState = normalizeText(venue.state);
-			const venueAliases = parseAliasesInput(venue.aliases).map((entry) => normalizeText(entry));
+	const suggestions = rows.flatMap((venue) => {
+		let score = 0;
+		const reasons: string[] = [];
+		const venueName = normalizeText(venue.name);
+		const venueAddress = normalizeText(venue.address);
+		const venueCity = normalizeText(venue.city);
+		const venueState = normalizeText(venue.state);
+		const venueAliases = parseAliasesInput(venue.aliases).map((entry) => normalizeText(entry));
 
-			if (normalizedName && venueName === normalizedName) {
-				score += 7;
-				reasons.push('Same venue name');
-			} else if (normalizedName && venueAliases.includes(normalizedName)) {
-				score += 6;
-				reasons.push('Matches an alternate venue name');
-			} else if (
-				normalizedName &&
-				(venueName.includes(normalizedName) || normalizedName.includes(venueName))
-			) {
-				score += 4;
-				reasons.push('Very similar venue name');
-			}
+		if (normalizedName && venueName === normalizedName) {
+			score += 7;
+			reasons.push('Same venue name');
+		} else if (normalizedName && venueAliases.includes(normalizedName)) {
+			score += 6;
+			reasons.push('Matches an alternate venue name');
+		} else if (
+			normalizedName &&
+			(venueName.includes(normalizedName) || normalizedName.includes(venueName))
+		) {
+			score += 4;
+			reasons.push('Very similar venue name');
+		}
 
-			if (normalizedAddress && venueAddress && normalizedAddress === venueAddress) {
-				score += 5;
-				reasons.push('Same address');
-			}
+		if (normalizedAddress && venueAddress && normalizedAddress === venueAddress) {
+			score += 5;
+			reasons.push('Same address');
+		}
 
-			if (normalizedCity && venueCity && normalizedCity === venueCity) {
-				score += 2;
-				reasons.push('Same city');
-			}
+		if (normalizedCity && venueCity && normalizedCity === venueCity) {
+			score += 2;
+			reasons.push('Same city');
+		}
 
-			if (normalizedState && venueState && normalizedState === venueState) {
-				score += 1;
-				reasons.push('Same state');
-			}
+		if (normalizedState && venueState && normalizedState === venueState) {
+			score += 1;
+			reasons.push('Same state');
+		}
 
-			if (input.organizationId && venue.organizationId === input.organizationId) {
-				score += 3;
-				reasons.push('Linked to the same organization');
-			}
+		if (input.organizationId && venue.organizationId === input.organizationId) {
+			score += 3;
+			reasons.push('Linked to the same organization');
+		}
 
-			if (score <= 0) return null;
-
-			const impact = await getVenueImpact(venue.id);
-			return {
-				venue,
-				score,
-				reasons,
-				eventCount: impact.events
-			} satisfies VenueMatchSuggestion;
-		})
-	);
+		return score > 0 ? [{ venue, score, reasons }] : [];
+	});
+	const eventCounts = await countVenueEvents(suggestions.map(({ venue }) => venue.id));
 
 	return suggestions
-		.filter((entry): entry is VenueMatchSuggestion => Boolean(entry))
+		.map((entry) => ({ ...entry, eventCount: eventCounts[entry.venue.id] ?? 0 }))
 		.sort((left, right) => right.score - left.score || right.eventCount - left.eventCount)
 		.slice(0, input.limit ?? 6);
 }
 
 export async function mergeVenues(keeperId: string, mergeIds: string[]): Promise<VenueRow | null> {
-	const includeAliases = await hasVenueAliasesColumn();
 	const ids = Array.from(new Set(mergeIds.filter((id) => id && id !== keeperId)));
 	if (ids.length === 0) return getVenueById(keeperId);
 
 	return db.transaction(async (tx) => {
-		const selection = venueSelection(includeAliases);
-		const [keeperRaw] = await tx
-			.select(selection)
-			.from(venues)
-			.where(eq(venues.id, keeperId))
-			.limit(1);
+		const [keeperRaw] = await tx.select().from(venues).where(eq(venues.id, keeperId)).limit(1);
 		if (!keeperRaw) return null;
 		const keeper = normalizeVenueRow(keeperRaw);
 
-		const mergeRows = (await tx.select(selection).from(venues).where(inArray(venues.id, ids))).map(
-			(row) => normalizeVenueRow(row)
+		const mergeRows = (await tx.select().from(venues).where(inArray(venues.id, ids))).map((row) =>
+			normalizeVenueRow(row)
 		);
 		if (mergeRows.length === 0) return keeper;
 
@@ -543,58 +554,73 @@ export async function mergeVenues(keeperId: string, mergeIds: string[]): Promise
 			)
 		).filter((alias) => normalizeText(alias) !== normalizeText(keeper.name));
 
+		// A location is one thing: never mix one venue's street with another's city
+		// or map point. The kept venue's own address wins; an empty one takes the
+		// whole location of the first duplicate that has a street address.
+		const donor = keeper.address ? null : mergeRows.find((row) => row.address);
+		const sameAddress = (row: VenueRow) =>
+			normalizeText(row.address ?? '') === normalizeText(keeper.address ?? '');
+		const point = keeper.address
+			? (mergeRows.find((row) => row.lat != null && row.lng != null && sameAddress(row)) ?? null)
+			: null;
+		const location = keeper.address
+			? {
+					address: keeper.address,
+					city: keeper.city,
+					state: keeper.state,
+					zip: keeper.zip,
+					lat: keeper.lat ?? point?.lat ?? null,
+					lng: keeper.lng ?? point?.lng ?? null
+				}
+			: donor
+				? {
+						address: donor.address,
+						city: donor.city,
+						state: donor.state,
+						zip: donor.zip,
+						lat: donor.lat,
+						lng: donor.lng
+					}
+				: {};
+
 		await tx
 			.update(venues)
-			.set(
-				includeAliases
-					? {
-							description:
-								keeper.description ?? mergeRows.find((row) => row.description)?.description ?? null,
-							address: keeper.address ?? mergeRows.find((row) => row.address)?.address ?? null,
-							city: keeper.city ?? mergeRows.find((row) => row.city)?.city ?? null,
-							state: keeper.state ?? mergeRows.find((row) => row.state)?.state ?? null,
-							zip: keeper.zip ?? mergeRows.find((row) => row.zip)?.zip ?? null,
-							lat: keeper.lat ?? mergeRows.find((row) => row.lat != null)?.lat ?? null,
-							lng: keeper.lng ?? mergeRows.find((row) => row.lng != null)?.lng ?? null,
-							website: keeper.website ?? mergeRows.find((row) => row.website)?.website ?? null,
-							imageUrl: keeper.imageUrl ?? mergeRows.find((row) => row.imageUrl)?.imageUrl ?? null,
-							venueType:
-								keeper.venueType ?? mergeRows.find((row) => row.venueType)?.venueType ?? null,
-							organizationId:
-								keeper.organizationId ??
-								mergeRows.find((row) => row.organizationId)?.organizationId ??
-								null,
-							aliases: nextAliases
-						}
-					: {
-							description:
-								keeper.description ?? mergeRows.find((row) => row.description)?.description ?? null,
-							address: keeper.address ?? mergeRows.find((row) => row.address)?.address ?? null,
-							city: keeper.city ?? mergeRows.find((row) => row.city)?.city ?? null,
-							state: keeper.state ?? mergeRows.find((row) => row.state)?.state ?? null,
-							zip: keeper.zip ?? mergeRows.find((row) => row.zip)?.zip ?? null,
-							lat: keeper.lat ?? mergeRows.find((row) => row.lat != null)?.lat ?? null,
-							lng: keeper.lng ?? mergeRows.find((row) => row.lng != null)?.lng ?? null,
-							website: keeper.website ?? mergeRows.find((row) => row.website)?.website ?? null,
-							imageUrl: keeper.imageUrl ?? mergeRows.find((row) => row.imageUrl)?.imageUrl ?? null,
-							venueType:
-								keeper.venueType ?? mergeRows.find((row) => row.venueType)?.venueType ?? null,
-							organizationId:
-								keeper.organizationId ??
-								mergeRows.find((row) => row.organizationId)?.organizationId ??
-								null
-						}
-			)
+			.set({
+				description:
+					keeper.description ?? mergeRows.find((row) => row.description)?.description ?? null,
+				address: keeper.address ?? mergeRows.find((row) => row.address)?.address ?? null,
+				city: keeper.city ?? mergeRows.find((row) => row.city)?.city ?? null,
+				state: keeper.state ?? mergeRows.find((row) => row.state)?.state ?? null,
+				zip: keeper.zip ?? mergeRows.find((row) => row.zip)?.zip ?? null,
+				lat: keeper.lat ?? mergeRows.find((row) => row.lat != null)?.lat ?? null,
+				lng: keeper.lng ?? mergeRows.find((row) => row.lng != null)?.lng ?? null,
+				website: keeper.website ?? mergeRows.find((row) => row.website)?.website ?? null,
+				imageUrl: keeper.imageUrl ?? mergeRows.find((row) => row.imageUrl)?.imageUrl ?? null,
+				venueType: keeper.venueType ?? mergeRows.find((row) => row.venueType)?.venueType ?? null,
+				organizationId:
+					keeper.organizationId ??
+					mergeRows.find((row) => row.organizationId)?.organizationId ??
+					null,
+				aliases: nextAliases,
+				...location
+			})
 			.where(eq(venues.id, keeperId));
 
+		for (const row of mergeRows) {
+			await renameOnEvents(tx, row.id, row.name, keeper.name);
+			await moveEvents(tx, row.id, row.address, location.address ?? null);
+		}
 		await tx.update(events).set({ venueId: keeperId }).where(inArray(events.venueId, ids));
+		// Imports waiting for review remember their matched venue by id.
+		await tx
+			.update(importedCandidates)
+			.set({
+				normalizedData: sql`jsonb_set(${importedCandidates.normalizedData}, '{venue_id}', to_jsonb(${keeperId}::text))`
+			})
+			.where(inArray(sql`${importedCandidates.normalizedData}->>'venue_id'`, ids));
 		await tx.delete(venues).where(inArray(venues.id, ids));
 
-		const [updated] = await tx
-			.select(selection)
-			.from(venues)
-			.where(eq(venues.id, keeperId))
-			.limit(1);
+		const [updated] = await tx.select().from(venues).where(eq(venues.id, keeperId)).limit(1);
 		return updated ? normalizeVenueRow(updated) : keeper;
 	});
 }

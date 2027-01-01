@@ -5,9 +5,10 @@ const { getEventsForAdmin, getEventStatusCounts } = vi.hoisted(() => ({
 	getEventStatusCounts: vi.fn()
 }));
 
-const { getAllListsWithCounts, createList } = vi.hoisted(() => ({
+const { getAllListsWithCounts, createList, getListByTitle } = vi.hoisted(() => ({
 	getAllListsWithCounts: vi.fn(),
-	createList: vi.fn()
+	createList: vi.fn(),
+	getListByTitle: vi.fn()
 }));
 
 vi.mock('../src/lib/server/events', () => ({
@@ -20,7 +21,8 @@ vi.mock('../src/lib/server/events', () => ({
 
 vi.mock('../src/lib/server/event-lists', () => ({
 	getAllListsWithCounts,
-	createList
+	createList,
+	getListByTitle
 }));
 
 function makeRequest(formData: FormData): Request {
@@ -54,7 +56,8 @@ describe('admin events workspace', () => {
 
 		const mod = await import('../src/routes/admin/events/+page.server');
 		const result = (await mod.load({
-			url: new URL('https://example.com/admin/events?tab=lists')
+			url: new URL('https://example.com/admin/events?tab=lists'),
+			locals: { user: { id: 'admin-1', role: 'admin' } }
 		} as never))!;
 
 		expect(result.currentTab).toBe('lists');
@@ -73,14 +76,29 @@ describe('admin events workspace', () => {
 		const form = new FormData();
 		form.set('title', 'Spring Highlights');
 
-		const result = await mod.actions.createList({
-			request: makeRequest(form)
-		} as never);
-
-		expect(result).toEqual({ success: true });
+		await expect(
+			mod.actions.createList({
+				request: makeRequest(form),
+				locals: { user: { id: 'admin-1', role: 'admin' } }
+			} as never)
+		).rejects.toMatchObject({ status: 303, location: '/admin/events/lists/list-1' });
 		expect(createList).toHaveBeenCalledWith({
 			title: 'Spring Highlights',
 			slug: 'spring-highlights'
 		});
+	});
+
+	it('refuses a second list with the same name', async () => {
+		getListByTitle.mockResolvedValueOnce({ id: 'list-1' });
+		const mod = await import('../src/routes/admin/events/+page.server');
+		const form = new FormData();
+		form.set('title', 'Spring Highlights');
+
+		const result = await mod.actions.createList({
+			request: makeRequest(form),
+			locals: { user: { id: 'admin-1', role: 'admin' } }
+		} as never);
+		expect(result).toMatchObject({ status: 409 });
+		expect(createList).not.toHaveBeenCalled();
 	});
 });

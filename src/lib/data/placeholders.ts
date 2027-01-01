@@ -1,7 +1,7 @@
 /**
  * Placeholder landscape images for cards and detail heroes when no image is set.
  *
- * Placeholder images are seeded to MinIO and served from PUBLIC_ASSET_BASE_URL.
+ * Placeholder images are seeded to R2 and served from PUBLIC_ASSET_BASE_URL.
  * Processed images (multiple widths, WebP + JPG fallback) are used with srcset so
  * the browser loads the best size for the device.
  */

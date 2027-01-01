@@ -19,7 +19,7 @@ export const POSTHOG_GUARDS = [
 	'PostHog stays disabled while `pnpm dev` is running.',
 	'No generic click/form autocapture is enabled.',
 	'No automatic pageview or pageleave capture is enabled.',
-	'Session replay stays available only after consent and keeps inputs masked.'
+	'Session recording is off, because page snapshots carry addresses the filters cannot reach.'
 ] as const;
 
 export const POSTHOG_MARKETING_SIGNALS = [

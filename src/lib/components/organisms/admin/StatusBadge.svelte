@@ -1,54 +1,47 @@
 <script lang="ts">
-	let { status = 'unknown' }: { status?: string } = $props();
+	import { friendly, sourceStatusLabel, statusLabel } from '$lib/admin/labels.js';
 
-	const variants: Record<string, string> = {
-		pending:
-			'border-[color:color-mix(in_srgb,var(--color-flicker-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-flicker-50)_90%,white)] text-[var(--color-flicker-900)]',
-		pending_review:
-			'border-[color:color-mix(in_srgb,var(--color-flicker-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-flicker-50)_90%,white)] text-[var(--color-flicker-900)]',
-		published:
-			'border-[color:color-mix(in_srgb,var(--color-pinyon-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-pinyon-50)_92%,white)] text-[var(--color-pinyon-800)]',
-		approved:
-			'border-[color:color-mix(in_srgb,var(--color-pinyon-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-pinyon-50)_92%,white)] text-[var(--color-pinyon-800)]',
-		auto_approved:
-			'border-[color:color-mix(in_srgb,var(--color-lakebed-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-lakebed-50)_92%,white)] text-[var(--color-lakebed-900)]',
-		rejected:
-			'border-[color:color-mix(in_srgb,var(--color-ember-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-ember-50)_92%,white)] text-[var(--color-ember-900)]',
-		cancelled:
-			'border-[color:color-mix(in_srgb,var(--color-granite-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-alpine-snow-100)_94%,white)] text-[var(--color-granite-800)]',
-		archived:
-			'border-[color:color-mix(in_srgb,var(--color-granite-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-alpine-snow-100)_94%,white)] text-[var(--color-granite-800)]',
-		draft:
-			'border-[color:color-mix(in_srgb,var(--color-lakebed-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-lakebed-50)_92%,white)] text-[var(--color-lakebed-900)]',
-		needs_info:
-			'border-[color:color-mix(in_srgb,var(--color-salmonberry-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-salmonberry-50)_92%,white)] text-[var(--color-salmonberry-900)]',
-		closed:
-			'border-[color:color-mix(in_srgb,var(--color-granite-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-alpine-snow-100)_94%,white)] text-[var(--color-granite-800)]',
-		unknown:
-			'border-[color:color-mix(in_srgb,var(--color-granite-300)_60%,transparent)] bg-[color:color-mix(in_srgb,var(--color-alpine-snow-100)_94%,white)] text-[var(--color-granite-700)]'
+	type Tone = 'good' | 'warn' | 'bad' | 'info' | 'none';
+	let {
+		status = 'unknown',
+		label,
+		tone
+	}: { status?: string | null; label?: string; tone?: Tone } = $props();
+
+	const tones: Record<string, Tone> = {
+		pending: 'warn',
+		pending_review: 'warn',
+		needs_info: 'info',
+		published: 'good',
+		approved: 'good',
+		auto_approved: 'good',
+		active: 'good',
+		success: 'good',
+		rejected: 'bad',
+		failure: 'bad',
+		failed: 'bad',
+		draft: 'info'
 	};
-
-	const labels: Record<string, string> = {
-		pending: 'Pending',
-		pending_review: 'Needs review',
-		published: 'Published',
-		approved: 'Approved',
-		auto_approved: 'Auto-approved',
-		rejected: 'Rejected',
-		cancelled: 'Cancelled',
-		archived: 'Archived',
-		draft: 'Draft',
-		needs_info: 'Waiting on info',
-		closed: 'Closed',
-		unknown: 'Unknown'
+	const colors: Record<Tone, string> = {
+		good: 'bg-[var(--color-pinyon-600)]',
+		warn: 'bg-[var(--color-flicker-600)]',
+		bad: 'bg-[var(--color-ember-600)]',
+		info: 'bg-[var(--color-lakebed-500)]',
+		none: 'bg-[var(--color-granite-400)]'
 	};
-
-	const classes = $derived(variants[status] ?? variants.unknown);
-	const label = $derived(labels[status] ?? status.replace(/_/g, ' '));
+	const color = $derived(colors[tone ?? tones[status ?? ''] ?? 'none']);
+	// An approved import is a published listing.
+	const labels = {
+		...sourceStatusLabel,
+		...statusLabel,
+		approved: 'Published',
+		auto_approved: 'Published automatically'
+	};
+	const text = $derived(label ?? friendly(labels, status ?? 'unknown'));
 </script>
 
 <span
-	class="inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] uppercase {classes}"
+	class="inline-flex shrink-0 items-center gap-1.5 text-[0.8125rem] whitespace-nowrap text-[var(--color-granite-950)]"
 >
-	{label}
+	<span aria-hidden="true" class="size-2 rounded-full {color}"></span>{text}
 </span>

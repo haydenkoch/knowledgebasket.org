@@ -74,6 +74,18 @@ describe('discovery routes', () => {
 		expect(xml).toContain('<lastmod>2026-04-02T00:00:00.000Z</lastmod>');
 	});
 
+	it('lets caches keep a complete sitemap, never one with a missing part', async () => {
+		const event = {
+			url: new URL('https://kb.example.com/sitemap.xml')
+		} as Parameters<typeof sitemapGet>[0];
+		expect((await sitemapGet(event)).headers.get('cache-control')).toBe('public, max-age=3600');
+
+		mocks.getPublishedJobs.mockRejectedValue(new Error('database asleep'));
+		const partial = await sitemapGet(event);
+		expect(partial.headers.get('cache-control')).toBeNull();
+		expect(await partial.text()).toContain('/events/gathering');
+	});
+
 	it('disallows private and submit routes in robots.txt', async () => {
 		const response = await robotsGet({
 			url: new URL('https://kb.example.com/robots.txt')

@@ -14,12 +14,15 @@ export const load: PageServerLoad = async ({ parent }) => {
 		listOrganizationInvites(organization.id)
 	]);
 
+	// Every member can open this page, so send counts only: no emails or invite tokens.
 	return {
-		events,
-		jobs,
-		resources,
-		// Counts only: every member can open this page, but only owners may see invites and emails.
+		eventCount: events.length,
+		jobCount: jobs.length,
+		resourceCount: resources.length,
+		recent: [events, jobs, resources].flatMap((listings) =>
+			listings.slice(0, 2).map(({ title, status }) => ({ title, status }))
+		),
 		memberCount: members.length,
-		inviteCount: invites.length
+		inviteCount: invites.filter((invite) => !invite.expired).length
 	};
 };

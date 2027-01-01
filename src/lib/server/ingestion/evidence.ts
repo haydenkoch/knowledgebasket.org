@@ -8,7 +8,6 @@ import type {
 	NormalizedRecord,
 	QualityFlag,
 	UrlEvidence,
-	UrlRole,
 	UrlRoleMap
 } from './types';
 
@@ -48,15 +47,6 @@ export function addImageCandidate(
 	if (!candidate?.url?.trim()) return candidates;
 	if (candidates.some((item) => item.url === candidate.url)) return candidates;
 	return [...candidates, candidate];
-}
-
-export function mergeUrlRoleMaps(...maps: UrlRoleMap[]) {
-	return maps.reduce<UrlRoleMap>((acc, next) => {
-		for (const [, entries] of Object.entries(next) as Array<[UrlRole, UrlEvidence[]]>) {
-			for (const entry of entries) acc = addUrlEvidence(acc, entry);
-		}
-		return acc;
-	}, {});
 }
 
 export function dedupeImageCandidates(candidates: ImageCandidate[]) {
@@ -113,7 +103,8 @@ export function selectPrimaryImageCandidate(candidates: ImageCandidate[]) {
 
 export function applyBestImage(record: NormalizedRecord, candidates: ImageCandidate[]) {
 	const primary = selectPrimaryImageCandidate(candidates);
-	if (!primary?.url) return record;
+	// A site's logo or banner is not the item's picture, even when it is the only one.
+	if (!primary?.url || primary.isMeaningful === false) return record;
 	if (record.image_url && !isGenericImageUrl(record.image_url)) return record;
 	return { ...record, image_url: primary.url };
 }
@@ -253,6 +244,18 @@ export function computeQualityFlags(
 			code: 'detail_enrichment_failed',
 			severity: 'warning',
 			message: 'Detail-page enrichment failed for this record.'
+		});
+	}
+
+	const aiFilledFields = Array.isArray(diagnostics.aiFilledFields)
+		? diagnostics.aiFilledFields.filter((field): field is string => typeof field === 'string')
+		: [];
+	for (const field of aiFilledFields.filter((entry) => entry.endsWith('url'))) {
+		flags.push({
+			code: 'ai_suggested_link',
+			severity: 'warning',
+			message: `AI enrichment supplied the ${field.replace(/_/g, ' ')}. Check that the link is right.`,
+			field
 		});
 	}
 

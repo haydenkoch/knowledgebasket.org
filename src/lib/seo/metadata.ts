@@ -54,15 +54,6 @@ function stripTrailingSlash(value: string): string {
 	return value.replace(/\/+$/, '');
 }
 
-function escapeHtml(value: string): string {
-	return value
-		.replaceAll('&', '&amp;')
-		.replaceAll('<', '&lt;')
-		.replaceAll('>', '&gt;')
-		.replaceAll('"', '&quot;')
-		.replaceAll("'", '&#39;');
-}
-
 function buildCanonicalUrl(origin: string, pathname: string): string {
 	const normalizedOrigin = stripTrailingSlash(origin);
 	const normalizedPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
@@ -78,7 +69,8 @@ export function buildRobotsDirective(mode: RobotsMode = 'index'): string {
 export function buildOgImagePath(input: OgImageInput): string {
 	const params = new URLSearchParams({
 		title: input.title,
-		theme: input.theme ?? 'site'
+		theme: input.theme ?? 'site',
+		v: '3'
 	});
 
 	if (input.eyebrow?.trim()) params.set('eyebrow', input.eyebrow.trim());
@@ -168,6 +160,14 @@ export function buildSeoMetadata(input: SeoMetadataInput): SeoMetadata {
 	};
 }
 
-export function buildOgImageAlt(title: string): string {
-	return `${escapeHtml(title)} social preview image`;
+/** Plain text cut to a meta description length at a word boundary. */
+export function toMetaDescription(text: string, maxLength = 160): string {
+	const clean = text
+		.replace(/\s+/g, ' ')
+		.replace(/\s+([,.;:!?])/g, '$1')
+		.trim();
+	if (clean.length <= maxLength) return clean;
+	const cut = clean.slice(0, maxLength - 1);
+	const lastSpace = cut.lastIndexOf(' ');
+	return `${(lastSpace > maxLength / 2 ? cut.slice(0, lastSpace) : cut).replace(/[\s,.;:!?-]+$/, '')}…`;
 }

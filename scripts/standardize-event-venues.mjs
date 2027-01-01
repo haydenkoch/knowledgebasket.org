@@ -72,8 +72,7 @@ const venueDefinitions = [
 		city: 'Roseville',
 		state: 'CA',
 		zip: '95661',
-		website:
-			'https://www.roseville.ca.us/government/departments/library/maidu_museum_historic_site',
+		website: 'https://www.roseville.ca.gov/maidu_museum_historic_site/index.php',
 		venueType: 'Museum',
 		locationLabel: 'Maidu Museum & Historic Site, Roseville, CA',
 		eventSlugs: ['raymond-lebeau-field-s-of-view', 'yoom-n-a-celebration-of-spring']
@@ -86,7 +85,7 @@ const venueDefinitions = [
 		state: 'CA',
 		zip: '95661',
 		website:
-			'https://www.roseville.ca.us/government/departments/library/maidu_museum_historic_site/events_exhibits',
+			'https://www.roseville.ca.gov/maidu_museum_historic_site/programs_and_events/index.php',
 		venueType: 'Community Center',
 		locationLabel: 'Maidu Activity Center, Roseville, CA',
 		eventSlugs: ['comic-creation', 'elderberry-clapper-stick-workshop']
@@ -171,7 +170,7 @@ const venueDefinitions = [
 		city: 'Los Angeles',
 		state: 'CA',
 		zip: '90095',
-		website: 'https://uclabruins.com/facilities/wallis-annenberg-stadium/20',
+		website: 'https://uclabruins.com/facilities/wallis-annenberg-stadium',
 		venueType: 'Stadium',
 		locationLabel: 'Wallis Annenberg Stadium, Los Angeles, CA',
 		addressLabel: 'Wallis Annenberg Stadium, Los Angeles, CA 90095',
@@ -233,7 +232,7 @@ const venueDefinitions = [
 		city: 'Windsor',
 		state: 'CA',
 		zip: '95492',
-		website: 'https://www.townofwindsor.com/Facilities',
+		website: 'https://www.townofwindsor.ca.gov/Facilities',
 		venueType: 'Town Green',
 		locationLabel: 'Windsor Town Green, Windsor, CA',
 		eventSlugs: ['native-arts-festival']

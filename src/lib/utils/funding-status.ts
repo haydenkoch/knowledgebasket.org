@@ -1,12 +1,12 @@
+import type { FundingItem } from '$lib/data/kb';
+import { isDeadlinePast } from './deadline';
+
 /**
  * Funding application statuses have been stored in several spellings
  * ("open", "Open", "Rolling / Ongoing", "rolling"). Filters, counts and the
  * search index compare exact values, so every reader and writer goes through
  * this canonical form.
  */
-export const FUNDING_APPLICATION_STATUSES = ['open', 'rolling', 'coming_soon', 'closed'] as const;
-export type FundingApplicationStatus = (typeof FUNDING_APPLICATION_STATUSES)[number];
-
 export function normalizeFundingApplicationStatus(value: string | null | undefined): string {
 	const raw = (value ?? '').trim().toLowerCase();
 	if (!raw) return 'open';
@@ -15,4 +15,16 @@ export function normalizeFundingApplicationStatus(value: string | null | undefin
 	if (raw === 'open') return 'open';
 	if (raw === 'closed') return 'closed';
 	return raw.replace(/[\s-]+/g, '_');
+}
+
+/** A rolling program's deadline can be for a single round. */
+export function isFundingClosed(
+	item: Pick<FundingItem, 'status' | 'applicationStatus' | 'deadline'>
+): boolean {
+	const status = normalizeFundingApplicationStatus(item.applicationStatus);
+	return (
+		item.status === 'closed' ||
+		status === 'closed' ||
+		(status !== 'rolling' && isDeadlinePast(item.deadline))
+	);
 }

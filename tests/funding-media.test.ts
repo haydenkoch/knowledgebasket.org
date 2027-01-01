@@ -20,15 +20,6 @@ vi.mock('$lib/server/db', () => {
 	};
 });
 
-vi.mock('$lib/server/meilisearch', () => ({
-	indexDocument: vi.fn(),
-	removeDocument: vi.fn()
-}));
-
-vi.mock('$lib/server/source-provenance', () => ({
-	getSourceProvenanceByPublishedRecord: vi.fn()
-}));
-
 vi.mock('$lib/server/sanitize-rich-text', () => ({
 	sanitizeRichTextHtml: (value: string | undefined) => value
 }));

@@ -2,7 +2,6 @@
 	import { onDestroy } from 'svelte';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import MapPinIcon from '@lucide/svelte/icons/map-pin';
-	import NavigationIcon from '@lucide/svelte/icons/navigation';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Slider } from '$lib/components/ui/slider/index.js';
@@ -54,8 +53,6 @@
 	let suggestions = $state<Suggestion[]>([]);
 	let showSuggestions = $state(false);
 	let loadingSuggestions = $state(false);
-	let geolocating = $state(false);
-	let geoError = $state<string | null>(null);
 	let activeIndex = $state(-1);
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	let inputEl: HTMLInputElement | undefined = $state();
@@ -91,9 +88,14 @@
 
 	const draftMiles = $derived(RADIUS_STEPS[draftIndex] ?? RADIUS_DEFAULT);
 
+	// Replies can arrive out of order; only the newest request may change the list.
+	let latestRequest = 0;
+
 	async function fetchSuggestions(text: string) {
+		const request = ++latestRequest;
 		if (!token || text.trim().length < 2) {
 			suggestions = [];
+			loadingSuggestions = false;
 			return;
 		}
 		loadingSuggestions = true;
@@ -114,6 +116,7 @@
 					center: [number, number];
 				}>;
 			};
+			if (request !== latestRequest) return;
 			suggestions = (json.features ?? []).map((f) => ({
 				id: f.id,
 				placeName: f.place_name,
@@ -121,10 +124,11 @@
 				lat: f.center[1]
 			}));
 		} catch (err) {
+			if (request !== latestRequest) return;
 			console.error('[LocationRadiusControl] geocoding error', err);
 			suggestions = [];
 		} finally {
-			loadingSuggestions = false;
+			if (request === latestRequest) loadingSuggestions = false;
 		}
 	}
 
@@ -186,7 +190,6 @@
 		lastSyncedPlace = '';
 		suggestions = [];
 		showSuggestions = false;
-		geoError = null;
 		onChange(null);
 	}
 
@@ -205,59 +208,6 @@
 		lastSyncedMiles = miles;
 		draftIndex = bounded;
 		onChange({ ...value, radiusMiles: miles });
-	}
-
-	async function useMyLocation() {
-		if (!('geolocation' in navigator)) {
-			geoError = 'Geolocation not supported in this browser.';
-			return;
-		}
-		geoError = null;
-		geolocating = true;
-		try {
-			const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
-				navigator.geolocation.getCurrentPosition(resolve, reject, {
-					enableHighAccuracy: false,
-					timeout: 10000,
-					maximumAge: 60000
-				});
-			});
-			const { latitude, longitude } = pos.coords;
-			let placeName = 'My location';
-			if (token) {
-				try {
-					const url = new URL(
-						`https://api.mapbox.com/geocoding/v5/mapbox.places/${longitude},${latitude}.json`
-					);
-					url.searchParams.set('access_token', token);
-					url.searchParams.set('limit', '1');
-					url.searchParams.set('types', 'place,locality,neighborhood');
-					const res = await fetch(url);
-					if (res.ok) {
-						const json = (await res.json()) as {
-							features?: Array<{ place_name: string }>;
-						};
-						if (json.features?.[0]?.place_name) placeName = json.features[0].place_name;
-					}
-				} catch {
-					// swallow reverse-geocode failure — we still have coords
-				}
-			}
-			query = placeName;
-			lastSyncedPlace = placeName;
-			onChange({
-				lat: latitude,
-				lng: longitude,
-				radiusMiles: value?.radiusMiles ?? RADIUS_DEFAULT,
-				place: placeName
-			});
-		} catch (err) {
-			const message =
-				err instanceof GeolocationPositionError ? err.message : 'Unable to get location';
-			geoError = message;
-		} finally {
-			geolocating = false;
-		}
 	}
 
 	onDestroy(() => {
@@ -321,21 +271,6 @@
 				</div>
 			{/if}
 		</div>
-
-		<button
-			type="button"
-			class="kb-radius__geo-btn"
-			onclick={useMyLocation}
-			disabled={geolocating}
-			title="Use my location"
-		>
-			{#if geolocating}
-				<LoaderCircle class="size-3.5 animate-spin" />
-			{:else}
-				<NavigationIcon class="size-3.5" />
-			{/if}
-			<span>Use my location</span>
-		</button>
 	</div>
 
 	{#if hasCenter}
@@ -383,10 +318,6 @@
 			</div>
 		</div>
 	{/if}
-
-	{#if geoError}
-		<p class="kb-radius__error">{geoError}</p>
-	{/if}
 </div>
 
 <style>
@@ -423,7 +354,7 @@
 
 	.kb-radius__input {
 		width: 100%;
-		height: 38px;
+		height: 36px;
 		padding: 0 2.2rem 0 2.25rem;
 		border: 1px solid var(--border);
 		border-radius: 10px;
@@ -526,43 +457,6 @@
 		font-style: italic;
 	}
 
-	.kb-radius__geo-btn {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.4rem;
-		padding: 0 0.85rem;
-		height: 38px;
-		border-radius: 10px;
-		border: 1px solid var(--border);
-		background: var(--card);
-		color: var(--foreground);
-		font-size: 0.78rem;
-		font-weight: 600;
-		letter-spacing: 0.01em;
-		cursor: pointer;
-		transition:
-			background 0.15s ease,
-			border-color 0.15s ease,
-			color 0.15s ease;
-		white-space: nowrap;
-	}
-
-	.kb-radius__geo-btn:hover:not(:disabled) {
-		border-color: color-mix(in srgb, var(--teal) 60%, var(--border));
-		color: var(--teal);
-	}
-
-	.kb-radius__geo-btn:disabled {
-		opacity: 0.6;
-		cursor: default;
-	}
-
-	.kb-radius__error {
-		margin: 0;
-		font-size: 0.72rem;
-		color: color-mix(in srgb, #c03a3a 80%, var(--foreground));
-	}
-
 	.kb-radius__slider-block {
 		display: flex;
 		flex-direction: column;
@@ -578,10 +472,8 @@
 	}
 
 	.kb-radius__slider-label {
-		font-size: 0.68rem;
+		font-size: 0.875rem;
 		font-weight: 700;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
 		color: var(--muted-foreground);
 	}
 
@@ -604,7 +496,7 @@
 	}
 
 	.kb-radius__slider-readout span {
-		font-size: 0.72rem;
+		font-size: 0.875rem;
 		font-weight: 600;
 		color: var(--muted-foreground);
 		letter-spacing: 0.02em;
@@ -612,7 +504,6 @@
 
 	.kb-radius__slider-readout.is-dragging {
 		color: var(--teal);
-		transform: translateY(-1px);
 	}
 
 	.kb-radius__slider-readout.is-dragging strong {
@@ -664,7 +555,7 @@
 	}
 
 	.kb-radius__slider-tick-label {
-		font-size: 0.62rem;
+		font-size: 0.75rem;
 		font-weight: 600;
 		color: var(--muted-foreground);
 		letter-spacing: 0.02em;

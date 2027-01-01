@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:atom="http://www.w3.org/2005/Atom"
+	xmlns:sy="http://purl.org/rss/1.0/modules/syndication/"
+	xmlns:slash="http://purl.org/rss/1.0/modules/slash/"
+	xmlns:job_listing="https://nafoa.org"
+><channel>
+<title>NAFOA</title>
+<item>
+		<title>Fiscal Officer</title>
+		<link>https://nafoa.org/job/sherwood-valley-band-of-pomo-indians-california-full-time-fiscal-officer/</link>
+		<pubDate>Tue, 22 Dec 2026 18:45:05 +0000</pubDate>
+				<guid isPermaLink="false">https://nafoa.org/?post_type=job_listing&amp;p=30432</guid>
+					<description>Fiscal Officer Salaried: &#x24;75,000 &#x2013; &#x24;90,000 DOEClosing Date: </description>
+		<job_listing:location><![CDATA[California]]></job_listing:location>
+<job_listing:job_type><![CDATA[Full Time]]></job_listing:job_type>
+<job_listing:company><![CDATA[Sherwood Valley Band of Pomo Indians]]></job_listing:company>
+	</item>
+<item>
+		<title>Sovereign Lands and Traditional Resources Executive Director</title>
+		<link>https://nafoa.org/job/puyallup-tribe-of-indians-tacoma-wa-full-time-sovereign-lands-and-traditional-resources-executive-director/</link>
+		<pubDate>Mon, 14 Dec 2026 21:05:47 +0000</pubDate>
+				<guid isPermaLink="false">https://nafoa.org/?post_type=job_listing&amp;p=30357</guid>
+					<description>Position Summary:This position provides leadership and manag</description>
+		<job_listing:location><![CDATA[Tacoma, WA]]></job_listing:location>
+<job_listing:job_type><![CDATA[Full Time]]></job_listing:job_type>
+<job_listing:company><![CDATA[Puyallup Tribe of Indians]]></job_listing:company>
+	</item>
+</channel></rss>

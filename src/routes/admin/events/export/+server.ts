@@ -1,8 +1,20 @@
 import type { RequestHandler } from './$types';
-import { getEventsForAdmin } from '$lib/server/events';
-import { escapeIcalText, toIcalDate } from '$lib/server/ical';
+import { getEventsForAdmin, type AdminEventListItem } from '$lib/server/events';
+import {
+	escapeIcalText,
+	icalBody,
+	icalEventDates,
+	toCalendarDate,
+	toIcalDate
+} from '$lib/server/ical';
 
-function escapeCsv(s: string): string {
+const PAGE_SIZE = 500;
+const SORTS = ['updated', 'start', 'title'] as const;
+
+function escapeCsv(value: string): string {
+	// Spreadsheets run cells that start with these as formulas, and event text comes from the
+	// public. A leading apostrophe keeps them text; only a plain number is left alone.
+	const s = /^[=+\-@\t\r]/.test(value) && !/^[+-]?\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
 	if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
 	return s;
 }
@@ -14,12 +26,29 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	const format = url.searchParams.get('format') || 'csv';
 	const status = url.searchParams.get('status') ?? 'all';
 	const search = url.searchParams.get('search') ?? '';
-	const { events } = await getEventsForAdmin({
-		status: status === 'all' ? undefined : status,
-		search: search || undefined,
-		page: 1,
-		limit: 2000
-	});
+	const sortParam = url.searchParams.get('sort');
+	const sort = SORTS.find((value) => value === sortParam) ?? 'updated';
+	const order = url.searchParams.get('order') === 'asc' ? 'asc' : 'desc';
+
+	// Read every matching page in the list's order. A row moved by a concurrent edit is written once.
+	const events: AdminEventListItem[] = [];
+	const seen = new Set<string>();
+	for (let page = 1; ; page++) {
+		const { events: batch } = await getEventsForAdmin({
+			status: status === 'all' ? undefined : status,
+			search: search || undefined,
+			page,
+			limit: PAGE_SIZE,
+			sort,
+			order
+		});
+		for (const e of batch) {
+			if (seen.has(e.id)) continue;
+			seen.add(e.id);
+			events.push(e);
+		}
+		if (batch.length < PAGE_SIZE) break;
+	}
 
 	if (format === 'csv') {
 		const headers = [
@@ -38,7 +67,12 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			'eventUrl',
 			'contactEmail'
 		] as const;
-		const rows = events.map((e) => headers.map((h) => escapeCsv(String(e[h] ?? ''))).join(','));
+		// All-day events export their calendar dates; the end date stays inclusive.
+		const value = (e: AdminEventListItem, h: (typeof headers)[number]) =>
+			e.isAllDay && (h === 'startDate' || h === 'endDate') ? toCalendarDate(e[h]) : e[h];
+		const rows = events.map((e) =>
+			headers.map((h) => escapeCsv(String(value(e, h) ?? ''))).join(',')
+		);
 		const body = [headers.join(','), ...rows].join('\n');
 		return new Response(body, {
 			headers: {
@@ -56,22 +90,19 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			'CALSCALE:GREGORIAN'
 		];
 		for (const e of events) {
-			const start = e.startDate ? new Date(e.startDate) : null;
-			const end = e.endDate ? new Date(e.endDate) : null;
-			if (!start) continue;
+			const dates = icalEventDates(e);
+			if (!dates) continue;
 			lines.push('BEGIN:VEVENT');
 			lines.push('UID:' + e.id + '@kb');
 			lines.push('DTSTAMP:' + toIcalDate(new Date()));
-			lines.push('DTSTART:' + toIcalDate(start));
-			lines.push('DTEND:' + (end ? toIcalDate(end) : toIcalDate(start)));
+			lines.push(...dates);
 			lines.push('SUMMARY:' + escapeIcalText(e.title || ''));
 			if (e.location) lines.push('LOCATION:' + escapeIcalText(e.location));
 			if (e.eventUrl) lines.push('URL:' + e.eventUrl);
 			lines.push('END:VEVENT');
 		}
 		lines.push('END:VCALENDAR');
-		const body = lines.join('\r\n');
-		return new Response(body, {
+		return new Response(icalBody(lines), {
 			headers: {
 				'Content-Type': 'text/calendar; charset=utf-8',
 				'Content-Disposition': 'attachment; filename="events.ics"'

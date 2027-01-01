@@ -49,7 +49,6 @@ export const curatedRedPages = [
 		name: 'Indigenous Women Hike',
 		sourceUrls: [
 			'https://www.instagram.com/indigenouswomenhike/',
-			'https://www.indigenouswomenhike.com/',
 			'https://www.backpacker.com/stories/jolie-varela-indigenous-women-hike/'
 		],
 		description:
@@ -98,10 +97,7 @@ export const curatedRedPages = [
 	{
 		slug: 'steven-saffold',
 		name: 'Steven Saffold',
-		sourceUrls: [
-			'https://www.etsy.com/shop/truetotradition',
-			'https://www.tumblr.com/truetotradition'
-		],
+		sourceUrls: ['https://www.etsy.com/shop/truetotradition'],
 		description:
 			'<p>Santa Barbara Flintknapper</p><p>Shop Authentic Chumash Lithics by TrueToTradition located in Goleta, California.</p>',
 		ownerName: 'Steven Saffold',
@@ -210,8 +206,8 @@ export const curatedRedPages = [
 		website: 'https://newsfromnativecalifornia.com/',
 		socialLinks: {
 			instagram: 'https://instagram.com/newsfromnativecalifornia',
-			twitter: 'https://twitter.com/NNCMagazine',
-			youtube: 'https://youtube.com/channel/HeydayBooks'
+			twitter: 'https://x.com/NNCMagazine',
+			youtube: 'https://www.youtube.com/@HeydayBooks'
 		},
 		verified: true,
 		verificationNotes:
@@ -234,7 +230,7 @@ export const curatedRedPages = [
 		logoUrl: '/red-pages-logos/hozhonigo-consulting.jpg',
 		email: 'info@hozhonigo.com',
 		socialLinks: {
-			linkedin: 'https://www.linkedin.com/company/hozhonigo-consulting/',
+			linkedin: 'https://www.linkedin.com/company/hozhonigo',
 			instagram: 'https://www.instagram.com/hozhonigoconsulting/',
 			facebook: 'https://www.facebook.com/Hozhonigo'
 		},
@@ -245,7 +241,7 @@ export const curatedRedPages = [
 	{
 		slug: 'indigenous-collaboration-pbc',
 		name: 'Indigenous Collaboration, P.B.C.',
-		sourceUrls: ['https://indcollab.com/index.html', 'https://indcollab.com/contact.html'],
+		sourceUrls: ['https://indcollab.com/', 'https://indcollab.com/contact.html'],
 		description:
 			'<p>Indigenous Collaboration, P.B.C. is a Native-owned / woman-owned corporation providing consensus-based consulting services, event facilitation, organizational tools and technologies that support engagement and collaboration. We specialize in efforts and initiatives within Native communities, Tribal governments, and with non-profits, government entities and enterprises doing work with Native populations, that contribute to the well-being of Indigenous peoples.</p>',
 		serviceType: 'Consensus-based consulting',
@@ -362,7 +358,7 @@ export const curatedRedPages = [
 		slug: 'ndn-book-club',
 		name: 'Ndn Book Club',
 		sourceUrls: [
-			'https://ndngirlsbookclub.org/about',
+			'https://ndngirlsbookclub.org/',
 			'https://ndngirlsbookclub.org/contact',
 			'https://www.instagram.com/ndngirlsbookclub'
 		],

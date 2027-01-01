@@ -10,8 +10,10 @@
 	}: AlertDialogPrimitive.CancelProps = $props();
 </script>
 
+<!-- type="button": without it a Cancel placed inside a form submits that form. -->
 <AlertDialogPrimitive.Cancel
 	bind:ref
+	type="button"
 	data-slot="alert-dialog-cancel"
 	class={cn(buttonVariants({ variant: 'outline' }), className)}
 	{...restProps}

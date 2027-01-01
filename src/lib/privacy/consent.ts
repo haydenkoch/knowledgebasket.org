@@ -93,10 +93,6 @@ export function getConsent(): ConsentRecord {
 	return readStoredConsent() ?? createConsentRecord({}, 'banner');
 }
 
-export function hasResolvedConsent(): boolean {
-	return readStoredConsent() != null;
-}
-
 export function hasConsent(category: ConsentCategory): boolean {
 	return getConsent().categories[category];
 }
@@ -108,17 +104,6 @@ export function persistConsent(record: ConsentRecord): ConsentRecord {
 	document.cookie = `${CONSENT_COOKIE_NAME}=${encodeURIComponent(serialized)}; path=/; max-age=${60 * 60 * 24 * 180}; SameSite=Lax`;
 	window.dispatchEvent(new CustomEvent<ConsentRecord>(CONSENT_UPDATED_EVENT, { detail: record }));
 	return record;
-}
-
-export function clearConsent(): void {
-	if (!browser) return;
-	localStorage.removeItem(CONSENT_STORAGE_KEY);
-	document.cookie = `${CONSENT_COOKIE_NAME}=; path=/; max-age=0; SameSite=Lax`;
-	window.dispatchEvent(
-		new CustomEvent<ConsentRecord>(CONSENT_UPDATED_EVENT, {
-			detail: createConsentRecord({}, 'preferences')
-		})
-	);
 }
 
 export function saveConsent(

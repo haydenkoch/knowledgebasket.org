@@ -1,4 +1,5 @@
 import type { PageServerLoad, Actions } from './$types';
+import { parseLines } from '$lib/server/admin-content';
 import { error, fail, redirect } from '@sveltejs/kit';
 import {
 	deleteVenue,
@@ -8,13 +9,17 @@ import {
 	suggestVenueMatches,
 	updateVenue
 } from '$lib/server/venues';
-import { getAllOrganizations } from '$lib/server/organizations';
+import { getOrganizationChoices } from '$lib/server/organizations';
+import { getVenueListings } from '$lib/server/linked-listings';
+import { loadedRevision, savedElsewhere } from '$lib/server/edit-revision';
 import { uploadImage } from '$lib/server/upload';
+import { siteAdminActions, siteAdminLoad } from '$lib/server/access-control';
 
-export const load: PageServerLoad = async ({ params }) => {
-	const [venue, orgs] = await Promise.all([getVenueById(params.id), getAllOrganizations()]);
+export const load: PageServerLoad = siteAdminLoad(async ({ params }) => {
+	const [venue, orgs] = await Promise.all([getVenueById(params.id), getOrganizationChoices()]);
 	if (!venue) throw error(404, 'Venue not found');
-	const [impact, suggestedMatches] = await Promise.all([
+	const [listings, impact, suggestedMatches] = await Promise.all([
+		getVenueListings(params.id),
 		getVenueImpact(params.id),
 		suggestVenueMatches({
 			name: venue.name,
@@ -22,25 +27,24 @@ export const load: PageServerLoad = async ({ params }) => {
 			city: venue.city,
 			state: venue.state,
 			organizationId: venue.organizationId,
-			limit: 6
+			limit: 6,
+			shorterNames: true
 		})
 	]);
 	return {
 		venue,
+		listings,
 		impact,
 		suggestedMatches: suggestedMatches.filter((entry) => entry.venue.id !== params.id),
-		organizations: orgs.map((o) => ({ id: o.id, name: o.name }))
+		organizations: orgs
 	};
-};
+});
 
-export const actions: Actions = {
+export const actions: Actions = siteAdminActions({
 	updateVenue: async ({ params, request }) => {
 		const fd = await request.formData();
 		const name = fd.get('name') as string;
-		const aliases = ((fd.get('aliases') as string) || '')
-			.split(/\r?\n|,/)
-			.map((entry) => entry.trim())
-			.filter(Boolean);
+		const aliases = parseLines(fd, 'aliases');
 		if (!name?.trim()) return fail(400, { error: 'Name is required' });
 
 		let imageUrl: string | undefined;
@@ -53,21 +57,34 @@ export const actions: Actions = {
 			}
 		}
 
-		await updateVenue(params.id, {
-			name,
-			aliases,
-			description: (fd.get('description') as string) || null,
-			address: (fd.get('address') as string) || null,
-			city: (fd.get('city') as string) || null,
-			state: (fd.get('state') as string) || null,
-			zip: (fd.get('zip') as string) || null,
-			website: (fd.get('website') as string) || null,
-			venueType: (fd.get('venueType') as string) || null,
-			organizationId: (fd.get('organizationId') as string) || null,
-			...(imageUrl && { imageUrl })
-		});
+		const saved = await updateVenue(
+			params.id,
+			{
+				name,
+				aliases,
+				description: (fd.get('description') as string) || null,
+				address: (fd.get('address') as string) || null,
+				city: (fd.get('city') as string) || null,
+				state: (fd.get('state') as string) || null,
+				zip: (fd.get('zip') as string) || null,
+				website: (fd.get('website') as string) || null,
+				venueType: (fd.get('venueType') as string) || null,
+				organizationId: (fd.get('organizationId') as string) || null,
+				...(imageUrl && { imageUrl })
+			},
+			loadedRevision(fd)
+		);
+		if (!saved)
+			return (await getVenueById(params.id))
+				? fail(409, { error: savedElsewhere })
+				: fail(404, { error: 'This venue was deleted, so nothing was saved.' });
 
-		return { success: true };
+		return {
+			success: true,
+			listingsRenamed: saved.listingsRenamed,
+			listingsMoved: saved.listingsMoved,
+			pinRemoved: saved.pinRemoved
+		};
 	},
 	mergeVenues: async ({ params, request }) => {
 		const fd = await request.formData();
@@ -83,4 +100,4 @@ export const actions: Actions = {
 		await deleteVenue(params.id);
 		throw redirect(303, '/admin/venues');
 	}
-};
+});

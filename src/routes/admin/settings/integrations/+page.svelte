@@ -1,173 +1,100 @@
 <script lang="ts">
-	import * as Card from '$lib/components/ui/card/index.js';
-	import { CheckCircle, XCircle } from '@lucide/svelte';
+	import AdminPageHeader from '$lib/components/organisms/admin/AdminPageHeader.svelte';
+	import Disclosure from '$lib/components/organisms/admin/Disclosure.svelte';
+	import StatusBadge from '$lib/components/organisms/admin/StatusBadge.svelte';
+	import type { PageProps } from './$types';
 
-	let { data } = $props();
+	let { data }: PageProps = $props();
 </script>
 
-<svelte:head>
-	<title>Integrations | KB Admin</title>
-</svelte:head>
+<svelte:head><title>Connected services | KB Admin</title></svelte:head>
 
-<div class="max-w-2xl space-y-6">
-	<h1 class="text-2xl font-bold">Integrations</h1>
-	<p class="text-muted-foreground">
-		Check whether key services are connected and ready to support staff workflows on the site.
-	</p>
+{#snippet service(title: string, purpose: string, ready: boolean)}
+	<div class="flex items-center justify-between gap-4">
+		<div class="min-w-0">
+			<h2 class="text-sm font-semibold">{title}</h2>
+			<p class="text-[0.8125rem] text-[var(--mid)]">{purpose}</p>
+		</div>
+		<span class="shrink-0"
+			><StatusBadge label={ready ? 'Set up' : 'Not set up'} tone={ready ? 'good' : 'none'} /></span
+		>
+	</div>
+{/snippet}
 
-	<Card.Root>
-		<Card.Header>
-			<Card.Title>Mapbox</Card.Title>
-			<Card.Description>
-				Supports maps and location lookup in event and venue workflows.
-			</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			<div class="flex items-center gap-2">
-				{#if data.mapboxConfigured}
-					<CheckCircle class="h-5 w-5 text-[var(--color-pinyon-600)]" />
-					<span class="font-medium text-[var(--color-pinyon-800)]">Connected</span>
-				{:else}
-					<XCircle class="h-5 w-5 text-[var(--color-ember-600)]" />
-					<span class="font-medium text-[var(--mid)]">This connection is not set up yet</span>
-				{/if}
-			</div>
-		</Card.Content>
-	</Card.Root>
+<div class="max-w-4xl pb-8">
+	<AdminPageHeader title="Connected services" />
+	<div class="divide-y border-y">
+		<section class="py-3">
+			{@render service('Maps', 'Finds addresses and shows places on a map', data.mapboxConfigured)}
+		</section>
+		<section class="py-3">
+			{@render service(
+				'Email',
+				data.emailFrom
+					? `Sends sign-in and account messages from ${data.emailFrom}`
+					: 'Sends sign-in and account messages',
+				data.emailConfigured
+			)}
+		</section>
+		<section class="py-3">
+			{@render service(
+				'Visitor statistics',
+				'Counts visits, only for people who accept analytics cookies',
+				data.posthogConfigured
+			)}
+		</section>
+	</div>
+	<p class="mt-3 text-sm text-[var(--mid)]">To change a connection, ask the site maintainer.</p>
 
-	<Card.Root>
-		<Card.Header>
-			<Card.Title>Meilisearch</Card.Title>
-			<Card.Description>
-				Powers cross-site content search and the internal search operations page.
-			</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			<div class="flex items-center gap-2">
-				{#if data.meilisearchConfigured}
-					<CheckCircle class="h-5 w-5 text-[var(--color-pinyon-600)]" />
-					<span class="font-medium text-[var(--color-pinyon-800)]">Connected</span>
-				{:else}
-					<XCircle class="h-5 w-5 text-[var(--color-ember-600)]" />
-					<span class="font-medium text-[var(--mid)]">This connection is not set up yet</span>
-				{/if}
-			</div>
-		</Card.Content>
-	</Card.Root>
-
-	<Card.Root>
-		<Card.Header>
-			<Card.Title>PostHog</Card.Title>
-			<Card.Description>
-				Explicit product analytics and masked session replay, only after visitors opt into analytics
-				cookies.
-			</Card.Description>
-		</Card.Header>
-		<Card.Content class="space-y-4">
-			<div class="flex items-center gap-2">
-				{#if data.posthogConfigured}
-					<CheckCircle class="h-5 w-5 text-[var(--color-pinyon-600)]" />
-					<span class="font-medium text-[var(--color-pinyon-800)]">Connected</span>
-				{:else}
-					<XCircle class="h-5 w-5 text-[var(--color-ember-600)]" />
-					<span class="font-medium text-[var(--mid)]">This connection is not set up yet</span>
-				{/if}
-			</div>
-
-			<div class="text-sm text-muted-foreground">
-				<p>
-					Host:
-					<span class="font-medium text-foreground">{data.posthogHost}</span>
-				</p>
-				{#if data.posthogConfigured}
-					<p>Using `PUBLIC_POSTHOG_KEY` and `PUBLIC_POSTHOG_HOST` from the runtime environment.</p>
-				{:else}
-					<p>Add `PUBLIC_POSTHOG_KEY` in production to enable analytics and replay.</p>
-				{/if}
-			</div>
-
-			<div class="rounded-xl border border-border/70 bg-background/70 p-4 text-sm">
-				<p class="font-medium text-foreground">What this integration sends</p>
-				<ul class="mt-2 space-y-1 text-muted-foreground">
-					{#each data.posthogGuards as line}
-						<li>{line}</li>
-					{/each}
-				</ul>
-				<p class="mt-3 text-muted-foreground">
-					Identified person properties:
-					<span class="font-medium text-foreground">
-						{data.posthogIdentifiedPersonProperties.join(', ')}
-					</span>
-				</p>
-				<p class="mt-2 text-muted-foreground">
-					Marketing-ready signals:
-					<span class="font-medium text-foreground">{data.posthogMarketingSignals.join(', ')}</span>
-				</p>
-				<p class="mt-2 text-muted-foreground">
-					Implementation docs live in <span class="font-medium text-foreground"
-						>`docs/ANALYTICS_AND_MARKETING.md`</span
-					>.
-				</p>
-			</div>
-
-			<div class="space-y-2">
-				<p class="text-sm font-medium text-foreground">Event catalog</p>
-				<div class="grid gap-3">
-					{#each data.posthogEventCatalog as entry}
-						<div class="rounded-xl border border-border/70 bg-background/60 p-3">
-							<p class="text-sm font-medium text-foreground">{entry.name}</p>
-							<p class="mt-1 text-sm text-muted-foreground">{entry.description}</p>
-							<p class="mt-2 text-xs text-muted-foreground">
-								Properties:
-								<span class="font-medium text-foreground">{entry.properties.join(', ')}</span>
-							</p>
-							{#if entry.notes}
-								<p class="mt-1 text-xs text-muted-foreground">{entry.notes}</p>
-							{/if}
-						</div>
-					{/each}
+	<div class="mt-3">
+		<Disclosure title="Technical details">
+			<dl class="space-y-3 text-sm wrap-anywhere [&_dd]:text-[var(--mid)] [&_dt]:font-medium">
+				<div>
+					<dt>Services</dt>
+					<dd>Maps use Mapbox, email uses Cloudflare Email Service, statistics use PostHog.</dd>
 				</div>
-			</div>
-		</Card.Content>
-	</Card.Root>
-
-	<Card.Root>
-		<Card.Header>
-			<Card.Title>Email delivery</Card.Title>
-			<Card.Description>
-				SMTP-backed delivery for transactional mail now has reusable marketing-template scaffolding
-				for follow, interest, and newsletter sends.
-			</Card.Description>
-		</Card.Header>
-		<Card.Content class="space-y-3">
-			<div class="flex items-center gap-2">
-				{#if data.smtpConfigured}
-					<CheckCircle class="h-5 w-5 text-[var(--color-pinyon-600)]" />
-					<span class="font-medium text-[var(--color-pinyon-800)]">Connected</span>
-				{:else}
-					<XCircle class="h-5 w-5 text-[var(--color-ember-600)]" />
-					<span class="font-medium text-[var(--mid)]">This connection is not set up yet</span>
-				{/if}
-			</div>
-
-			<div class="text-sm text-muted-foreground">
-				<p>
-					From:
-					<span class="font-medium text-foreground">{data.smtpFrom ?? 'Not configured'}</span>
-				</p>
-				<p>
-					Transport security:
-					<span class="font-medium text-foreground">{data.smtpTransportSecurity}</span>
-				</p>
-				<p>
-					Template helpers live in
-					<span class="font-medium text-foreground">`src/lib/server/marketing-email.ts`</span>.
-				</p>
-				<p>
-					Usage notes live in
-					<span class="font-medium text-foreground">`docs/ANALYTICS_AND_MARKETING.md`</span>.
-				</p>
-			</div>
-		</Card.Content>
-	</Card.Root>
+				<div>
+					<dt>Statistics host</dt>
+					<dd>{data.posthogHost}</dd>
+				</div>
+				<div>
+					<dt>Statistics settings</dt>
+					<dd>
+						{#if data.posthogConfigured}
+							<code>PUBLIC_POSTHOG_KEY</code> and <code>PUBLIC_POSTHOG_HOST</code> in the runtime environment
+						{:else}
+							Add <code>PUBLIC_POSTHOG_KEY</code> in production to turn statistics on
+						{/if}
+					</dd>
+				</div>
+				<div>
+					<dt>What statistics send</dt>
+					{#each data.posthogGuards as line (line)}<dd>{line}</dd>{/each}
+				</div>
+				<div>
+					<dt>About signed-in people</dt>
+					<dd>{data.posthogIdentifiedPersonProperties.join(', ')}</dd>
+				</div>
+				<div>
+					<dt>Marketing signals</dt>
+					<dd>{data.posthogMarketingSignals.join(', ')}</dd>
+				</div>
+				<div>
+					<dt>Developer notes</dt>
+					<dd><code>docs/ANALYTICS_AND_MARKETING.md</code></dd>
+				</div>
+			</dl>
+			<h3 class="mt-4 text-sm font-semibold">Recorded events</h3>
+			<ul class="divide-y">
+				{#each data.posthogEventCatalog as entry (entry.name)}
+					<li class="py-2 text-sm wrap-anywhere">
+						<p class="font-medium">{entry.name}</p>
+						<p class="text-[var(--mid)]">{entry.description}</p>
+						<p class="text-xs text-[var(--mid)]">Sends {entry.properties.join(', ')}</p>
+						{#if entry.notes}<p class="text-xs text-[var(--mid)]">{entry.notes}</p>{/if}
+					</li>
+				{/each}
+			</ul>
+		</Disclosure>
+	</div>
 </div>

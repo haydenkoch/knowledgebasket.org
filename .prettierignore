@@ -10,3 +10,8 @@ bun.lockb
 /drizzle/
 /.claude/
 /test-results/
+
+/public/
+/.wrangler/
+/src/worker-configuration.d.ts
+/ingestion/worker-configuration.d.ts

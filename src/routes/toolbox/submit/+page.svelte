@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
 	import {
@@ -15,11 +16,9 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import {
 		toolboxMediaTypeOptions,
-		toolboxCategoryOptions,
 		placeholders,
 		suggestedOrganizations
 	} from '$lib/data/formSchema';
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 
 	type FormResult = {
 		success?: boolean;
@@ -27,7 +26,7 @@
 		error?: string;
 		values?: Record<string, string>;
 	} | null;
-	let { data } = $props();
+	let { data }: import('./$types').PageProps = $props();
 	let form = $derived(
 		($page as unknown as { form?: FormResult }).form ??
 			(data as { form?: FormResult })?.form ??
@@ -35,6 +34,8 @@
 	);
 	let descriptionHtml = $state('');
 	let submitting = $state(false);
+	// Set when the request itself fails; the form stays on screen with everything typed.
+	let sendError = $state('');
 
 	let mediaType = $state('');
 	let category = $state('');
@@ -65,6 +66,10 @@
 
 <svelte:head>
 	<title>Submit a resource | Toolbox | Knowledge Basket</title>
+	<meta
+		name="description"
+		content="Share a toolkit, guide, report, or template for Indigenous communities in the Knowledge Basket Toolbox."
+	/>
 	<meta name="robots" content="noindex,nofollow" />
 </svelte:head>
 
@@ -74,49 +79,55 @@
 	breadcrumbLabel="Toolbox"
 	pageTitle="Submit a resource"
 	pageDescription="Add a link, report, toolkit, video, or other resource. The Toolbox prioritizes resources that support Indigenous sovereignty, cultural economies, land stewardship, and community self-determination."
-	noticeLabel="Curatorial note"
-	noticeText="Resources are reviewed within 3–5 business days. We prioritize content that supports Indigenous sovereignty and self-determination."
 	success={successData}
 >
 	{#snippet footerContent()}
-		Submissions are reviewed within 3–5 business days. IFS will add the resource to the Toolbox if
-		it aligns with our mission. By submitting you agree to the
-		<a href="/terms" class="underline underline-offset-2">Terms of Service</a> and
-		<a href="/privacy" class="underline underline-offset-2">Privacy Policy</a>.
+		IFS will add the resource to the Toolbox if it aligns with our mission. By submitting you agree
+		to the
+		<a href={resolve('/terms')} class="kb-text-link">Terms of Service</a> and
+		<a href={resolve('/privacy')} class="kb-text-link">Privacy Policy</a>.
 	{/snippet}
 	<form
 		method="POST"
-		action="?/default"
-		use:enhance={() => {
+		use:enhance={({ cancel }) => {
+			if (submitting) return cancel();
 			trackSubmissionSubmitted('toolbox');
 			submitting = true;
+			sendError = '';
 			return async ({ result, update }) => {
 				try {
+					if (result.type === 'error') {
+						sendError =
+							'We could not send this. Check your connection and try again. Nothing you typed has been lost.';
+						return;
+					}
 					if (result.type === 'success') {
 						trackSubmissionCompleted('toolbox');
 						await update();
 						return;
 					}
-					if (result.type === 'failure') await update();
+					await update();
 				} finally {
 					submitting = false;
 				}
 			};
 		}}
 	>
-		{#if form?.error}
+		<!-- Lets the server refuse a submission whose session ended, instead of saving it without an owner. -->
+		{#if data.user}<input type="hidden" name="signed_in" value="1" />{/if}
+		{#if sendError || form?.error}
 			<div
 				role="alert"
 				aria-live="assertive"
 				class="mb-6 rounded-md border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive"
 			>
-				{form.error}
+				{sendError || form?.error}
 			</div>
 		{/if}
 
 		<!-- Resource Details -->
 		<div class="space-y-5 border-b border-[var(--border)] py-8">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Resource details</h3>
+			<h2 class="kb-detail-heading">Resource details</h2>
 
 			<Field.Field>
 				<Field.Label for="resource_title"
@@ -151,7 +162,7 @@
 				<Field.Description>Public URL where the resource can be accessed.</Field.Description>
 			</Field.Field>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="media_type">Resource type</Field.Label>
 					<Field.Content>
@@ -162,7 +173,7 @@
 									'Choose resource type'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each toolboxMediaTypeOptions as opt}
+								{#each toolboxMediaTypeOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -176,11 +187,11 @@
 						<input type="hidden" name="category" value={category} />
 						<Select.Root type="single" bind:value={category}>
 							<Select.Trigger class="w-full">
-								{toolboxCategoryOptions.find((o) => o.value === category)?.label ??
+								{data.choices.classifications.find((o) => o.value === category)?.label ??
 									'Choose category'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each toolboxCategoryOptions as opt}
+								{#each data.choices.classifications as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -202,7 +213,7 @@
 						class="w-full"
 					/>
 					<datalist id="datalist-organizations">
-						{#each suggestedOrganizations as org}
+						{#each suggestedOrganizations as org (org)}
 							<option value={org}></option>
 						{/each}
 					</datalist>
@@ -227,9 +238,9 @@
 		</div>
 
 		<!-- Contact Information -->
-		<div class="-mx-4 mt-2 space-y-5 rounded-lg bg-muted/40 px-4 py-8 sm:-mx-6 sm:px-6">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Your contact information</h3>
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+		<div class="space-y-5 py-8">
+			<h2 class="kb-detail-heading">Your contact information</h2>
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="contact_name"
 						>Your name <span class="text-destructive">*</span></Field.Label
@@ -261,7 +272,7 @@
 					</Field.Content>
 				</Field.Field>
 			</div>
-			<p class="text-xs text-muted-foreground">
+			<p class="text-sm text-[var(--mid)]">
 				Used for moderation and follow-up about this submission. Contact details are not published
 				unless they become part of the approved listing.
 			</p>
@@ -272,7 +283,7 @@
 			<Button type="submit" disabled={submitting} aria-busy={submitting}>
 				{submitting ? 'Submitting…' : 'Submit for review'}
 			</Button>
-			<Button variant="ghost" href="/toolbox">Cancel</Button>
+			<Button variant="ghost" href={resolve('/toolbox')}>Cancel</Button>
 		</div>
 	</form>
 </KbFormShell>

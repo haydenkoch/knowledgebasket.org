@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/stores';
-	import logoFallback from '$lib/assets/favicon.svg';
+	import logoFallback from '$lib/assets/logo.png';
 	import * as Sidebar from '$lib/components/ui/sidebar/index.js';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import HandCoins from '@lucide/svelte/icons/hand-coins';
@@ -15,6 +15,7 @@
 	import Cookie from '@lucide/svelte/icons/cookie';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import LogIn from '@lucide/svelte/icons/log-in';
+	import Send from '@lucide/svelte/icons/send';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import { legalNavLinks } from '$lib/legal/config';
 	import { openPrivacyChoices } from '$lib/privacy/consent';
@@ -67,14 +68,21 @@
 		}
 	];
 
-	const secondaryLinks: Array<{ href: string; label: string; icon: typeof Info }> = [];
+	const submitLinks: Array<{ href: string; label: string }> = [
+		{ href: '/events/submit', label: 'Submit an event' },
+		{ href: '/funding/submit', label: 'Submit funding' },
+		{ href: '/red-pages/submit', label: 'Add your business' },
+		{ href: '/jobs/submit', label: 'Post a job' },
+		{ href: '/toolbox/submit', label: 'Submit a resource' }
+	];
+
 	const legalIcons: Record<string, typeof Info> = {
 		About: Info,
 		Support: LifeBuoy,
 		Privacy: Shield,
 		Terms: FileText,
 		Cookies: Cookie,
-		'Privacy Requests': ClipboardList
+		'Privacy requests': ClipboardList
 	};
 	const pathname = $derived($page.url.pathname);
 	const displayName = $derived(user?.name || user?.email?.split('@')[0] || 'Account');
@@ -122,36 +130,43 @@
 
 		<Sidebar.Separator />
 
-		{#if secondaryLinks.length > 0 || isStaff}
+		<Sidebar.Group>
+			<Sidebar.GroupLabel>Submit a listing</Sidebar.GroupLabel>
+			<Sidebar.GroupContent>
+				<Sidebar.Menu>
+					{#each submitLinks as link (link.href)}
+						<Sidebar.MenuItem>
+							<Sidebar.MenuButton isActive={isActive(link.href)}>
+								{#snippet child({ props })}
+									<a href={link.href} {...props}>
+										<Send />
+										<span>{link.label}</span>
+									</a>
+								{/snippet}
+							</Sidebar.MenuButton>
+						</Sidebar.MenuItem>
+					{/each}
+				</Sidebar.Menu>
+			</Sidebar.GroupContent>
+		</Sidebar.Group>
+
+		<Sidebar.Separator />
+
+		{#if isStaff}
 			<Sidebar.Group>
 				<Sidebar.GroupLabel>More</Sidebar.GroupLabel>
 				<Sidebar.GroupContent>
 					<Sidebar.Menu>
-						{#each secondaryLinks as link}
-							{@const Icon = link.icon}
-							<Sidebar.MenuItem>
-								<Sidebar.MenuButton isActive={isActive(link.href)}>
-									{#snippet child({ props })}
-										<a href={link.href} {...props}>
-											<Icon />
-											<span>{link.label}</span>
-										</a>
-									{/snippet}
-								</Sidebar.MenuButton>
-							</Sidebar.MenuItem>
-						{/each}
-						{#if isStaff}
-							<Sidebar.MenuItem>
-								<Sidebar.MenuButton isActive={isActive('/admin')}>
-									{#snippet child({ props })}
-										<a href="/admin" {...props}>
-											<Shield />
-											<span>Admin panel</span>
-										</a>
-									{/snippet}
-								</Sidebar.MenuButton>
-							</Sidebar.MenuItem>
-						{/if}
+						<Sidebar.MenuItem>
+							<Sidebar.MenuButton isActive={isActive('/admin')}>
+								{#snippet child({ props })}
+									<a href="/admin" {...props}>
+										<Shield />
+										<span>Admin panel</span>
+									</a>
+								{/snippet}
+							</Sidebar.MenuButton>
+						</Sidebar.MenuItem>
 					</Sidebar.Menu>
 				</Sidebar.GroupContent>
 			</Sidebar.Group>
@@ -258,13 +273,13 @@
 		color: var(--sidebar-foreground);
 	}
 	.kb-public-nav-sidebar__org {
-		font-size: 0.72rem;
+		font-size: 0.875rem;
 		font-weight: 500;
 		color: color-mix(in srgb, var(--sidebar-foreground) 62%, transparent);
 	}
 	.kb-public-nav-sidebar__description {
 		padding: 0.15rem 0.7rem 0.8rem 2.3rem;
-		font-size: 0.78rem;
+		font-size: 0.875rem;
 		line-height: 1.4;
 		color: color-mix(in srgb, var(--sidebar-foreground) 62%, transparent);
 	}
@@ -272,10 +287,8 @@
 		margin-bottom: 0.8rem;
 	}
 	.kb-public-nav-sidebar__account-label {
-		font-size: 0.68rem;
+		font-size: 0.875rem;
 		font-weight: 700;
-		letter-spacing: 0.1em;
-		text-transform: uppercase;
 		color: color-mix(in srgb, var(--sidebar-foreground) 62%, transparent);
 	}
 	.kb-public-nav-sidebar__account-name {

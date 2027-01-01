@@ -3,12 +3,13 @@ import {
 	formatToolboxLabel,
 	getToolboxHostLabel,
 	getToolboxPrimaryActionLabel,
-	getToolboxProvider,
-	isPdfLikeUrl
+	getToolboxProvider
 } from '../src/lib/toolbox/presentation';
 
 describe('toolbox presentation helpers', () => {
 	it('formats common toolbox labels cleanly', () => {
+		expect(formatToolboxLabel('text/html')).toBe('Web page');
+		expect(formatToolboxLabel('application/pdf')).toBe('PDF');
 		expect(formatToolboxLabel('pdf')).toBe('PDF');
 		expect(formatToolboxLabel('policy document')).toBe('Policy Document');
 		expect(formatToolboxLabel('apple-podcasts')).toBe('Apple-Podcasts');
@@ -24,18 +25,37 @@ describe('toolbox presentation helpers', () => {
 		expect(getToolboxProvider('https://example.org/resource')).toBe('generic');
 	});
 
+	it('matches a provider by its host or a subdomain of it', () => {
+		for (const [host, provider] of [
+			['pbs.org', 'pbs'],
+			['video.pbs.org', 'pbs'],
+			['WWW.PBS.ORG.', 'pbs'],
+			['m.youtube.com', 'youtube'],
+			['youtu.be', 'youtube'],
+			['player.vimeo.com', 'vimeo'],
+			['storymaps.arcgis.com', 'arcgis'],
+			['web.stanford.edu', 'stanford']
+		])
+			expect(getToolboxProvider(`https://${host}/item`), host).toBe(provider);
+		for (const domain of [
+			'pbs.org',
+			'youtube.com',
+			'youtu.be',
+			'vimeo.com',
+			'podcasts.apple.com',
+			'arcgis.com',
+			'stanford.edu'
+		])
+			for (const host of [`not${domain}`, `${domain}.example.com`])
+				expect(getToolboxProvider(`https://${host}/item`), host).toBe('generic');
+	});
+
 	it('formats source host labels for humans', () => {
 		expect(getToolboxHostLabel('https://www.pbs.org/video/example')).toBe('PBS');
 		expect(getToolboxHostLabel('https://storymaps.arcgis.com/stories/example')).toBe(
 			'ArcGIS StoryMaps'
 		);
 		expect(getToolboxHostLabel('https://example.org/resource')).toBe('example.org');
-	});
-
-	it('detects PDF-like links', () => {
-		expect(isPdfLikeUrl('https://example.org/file.pdf')).toBe(true);
-		expect(isPdfLikeUrl('https://example.org/file.pdf?download=1')).toBe(true);
-		expect(isPdfLikeUrl('https://example.org/page')).toBe(false);
 	});
 
 	it('chooses provider-aware primary action labels', () => {

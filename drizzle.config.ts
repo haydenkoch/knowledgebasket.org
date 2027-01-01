@@ -24,15 +24,10 @@ if (process.argv.includes('push')) {
 	}
 }
 
-const isDeployEnvironment =
-	process.env.CI === 'true' ||
-	Boolean(process.env.RAILWAY_ENVIRONMENT_NAME) ||
-	Boolean(process.env.RAILWAY_SERVICE_NAME);
-
 export default defineConfig({
 	schema: './src/lib/server/db/schema/index.ts',
 	dialect: 'postgresql',
 	dbCredentials: { url: process.env.DATABASE_URL },
-	verbose: !isDeployEnvironment,
+	verbose: process.env.CI !== 'true',
 	strict: true
 });

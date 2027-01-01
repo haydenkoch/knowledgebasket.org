@@ -3,20 +3,14 @@
 import 'dotenv/config';
 import postgres from 'postgres';
 import { load } from 'cheerio';
-import {
-	CreateBucketCommand,
-	HeadBucketCommand,
-	PutBucketPolicyCommand,
-	PutObjectCommand,
-	S3Client
-} from '@aws-sdk/client-s3';
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 const {
 	DATABASE_URL,
-	MINIO_ENDPOINT,
-	MINIO_ACCESS_KEY,
-	MINIO_SECRET_KEY,
-	MINIO_BUCKET,
+	R2_ENDPOINT,
+	R2_ACCESS_KEY_ID,
+	R2_SECRET_ACCESS_KEY,
+	R2_BUCKET,
 	PUBLIC_ASSET_BASE_URL
 } = process.env;
 
@@ -26,26 +20,26 @@ if (!DATABASE_URL) {
 }
 
 if (
-	!MINIO_ENDPOINT ||
-	!MINIO_ACCESS_KEY ||
-	!MINIO_SECRET_KEY ||
-	!MINIO_BUCKET ||
+	!R2_ENDPOINT ||
+	!R2_ACCESS_KEY_ID ||
+	!R2_SECRET_ACCESS_KEY ||
+	!R2_BUCKET ||
 	!PUBLIC_ASSET_BASE_URL
 ) {
 	console.error(
-		'MinIO env vars not set. Need: MINIO_ENDPOINT, MINIO_ACCESS_KEY, MINIO_SECRET_KEY, MINIO_BUCKET, PUBLIC_ASSET_BASE_URL'
+		'R2 env vars not set. Need: R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, PUBLIC_ASSET_BASE_URL'
 	);
 	process.exit(1);
 }
 
 const db = postgres(DATABASE_URL);
 const s3 = new S3Client({
-	region: 'us-east-1',
-	endpoint: MINIO_ENDPOINT,
+	region: 'auto',
+	endpoint: R2_ENDPOINT,
 	forcePathStyle: true,
 	credentials: {
-		accessKeyId: MINIO_ACCESS_KEY,
-		secretAccessKey: MINIO_SECRET_KEY
+		accessKeyId: R2_ACCESS_KEY_ID,
+		secretAccessKey: R2_SECRET_ACCESS_KEY
 	}
 });
 
@@ -96,37 +90,6 @@ function resolveUrl(base, value) {
 	} catch {
 		return null;
 	}
-}
-
-function buildPublicBucketPolicy(bucket) {
-	return JSON.stringify({
-		Version: '2012-10-17',
-		Statement: [
-			{
-				Sid: 'PublicReadGetObject',
-				Effect: 'Allow',
-				Principal: '*',
-				Action: ['s3:GetObject'],
-				Resource: [`arn:aws:s3:::${bucket}/*`]
-			}
-		]
-	});
-}
-
-async function ensureBucket() {
-	try {
-		await s3.send(new HeadBucketCommand({ Bucket: MINIO_BUCKET }));
-	} catch {
-		await s3.send(new CreateBucketCommand({ Bucket: MINIO_BUCKET }));
-		console.log(`Created bucket: ${MINIO_BUCKET}`);
-	}
-
-	await s3.send(
-		new PutBucketPolicyCommand({
-			Bucket: MINIO_BUCKET,
-			Policy: buildPublicBucketPolicy(MINIO_BUCKET)
-		})
-	);
 }
 
 function extensionFrom(contentType, url) {
@@ -204,7 +167,7 @@ async function uploadRemoteImage(slug, sourceUrl) {
 
 	await s3.send(
 		new PutObjectCommand({
-			Bucket: MINIO_BUCKET,
+			Bucket: R2_BUCKET,
 			Key: objectKey,
 			Body: body,
 			ContentType: contentType,
@@ -635,7 +598,7 @@ const OFFICIAL_EVENTS = [
 		organization: {
 			slug: 'csulb-american-indian-studies-program',
 			name: 'American Indian Studies Program at California State University, Long Beach',
-			website: 'https://www.csulb.edu/ais',
+			website: 'https://www.csulb.edu/college-of-liberal-arts/american-indian-studies',
 			orgType: 'Educational Institution',
 			region: 'Southern California',
 			city: 'Long Beach',
@@ -666,7 +629,7 @@ const OFFICIAL_EVENTS = [
 		organization: {
 			slug: 'san-diego-miramar-college',
 			name: 'San Diego Miramar College',
-			website: 'https://www.miramarcollege.edu/',
+			website: 'https://sdmiramar.edu/',
 			orgType: 'Educational Institution',
 			region: 'Southern California',
 			city: 'San Diego',
@@ -867,8 +830,7 @@ const OFFICIAL_EVENTS = [
 			state: 'CA',
 			venueType: 'University Campus'
 		},
-		imageSourceUrl:
-			'https://scontent-iad3-2.cdninstagram.com/v/t51.82787-15/655963458_18257620183289747_3176870256821019774_n.jpg?stp=dst-jpg_e35_tt6&_nc_cat=105&ccb=7-5&_nc_sid=18de74&efg=eyJlZmdfdGFnIjoiRkVFRC5iZXN0X2ltYWdlX3VybGdlbi5DMyJ9&_nc_ohc=x1NQzEIPavQQ7kNvwGPBS2F&_nc_oc=Ado7JegswujimyBclGlngAZvXXipMh99OKURhMLGJiQ-uHf2OyphqWl0WbU2gQTi14k&_nc_zt=23&_nc_ht=scontent-iad3-2.cdninstagram.com&edm=ANo9K5cEAAAA&_nc_gid=UqFf8EEBRRglT8AUAf6LXw&_nc_tpa=Q5bMBQGiCJRCcmHztshARDIQxZtrYQYqzeY6bUMXmaehjgtqdmu0X7LjaShi4WVmW3wv6d9RZEFS2a3z&oh=00_Af160PFvjZ4eykNIajVcaDVUZMXZSRGgqUaEHFjo-LHS_Q&oe=69DAA0C4',
+		imageSourceUrl: null,
 		skipAutoImage: true
 	},
 	{
@@ -1719,8 +1681,6 @@ async function upsertEventRecord(eventConfig) {
 }
 
 async function main() {
-	await ensureBucket();
-
 	let processed = 0;
 	const failures = [];
 	for (const eventConfig of OFFICIAL_EVENTS) {

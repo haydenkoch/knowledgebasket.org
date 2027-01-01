@@ -5,11 +5,13 @@ import {
 	curatedRedPages
 } from '../data/red-pages-curated.mjs';
 
+/** @param {string | null | undefined} value */
 function toDate(value) {
 	if (!value) return null;
 	return new Date(`${value}T00:00:00.000Z`);
 }
 
+/** @param {any} record */
 function buildAdminNotes(record) {
 	const lines = [
 		`Curated Red Pages listing audited on ${CURATED_RED_PAGES_VERIFIED_AT}.`,
@@ -29,6 +31,7 @@ function buildAdminNotes(record) {
 	return lines.join('\n');
 }
 
+/** @param {any} record */
 function toRedPagesRow(record, publishedAt = new Date()) {
 	return {
 		id: randomUUID(),
@@ -73,14 +76,21 @@ function toRedPagesRow(record, publishedAt = new Date()) {
 	};
 }
 
+/**
+ * Adds the curated records that are missing and removes old sample rows.
+ *
+ * @param {import('postgres').Sql} sql
+ * @param {{ prune?: boolean; publishedAt?: Date }} [opts]
+ */
 export async function syncCuratedRedPages(sql, opts = {}) {
 	const prune = opts.prune ?? true;
 	const publishedAt = opts.publishedAt ?? new Date();
 	const summary = {
 		total: curatedRedPages.length,
 		created: 0,
-		updated: 0,
+		kept: 0,
 		deleted: 0,
+		/** @type {{ slug: string; source: string; title?: string; name?: string }[]} */
 		removed: []
 	};
 
@@ -88,10 +98,19 @@ export async function syncCuratedRedPages(sql, opts = {}) {
 		SELECT id, slug, source, name, status
 		FROM red_pages_businesses
 	`;
-	const existingBySlug = new Map(existingRows.map((row) => [row.slug, row]));
+	const existingSlugs = new Set(existingRows.map((row) => row.slug));
+	// Staff can change a listing's address, so its name counts too.
+	const existingNames = new Set(
+		existingRows.filter((row) => row.source === CURATED_RED_PAGES_SOURCE).map((row) => row.name)
+	);
 	const curatedSlugs = new Set(curatedRedPages.map((record) => record.slug));
 
 	for (const record of curatedRedPages) {
+		// A listing already here belongs to staff: a rerun must not undo an edit or a takedown.
+		if (existingSlugs.has(record.slug) || existingNames.has(record.name)) {
+			summary.kept += 1;
+			continue;
+		}
 		const row = toRedPagesRow(record, publishedAt);
 		await sql`
 			INSERT INTO red_pages_businesses (
@@ -114,56 +133,17 @@ export async function syncCuratedRedPages(sql, opts = {}) {
 				${row.status}, ${row.source}, ${row.featured}, ${row.unlisted}, ${row.published_at}, ${row.admin_notes},
 				${row.submitted_by_id}, ${row.reviewed_by_id}, ${row.verified}, ${row.verified_at}
 			)
-			ON CONFLICT (slug) DO UPDATE SET
-				name = EXCLUDED.name,
-				description = EXCLUDED.description,
-				organization_id = EXCLUDED.organization_id,
-				owner_name = EXCLUDED.owner_name,
-				service_type = EXCLUDED.service_type,
-				service_types = EXCLUDED.service_types,
-				service_area = EXCLUDED.service_area,
-				tags = EXCLUDED.tags,
-				tribal_affiliation = EXCLUDED.tribal_affiliation,
-				tribal_affiliations = EXCLUDED.tribal_affiliations,
-				ownership_identity = EXCLUDED.ownership_identity,
-				website = EXCLUDED.website,
-				email = EXCLUDED.email,
-				phone = EXCLUDED.phone,
-				address = EXCLUDED.address,
-				city = EXCLUDED.city,
-				state = EXCLUDED.state,
-				zip = EXCLUDED.zip,
-				lat = EXCLUDED.lat,
-				lng = EXCLUDED.lng,
-				region = EXCLUDED.region,
-				business_hours = EXCLUDED.business_hours,
-				logo_url = EXCLUDED.logo_url,
-				image_url = EXCLUDED.image_url,
-				image_urls = EXCLUDED.image_urls,
-				certifications = EXCLUDED.certifications,
-				social_links = EXCLUDED.social_links,
-				status = EXCLUDED.status,
-				source = EXCLUDED.source,
-				featured = EXCLUDED.featured,
-				unlisted = EXCLUDED.unlisted,
-				published_at = COALESCE(red_pages_businesses.published_at, EXCLUDED.published_at),
-				admin_notes = EXCLUDED.admin_notes,
-				submitted_by_id = EXCLUDED.submitted_by_id,
-				reviewed_by_id = EXCLUDED.reviewed_by_id,
-				verified = EXCLUDED.verified,
-				verified_at = EXCLUDED.verified_at,
-				updated_at = NOW()
+			ON CONFLICT (slug) DO NOTHING
 		`;
 
-		if (existingBySlug.has(record.slug)) summary.updated += 1;
-		else summary.created += 1;
+		summary.created += 1;
 	}
 
 	if (prune) {
 		for (const row of existingRows) {
 			if (curatedSlugs.has(row.slug)) continue;
 			if (row.status !== 'published') continue;
-			if (row.source !== 'seed' && row.source !== CURATED_RED_PAGES_SOURCE) continue;
+			if (row.source !== 'seed') continue;
 
 			await sql`
 				DELETE FROM red_pages_businesses

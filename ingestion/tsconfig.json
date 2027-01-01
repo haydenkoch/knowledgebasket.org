@@ -1,0 +1,16 @@
+{
+	"extends": "../tsconfig.json",
+	"compilerOptions": {
+		"paths": {
+			"$lib/*": ["../src/lib/*"],
+			"$env/dynamic/private": ["./env.ts"],
+			"$env/dynamic/public": ["./env.ts"]
+		}
+	},
+	"include": [
+		"./*.ts",
+		"../src/platform.d.ts",
+		"../src/app.d.ts",
+		"../src/worker-configuration.d.ts"
+	]
+}

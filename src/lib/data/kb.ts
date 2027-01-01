@@ -2,9 +2,6 @@ export type CoilKey = 'events' | 'funding' | 'redpages' | 'jobs' | 'toolbox';
 
 // ── Status enums ──────────────────────────────────────────
 
-export const ITEM_STATUSES = ['published', 'pending', 'draft', 'rejected'] as const;
-export type ItemStatus = (typeof ITEM_STATUSES)[number];
-
 export const USER_ROLES = ['contributor', 'moderator', 'admin'] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
@@ -20,12 +17,6 @@ export type OrganizationClaimStatus = (typeof ORG_CLAIM_STATUSES)[number];
 export const BOOKMARK_ITEM_TYPES = ['event', 'funding', 'job', 'redpage', 'toolbox'] as const;
 export type BookmarkItemType = (typeof BOOKMARK_ITEM_TYPES)[number];
 
-export const EVENT_FORMATS = ['in_person', 'online', 'hybrid'] as const;
-export type EventFormat = (typeof EVENT_FORMATS)[number];
-
-export const WORK_ARRANGEMENTS = ['on_site', 'remote', 'hybrid'] as const;
-export type WorkArrangement = (typeof WORK_ARRANGEMENTS)[number];
-
 export const CONTENT_MODES = ['link', 'hosted', 'file'] as const;
 export type ContentMode = (typeof CONTENT_MODES)[number];
 
@@ -33,7 +24,7 @@ export const coilLabels: Record<CoilKey, string> = {
 	events: 'Events',
 	funding: 'Funding',
 	redpages: 'Red Pages',
-	jobs: 'Job Board',
+	jobs: 'Jobs',
 	toolbox: 'Toolbox'
 };
 
@@ -42,21 +33,10 @@ export interface BaseItem {
 	title: string;
 	description?: string;
 	coil: CoilKey;
-	provenance?: SourceProvenance;
 	createdAt?: string;
 	updatedAt?: string;
 	submitterName?: string;
 	submitterEmail?: string;
-}
-
-export interface SourceProvenance {
-	sourceName: string;
-	sourceSlug?: string;
-	sourceUrl?: string;
-	sourceItemUrl?: string;
-	attributionText: string;
-	lastSyncedAt?: string;
-	sourceCount: number;
 }
 
 export interface PricingTier {
@@ -119,6 +99,8 @@ export interface EventItem extends BaseItem {
 	isAllDay?: boolean;
 
 	featured?: boolean;
+	/** Its place in the Featured list, in the order staff chose. */
+	featuredOrder?: number;
 	unlisted?: boolean;
 	status?: string;
 	publishedAt?: string;
@@ -348,16 +330,10 @@ export interface KBData {
 	toolbox: ToolboxItem[];
 }
 
-export type SearchResults = Partial<Record<CoilKey, BaseItem[]>>;
-
-export const coilPaths: Record<CoilKey, string> = {
+export const coilPaths = {
 	events: 'events',
 	funding: 'funding',
 	redpages: 'red-pages',
 	jobs: 'jobs',
 	toolbox: 'toolbox'
-};
-
-export function getCoilPath(coil: CoilKey): string {
-	return coilPaths[coil];
-}
+} as const satisfies Record<CoilKey, string>;

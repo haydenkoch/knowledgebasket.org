@@ -3,4 +3,4 @@
 	let { children }: { children?: Snippet } = $props();
 </script>
 
-<p class="text-xs text-muted-foreground">{@render children?.()}</p>
+<p class="text-sm leading-snug text-[var(--mid)]">{@render children?.()}</p>

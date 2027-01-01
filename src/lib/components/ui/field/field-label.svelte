@@ -9,7 +9,7 @@
 
 <label
 	for={forAttr}
-	class="text-sm leading-none font-medium peer-disabled:cursor-not-allowed peer-disabled:opacity-70 {className}"
+	class="text-sm leading-snug font-semibold peer-disabled:cursor-not-allowed peer-disabled:opacity-70 {className}"
 >
 	{@render children?.()}
 </label>

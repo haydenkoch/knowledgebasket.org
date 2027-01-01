@@ -1,6 +1,13 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/stores';
+	import { onMount } from 'svelte';
+	import {
+		trackSubmissionCompleted,
+		trackSubmissionStarted,
+		trackSubmissionSubmitted
+	} from '$lib/insights/events';
 	import RichTextEditor from '$lib/components/molecules/RichTextEditor.svelte';
 	import KbFormShell from '$lib/components/organisms/KbFormShell.svelte';
 	import KbFileDropzone from '$lib/components/molecules/KbFileDropzone.svelte';
@@ -11,15 +18,12 @@
 	import Checkbox from '$lib/components/ui/checkbox/checkbox.svelte';
 	import {
 		jobTypeOptions,
-		jobSectorOptions,
 		jobLevelOptions,
 		workArrangementOptions,
-		geographyOptions,
 		placeholders,
 		suggestedOrganizations,
 		suggestedLocations
 	} from '$lib/data/formSchema';
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 
 	type FormResult = {
 		success?: boolean;
@@ -27,7 +31,7 @@
 		error?: string;
 		values?: Record<string, string>;
 	} | null;
-	let { data } = $props();
+	let { data }: import('./$types').PageProps = $props();
 	let form = $derived(
 		($page as unknown as { form?: FormResult }).form ??
 			(data as { form?: FormResult })?.form ??
@@ -35,6 +39,8 @@
 	);
 	let descriptionHtml = $state('');
 	let submitting = $state(false);
+	// Set when the request itself fails; the form stays on screen with everything typed.
+	let sendError = $state('');
 
 	let jobType = $state('');
 	let region = $state('');
@@ -60,61 +66,77 @@
 					heading: 'Job submitted',
 					message: form.message ?? '',
 					backHref: '/jobs',
-					backLabel: 'Back to Job Board'
+					backLabel: 'Back to jobs'
 				}
 			: null
 	);
+
+	onMount(() => {
+		trackSubmissionStarted('job');
+	});
 </script>
 
 <svelte:head>
 	<title>Post a job | Job Board | Knowledge Basket</title>
+	<meta
+		name="description"
+		content="Post a job opening with a Tribe, Native-led nonprofit, or Indigenous-serving organization on Knowledge Basket."
+	/>
 	<meta name="robots" content="noindex,nofollow" />
 </svelte:head>
 
 <KbFormShell
 	coil="jobs"
 	breadcrumbHref="/jobs"
-	breadcrumbLabel="Job Board"
+	breadcrumbLabel="Jobs"
 	pageTitle="Post a job"
-	pageDescription="List a role with a Tribal entity, Indigenous-serving organization, or employer committed to Indigenous hiring. All submissions are reviewed by IFS staff before publishing. Listings are free."
-	noticeLabel="Moderation"
-	noticeText="Listings are reviewed within 3–5 business days. You'll receive an email when your job is approved or if we need more information."
+	pageDescription="List a role with a Tribal entity, Indigenous-serving organization, or employer committed to Indigenous hiring."
 	success={successData}
 >
 	{#snippet footerContent()}
 		Listings are free. By submitting you agree to the
-		<a href="/terms" class="underline underline-offset-2">Terms of Service</a> and
-		<a href="/privacy" class="underline underline-offset-2">Privacy Policy</a>. Your contact details
-		are not shown on the public listing.
+		<a href={resolve('/terms')} class="kb-text-link">Terms of Service</a> and
+		<a href={resolve('/privacy')} class="kb-text-link">Privacy Policy</a>. Your contact details are
+		not shown on the public listing.
 	{/snippet}
 	<form
 		method="POST"
-		action="?/default"
 		enctype="multipart/form-data"
-		use:enhance={() => {
+		use:enhance={({ cancel }) => {
+			if (submitting) return cancel();
+			trackSubmissionSubmitted('job');
 			submitting = true;
+			sendError = '';
 			return async ({ result, update }) => {
 				try {
-					if (result.type === 'success' || result.type === 'failure') await update();
+					if (result.type === 'error') {
+						sendError =
+							'We could not send this. Check your connection and try again. Nothing you typed has been lost.';
+						return;
+					}
+					if (result.type === 'success') trackSubmissionCompleted('job');
+					await update();
 				} finally {
 					submitting = false;
 				}
 			};
 		}}
 	>
-		{#if form?.error}
+		<!-- Lets the server refuse a submission whose session ended, instead of saving it without an owner. -->
+		{#if data.user}<input type="hidden" name="signed_in" value="1" />{/if}
+		{#if sendError || form?.error}
 			<div
 				role="alert"
 				aria-live="assertive"
 				class="mb-6 rounded-md border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive"
 			>
-				{form.error}
+				{sendError || form?.error}
 			</div>
 		{/if}
 
 		<!-- Job Basics -->
 		<div class="space-y-5 border-b border-[var(--border)] py-8">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Job basics</h3>
+			<h2 class="kb-detail-heading">Job basics</h2>
 
 			<Field.Field>
 				<Field.Label for="job_title">Job title <span class="text-destructive">*</span></Field.Label>
@@ -131,7 +153,7 @@
 				</Field.Content>
 			</Field.Field>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="employer"
 						>Hiring organization <span class="text-destructive">*</span></Field.Label
@@ -148,7 +170,7 @@
 							class="w-full"
 						/>
 						<datalist id="datalist-organizations">
-							{#each suggestedOrganizations as org}
+							{#each suggestedOrganizations as org (org)}
 								<option value={org}></option>
 							{/each}
 						</datalist>
@@ -164,7 +186,7 @@
 								{jobTypeOptions.find((o) => o.value === jobType)?.label ?? 'Choose job type'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each jobTypeOptions as opt}
+								{#each jobTypeOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -173,7 +195,7 @@
 				</Field.Field>
 			</div>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="location">Location</Field.Label>
 					<Field.Content>
@@ -187,7 +209,7 @@
 							class="w-full"
 						/>
 						<datalist id="datalist-locations">
-							{#each suggestedLocations as loc}
+							{#each suggestedLocations as loc (loc)}
 								<option value={loc}></option>
 							{/each}
 						</datalist>
@@ -200,10 +222,10 @@
 						<input type="hidden" name="region" value={region} />
 						<Select.Root type="single" bind:value={region}>
 							<Select.Trigger class="w-full">
-								{geographyOptions.find((o) => o.value === region)?.label ?? 'Choose region'}
+								{data.choices.regions.find((o) => o.value === region)?.label ?? 'Choose region'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each geographyOptions as opt}
+								{#each data.choices.regions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -212,17 +234,18 @@
 				</Field.Field>
 			</div>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="sector">Sector <span class="text-destructive">*</span></Field.Label>
 					<Field.Content>
 						<input type="hidden" name="sector" value={sector} />
 						<Select.Root type="single" bind:value={sector}>
 							<Select.Trigger class="w-full">
-								{jobSectorOptions.find((o) => o.value === sector)?.label ?? 'Choose sector'}
+								{data.choices.classifications.find((o) => o.value === sector)?.label ??
+									'Choose sector'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each jobSectorOptions as opt}
+								{#each data.choices.classifications as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -239,7 +262,7 @@
 								{jobLevelOptions.find((o) => o.value === level)?.label ?? 'Choose level'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each jobLevelOptions as opt}
+								{#each jobLevelOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -248,7 +271,7 @@
 				</Field.Field>
 			</div>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="work_arrangement">Work arrangement</Field.Label>
 					<Field.Content>
@@ -259,7 +282,7 @@
 									'Choose arrangement'}
 							</Select.Trigger>
 							<Select.Content>
-								{#each workArrangementOptions as opt}
+								{#each workArrangementOptions as opt (opt.value)}
 									<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
 								{/each}
 							</Select.Content>
@@ -302,9 +325,10 @@
 
 		<!-- Position Description -->
 		<div class="space-y-5 border-b border-[var(--border)] py-8">
-			<h3 class="font-serif text-lg font-semibold text-foreground">
-				Position description <span class="text-destructive">*</span>
-			</h3>
+			<h2 class="kb-detail-heading">
+				<label for="description">Position description <span class="text-destructive">*</span></label
+				>
+			</h2>
 			<Field.Field>
 				<Field.Content>
 					<RichTextEditor
@@ -321,9 +345,9 @@
 
 		<!-- Compensation & Benefits -->
 		<div class="space-y-5 border-b border-[var(--border)] py-8">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Compensation &amp; benefits</h3>
+			<h2 class="kb-detail-heading">Compensation &amp; benefits</h2>
 
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="compensation">Salary / compensation</Field.Label>
 					<Field.Content>
@@ -332,12 +356,12 @@
 							name="compensation"
 							type="text"
 							value={form?.values?.compensation ?? ''}
-							placeholder="e.g. $65,000–80,000 DOE or Stipend $3,000/mo"
+							placeholder="e.g. $65,000–80,000"
 							class="w-full"
 						/>
 					</Field.Content>
 					<Field.Description
-						>Range, DOE, or "Competitive" — helps attract strong candidates.</Field.Description
+						>A range, DOE, or “Competitive” helps attract strong candidates.</Field.Description
 					>
 				</Field.Field>
 
@@ -349,7 +373,7 @@
 							name="benefits"
 							type="text"
 							value={form?.values?.benefits ?? ''}
-							placeholder="e.g. Health, 401k, PTO, flexible schedule"
+							placeholder="e.g. Health, 401k, PTO"
 							class="w-full"
 						/>
 					</Field.Content>
@@ -363,23 +387,21 @@
 					bind:checked={indigenousPriority}
 					class="mt-0.5 shrink-0"
 				/>
-				<span class="text-sm text-foreground"
-					>We prioritize Indigenous hiring for this role (will be highlighted on the listing).</span
+				<span class="text-foreground"
+					>We prioritize Indigenous hiring for this role. The listing will say so.</span
 				>
 			</label>
 		</div>
 
 		<!-- Image -->
 		<div class="space-y-5 border-b border-[var(--border)] py-8">
-			<h3 class="font-serif text-lg font-semibold text-foreground">
-				Logo <span class="text-sm font-normal text-muted-foreground">(Optional)</span>
-			</h3>
+			<h2 class="kb-detail-heading">Logo (optional)</h2>
 			<Field.Field>
 				<Field.Label for="image">Hiring entity logo</Field.Label>
 				<Field.Content>
 					<KbFileDropzone
 						name="image"
-						hint="JPG, PNG, or WebP, max 5 MB. This appears as the employer logo on the public listing."
+						hint="JPG, PNG, or WebP, 5 MB or smaller. This appears as the employer logo on the public listing."
 					/>
 				</Field.Content>
 				<Field.Description>
@@ -389,9 +411,9 @@
 		</div>
 
 		<!-- Contact Information -->
-		<div class="-mx-4 mt-2 space-y-5 rounded-lg bg-muted/40 px-4 py-8 sm:-mx-6 sm:px-6">
-			<h3 class="font-serif text-lg font-semibold text-foreground">Your contact information</h3>
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+		<div class="space-y-5 py-8">
+			<h2 class="kb-detail-heading">Your contact information</h2>
+			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="contact_name"
 						>Your name <span class="text-destructive">*</span></Field.Label
@@ -439,7 +461,7 @@
 					>Used only by IFS to follow up on your submission; not published.</Field.Description
 				>
 			</Field.Field>
-			<p class="text-xs text-muted-foreground">
+			<p class="text-sm text-[var(--mid)]">
 				Submission contact details are used for moderation, approval updates, and clarification
 				questions.
 			</p>
@@ -450,7 +472,7 @@
 			<Button type="submit" disabled={submitting} aria-busy={submitting}>
 				{submitting ? 'Submitting…' : 'Submit for review'}
 			</Button>
-			<Button variant="ghost" href="/jobs">Cancel</Button>
+			<Button variant="ghost" href={resolve('/jobs')}>Cancel</Button>
 		</div>
 	</form>
 </KbFormShell>

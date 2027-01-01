@@ -7,7 +7,6 @@
 	import { Label } from '$lib/components/ui/label/index.js';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -24,15 +23,13 @@
 </script>
 
 <svelte:head>
-	<title>Set New Password — Knowledge Basket</title>
+	<title>Set new password | Knowledge Basket</title>
+	<meta name="description" content="Choose a new password for your Knowledge Basket account." />
 </svelte:head>
 
 <Card.Root class="auth-card">
 	<Card.Header class="auth-card__header">
-		<Card.Title class="auth-card__title">Set a new password</Card.Title>
-		<Card.Description class="auth-card__description">
-			Choose a strong password for your account
-		</Card.Description>
+		<h1 class="auth-card__title">Set a new password</h1>
 	</Card.Header>
 
 	<Card.Content class="auth-card__content">
@@ -44,7 +41,7 @@
 					{form.message}
 					{#if formExpired}
 						<br />
-						<a href="/auth/forgot-password" class="auth-inline-link">Request a new reset link</a>
+						<a href="/auth/forgot-password" class="auth-link">Request a new reset link</a>
 					{/if}
 				</Alert.Description>
 			</Alert.Root>
@@ -93,7 +90,7 @@
 
 			<Button type="submit" disabled={submitting} class="auth-submit">
 				{#if submitting}
-					<Loader2 size={14} class="mr-1.5 animate-spin" />
+					<Loader2 class="animate-spin" />
 					Saving…
 				{:else}
 					Set new password
@@ -103,98 +100,6 @@
 	</Card.Content>
 
 	<Card.Footer class="auth-card__footer">
-		<a href="/auth/login" class="auth-link"><ArrowLeft class="inline h-4 w-4" /> Back to sign in</a>
+		<a href="/auth/login" class="auth-link">Back to sign in</a>
 	</Card.Footer>
 </Card.Root>
-
-<style>
-	:global(.auth-card) {
-		border-color: var(--color-granite-200);
-		box-shadow:
-			0 1px 3px rgba(0, 0, 0, 0.06),
-			0 4px 16px rgba(0, 0, 0, 0.06);
-	}
-
-	:global(.auth-card__header) {
-		padding-bottom: 8px;
-	}
-
-	:global(.auth-card__title) {
-		font-family: var(--font-sans) !important;
-		font-size: 22px !important;
-		font-weight: 700 !important;
-		letter-spacing: 0.02em !important;
-		color: var(--color-lakebed-950) !important;
-		text-transform: uppercase !important;
-	}
-
-	:global(.auth-card__description) {
-		font-family: var(--font-serif) !important;
-		font-size: 14px !important;
-		color: var(--color-obsidian-600) !important;
-		font-style: italic !important;
-	}
-
-	:global(.auth-card__content) {
-		padding-top: 8px !important;
-	}
-
-	.auth-form {
-		display: flex;
-		flex-direction: column;
-		gap: 16px;
-	}
-
-	.auth-field {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-
-	.auth-field-hint {
-		font-family: var(--font-sans);
-		font-size: 12px;
-		color: var(--color-obsidian-500);
-		margin: 0;
-	}
-
-	.auth-inline-link {
-		color: inherit;
-		font-weight: 600;
-	}
-
-	:global(.auth-submit) {
-		width: 100% !important;
-		margin-top: 4px !important;
-		background: var(--color-lakebed-950) !important;
-		color: var(--color-alpine-snow-50) !important;
-		font-family: var(--font-sans) !important;
-		font-weight: 600 !important;
-		letter-spacing: 0.04em !important;
-		text-transform: uppercase !important;
-		font-size: 12px !important;
-	}
-
-	:global(.auth-submit:hover:not(:disabled)) {
-		background: var(--color-lakebed-800) !important;
-	}
-
-	:global(.auth-card__footer) {
-		border-top: 1px solid var(--color-granite-100) !important;
-		padding-top: 16px !important;
-	}
-
-	.auth-link {
-		font-family: var(--font-sans);
-		font-size: 12px;
-		font-weight: 600;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: var(--color-obsidian-500);
-		text-decoration: none;
-	}
-
-	.auth-link:hover {
-		color: var(--color-lakebed-700);
-	}
-</style>

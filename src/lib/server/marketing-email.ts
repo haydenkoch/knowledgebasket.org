@@ -104,10 +104,10 @@ export function buildMarketingEmailTemplate(options: {
 }): MarketingEmailTemplate {
 	const footerLinks = [
 		options.managePreferencesUrl
-			? `<a href="${escapeHtml(options.managePreferencesUrl)}" style="color:#132533;">Manage preferences</a>`
+			? `<a href="${escapeHtml(options.managePreferencesUrl)}" style="color:#132533;font-weight:600;text-decoration:none;">Manage preferences</a>`
 			: null,
 		options.unsubscribeUrl
-			? `<a href="${escapeHtml(options.unsubscribeUrl)}" style="color:#132533;">Unsubscribe</a>`
+			? `<a href="${escapeHtml(options.unsubscribeUrl)}" style="color:#132533;font-weight:600;text-decoration:none;">Unsubscribe</a>`
 			: null
 	]
 		.filter(Boolean)

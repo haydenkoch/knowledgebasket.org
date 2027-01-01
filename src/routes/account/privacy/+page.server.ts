@@ -144,7 +144,9 @@ export function _createPrivacyActions(
 			}
 
 			await deps.deleteUserAccount(user.id);
+			// Better Auth adds the __Secure- prefix on HTTPS, so clear both names.
 			cookies.delete('better-auth.session_token', { path: '/' });
+			cookies.delete('__Secure-better-auth.session_token', { path: '/', secure: true });
 			throw redirect(303, '/?accountDeleted=1');
 		}
 	};

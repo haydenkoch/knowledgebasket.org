@@ -5,10 +5,13 @@ import {
 	SOURCE_HAS_DATE_FILTER,
 	createSection,
 	fetchHomepageSectionPreview,
+	homepageItemPicture,
+	type HomepageSectionPreviewItem,
 	getHomepageDraftConfig,
 	getHomepageLiveConfig,
 	getHomepagePublishMeta,
 	publishHomepageDraftConfig,
+	resolveFeaturedItems,
 	resetHomepageDraftConfig,
 	saveHomepageDraftConfig,
 	normalizeLayoutPreset,
@@ -17,7 +20,10 @@ import {
 	type SortDir,
 	type SortField
 } from '$lib/server/homepage';
+import { isHomepageLink, type HomepageConfig } from '$lib/data/homepage';
 import type { CoilKey } from '$lib/data/kb';
+import { savedElsewhere } from '$lib/server/edit-revision';
+import { adminActions, adminLoad } from '$lib/server/access-control';
 
 /* ── Section payload validation (from sections/+page.server.ts) ── */
 
@@ -79,6 +85,19 @@ function parseSectionsPayload(
 		return { success: false, error: 'Add at least one homepage section' };
 	}
 
+	for (const section of normalized.flatMap((entry) => [entry, ...(entry.children ?? [])])) {
+		if (section.imageUrl && !isHomepageLink(section.imageUrl))
+			return {
+				success: false,
+				error: `Start the picture link in “${section.heading.trim() || 'Picture'}” with https://`
+			};
+		if (section.imageHref && !isHomepageLink(section.imageHref))
+			return {
+				success: false,
+				error: `Start “Page it opens” in “${section.heading.trim() || 'Picture'}” with https://, or with / for a page here`
+			};
+	}
+
 	return { success: true, sections: normalized };
 }
 
@@ -95,7 +114,10 @@ function normalizeSectionPayload(
 	const heading =
 		typeof entry.heading === 'string' && entry.heading.trim().length > 0
 			? entry.heading.trim()
-			: DEFAULT_HEADINGS[source as SectionSource];
+			: // Visitors can read an announcement without a heading.
+				source === 'richtext' && typeof entry.heading === 'string'
+				? ''
+				: DEFAULT_HEADINGS[source as SectionSource];
 	const visible = entry.visible !== false;
 	const layoutPreset = normalizeLayoutPreset(
 		source as SectionSource,
@@ -154,7 +176,7 @@ function normalizeSectionPayload(
 			source,
 			visible,
 			heading,
-			imageUrl: typeof entry.imageUrl === 'string' ? entry.imageUrl : '',
+			imageUrl: typeof entry.imageUrl === 'string' ? entry.imageUrl.trim() : '',
 			imageAlt: typeof entry.imageAlt === 'string' ? entry.imageAlt : '',
 			imageHeight: (['sm', 'md', 'lg', 'xl'].includes(entry.imageHeight as string)
 				? entry.imageHeight
@@ -162,7 +184,8 @@ function normalizeSectionPayload(
 			imageFit: (['cover', 'contain'].includes(entry.imageFit as string)
 				? entry.imageFit
 				: 'cover') as HomepageSectionConfig['imageFit'],
-			imageHref: typeof entry.imageHref === 'string' ? entry.imageHref : undefined,
+			imageHref:
+				typeof entry.imageHref === 'string' ? entry.imageHref.trim() || undefined : undefined,
 			imageRounded: entry.imageRounded !== false
 		};
 	}
@@ -207,7 +230,11 @@ function normalizeSectionPayload(
 
 /* ── Load ── */
 
-export const load: PageServerLoad = async () => {
+/** A section with no picks is saved with or without an empty list, which is not a change. */
+const comparable = (config: HomepageConfig) =>
+	JSON.stringify(config, (key, value) => (key === 'items' && !value?.length ? undefined : value));
+
+export const load: PageServerLoad = adminLoad(async () => {
 	const [draftConfig, liveConfig, publishMeta] = await Promise.all([
 		getHomepageDraftConfig(),
 		getHomepageLiveConfig(),
@@ -223,72 +250,87 @@ export const load: PageServerLoad = async () => {
 		}
 	}
 
-	const previewEntries = await Promise.all(
-		allSections
-			.filter((s) => !['featured', 'richtext', 'container', 'image'].includes(s.source))
-			.map(
-				async (section) =>
-					[section.id, await fetchHomepageSectionPreview(section).catch(() => [])] as const
-			)
-	);
-	const sectionPreviews = Object.fromEntries(previewEntries) as Record<
-		string,
-		{ id: string; title: string; skipped: boolean }[]
-	>;
+	const picks = allSections.flatMap((s) => (s.source === 'featured' ? (s.items ?? []) : []));
+	const [available, previewEntries] = await Promise.all([
+		resolveFeaturedItems(picks),
+		Promise.all(
+			allSections
+				.filter((s) => !['featured', 'richtext', 'container', 'image'].includes(s.source))
+				.map(
+					async (section) =>
+						[section.id, await fetchHomepageSectionPreview(section).catch(() => [])] as const
+				)
+		)
+	]);
+	const unavailablePicks = picks
+		.filter((ref) => !available.some((item) => item.coil === ref.coil && item.id === ref.itemId))
+		.map((ref) => ref.title || ref.itemId);
+	const sectionPreviews: Record<string, HomepageSectionPreviewItem[]> =
+		Object.fromEntries(previewEntries);
+	const pickPictures: Record<string, string> = {};
+	for (const item of available) {
+		const picture = homepageItemPicture(item);
+		if (picture) pickPictures[item.id] = picture;
+	}
 
 	return {
 		draftConfig,
 		liveConfig,
 		publishMeta,
-		hasChanges: JSON.stringify(draftConfig) !== JSON.stringify(liveConfig),
-		sectionPreviews
+		hasChanges: comparable(draftConfig) !== comparable(liveConfig),
+		unavailablePicks,
+		sectionPreviews,
+		pickPictures
 	};
-};
+});
 
 /* ── Actions ── */
 
-export const actions: Actions = {
+const parsePosted = (formData: FormData, draft: HomepageConfig) =>
+	parseSectionsPayload(
+		String(formData.get('sectionsPayload') ?? '').trim(),
+		new Map(draft.sections.map((section) => [section.id, section] as const))
+	);
+
+const conflict = () => fail(409, { error: savedElsewhere });
+
+export const actions: Actions = adminActions({
 	saveSections: async ({ request }) => {
 		const formData = await request.formData();
-		const raw = String(formData.get('sectionsPayload') ?? '').trim();
-
+		const loaded = String(formData.get('loadedSections') ?? '');
 		const config = await getHomepageDraftConfig();
-		const existingById = new Map(config.sections.map((section) => [section.id, section] as const));
-		const result = parseSectionsPayload(raw, existingById);
+		if (JSON.stringify(config.sections) !== loaded) return conflict();
+		const result = parsePosted(formData, config);
 		if (!result.success) return fail(400, { error: result.error });
 
 		config.sections = result.sections;
-		await saveHomepageDraftConfig(config);
+		if (!(await saveHomepageDraftConfig(config, loaded))) return conflict();
 		return { success: true };
 	},
 
 	publishDraft: async ({ request, locals }) => {
 		const formData = await request.formData();
-		const raw = String(formData.get('sectionsPayload') ?? '').trim();
-		if (raw) {
-			const config = await getHomepageDraftConfig();
-			const existingById = new Map(
-				config.sections.map((section) => [section.id, section] as const)
-			);
-			const result = parseSectionsPayload(raw, existingById);
+		const loaded = String(formData.get('loadedSections') ?? '');
+		const config = await getHomepageDraftConfig();
+		if (JSON.stringify(config.sections) !== loaded) return conflict();
+		if (String(formData.get('sectionsPayload') ?? '').trim()) {
+			const result = parsePosted(formData, config);
 			if (!result.success) return fail(400, { error: result.error });
-
 			config.sections = result.sections;
-			await saveHomepageDraftConfig(config);
 		}
-
-		await publishHomepageDraftConfig(locals.user?.id ?? null);
-		return { success: true };
+		return (await publishHomepageDraftConfig(config, loaded, locals.user?.id ?? null))
+			? { success: true }
+			: conflict();
 	},
 
-	resetDraft: async () => {
+	resetDraft: async ({ request }) => {
+		const loaded = String((await request.formData()).get('loadedSections') ?? '');
 		try {
-			await resetHomepageDraftConfig();
-			return { success: true };
+			return (await resetHomepageDraftConfig(loaded)) ? { success: true } : conflict();
 		} catch (error) {
 			return fail(400, {
 				error: error instanceof Error ? error.message : 'Could not reset draft homepage'
 			});
 		}
 	}
-};
+});

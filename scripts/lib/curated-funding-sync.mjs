@@ -1,86 +1,17 @@
 import { randomUUID } from 'crypto';
-import { MeiliSearch } from 'meilisearch';
 import {
 	CURATED_FUNDING_SOURCE,
 	CURATED_FUNDING_VERIFIED_AT,
 	curatedCaliforniaFunding
 } from '../data/california-tribal-funding.mjs';
 
-const FUNDING_INDEX_UID = 'funding';
-const SHARED_RANKING_RULES = ['words', 'typo', 'proximity', 'attribute', 'sort', 'exactness'];
-const SHARED_SYNONYMS = {
-	tribe: ['tribal', 'tribes'],
-	tribal: ['tribe', 'tribes'],
-	funding: ['grant', 'grants', 'capital'],
-	grant: ['funding', 'grants']
-};
-const FUNDING_SEARCH_SETTINGS = {
-	searchableAttributes: [
-		'exactTitle',
-		'title',
-		'summary',
-		'description',
-		'funderName',
-		'organizationName',
-		'focusAreas',
-		'eligibilityType',
-		'fundingType',
-		'tags',
-		'region'
-	],
-	filterableAttributes: [
-		'scope',
-		'coil',
-		'status',
-		'region',
-		'applicationStatus',
-		'fundingType',
-		'eligibilityType',
-		'sortDate'
-	],
-	sortableAttributes: ['updatedAt', 'publishedAt', 'sortDate', 'openRank', 'featuredRank', 'title'],
-	displayedAttributes: [
-		'id',
-		'slug',
-		'title',
-		'summary',
-		'description',
-		'scope',
-		'coil',
-		'kind',
-		'href',
-		'status',
-		'updatedAt',
-		'publishedAt',
-		'sortDate',
-		'featuredRank',
-		'openRank',
-		'imageUrl',
-		'region',
-		'organization',
-		'organizationName',
-		'tags',
-		'funderName',
-		'focusAreas',
-		'eligibilityType',
-		'fundingType',
-		'applicationStatus'
-	],
-	rankingRules: SHARED_RANKING_RULES,
-	synonyms: SHARED_SYNONYMS,
-	typoTolerance: {
-		enabled: true,
-		disableOnWords: [],
-		disableOnAttributes: ['slug'],
-		minWordSizeForTypos: { oneTypo: 4, twoTypos: 8 }
-	}
-};
-
+/** @param {string | null | undefined} value */
 function toDate(value) {
 	if (!value) return null;
 	return new Date(`${value}T00:00:00.000Z`);
 }
 
+/** @param {any} record */
 function buildAdminNotes(record) {
 	const lines = [
 		`Curated California tribal funding record verified on ${CURATED_FUNDING_VERIFIED_AT}.`,
@@ -94,133 +25,7 @@ function buildAdminNotes(record) {
 	return lines.join('\n');
 }
 
-function toIsoString(value) {
-	if (!value) return null;
-	if (value instanceof Date) return value.toISOString();
-	return new Date(value).toISOString();
-}
-
-function stripHtml(value) {
-	return String(value ?? '')
-		.replace(/<[^>]*>/g, ' ')
-		.replace(/\s+/g, ' ')
-		.trim();
-}
-
-function buildFundingSearchDoc(row) {
-	const summary = stripHtml(row.description).slice(0, 280) || undefined;
-	const publishedAt =
-		toIsoString(row.published_at) ?? toIsoString(row.updated_at) ?? new Date(0).toISOString();
-	const updatedAt = toIsoString(row.updated_at) ?? publishedAt;
-	return {
-		id: row.id,
-		slug: row.slug ?? row.id,
-		title: row.title,
-		summary,
-		description: summary,
-		scope: 'funding',
-		coil: 'funding',
-		kind: 'content',
-		href: `/funding/${row.slug ?? row.id}`,
-		status: 'published',
-		updatedAt,
-		publishedAt,
-		sortDate: toIsoString(row.deadline) ?? publishedAt,
-		openRank: row.application_status === 'open' || row.application_status === 'rolling' ? 1 : 0,
-		featuredRank: row.featured ? 1 : 0,
-		imageUrl: row.image_url ?? undefined,
-		region: row.region ?? undefined,
-		organization: row.organization_name ?? undefined,
-		organizationName: row.organization_name ?? undefined,
-		exactTitle: String(row.title).trim().toLowerCase(),
-		tags: row.tags ?? [],
-		funderName: row.funder_name ?? undefined,
-		focusAreas: row.focus_areas ?? [],
-		eligibilityType: row.eligibility_type ?? undefined,
-		fundingType: row.funding_type ?? undefined,
-		applicationStatus: row.application_status ?? undefined
-	};
-}
-
-function getMeiliClient() {
-	const host = process.env.MEILISEARCH_HOST?.trim();
-	if (!host) return null;
-	return new MeiliSearch({
-		host,
-		apiKey: process.env.MEILISEARCH_API_KEY || undefined
-	});
-}
-
-async function waitForMeiliTask(client, task) {
-	const taskUid = task?.taskUid ?? task?.uid;
-	if (typeof taskUid !== 'number') return;
-	await client.tasks.waitForTask(taskUid);
-}
-
-async function ensureFundingIndex(client) {
-	try {
-		await client.getIndex(FUNDING_INDEX_UID);
-	} catch {
-		const task = await client.createIndex(FUNDING_INDEX_UID, { primaryKey: 'id' });
-		await waitForMeiliTask(client, task);
-	}
-}
-
-async function reindexPublishedFundingSearch(sql) {
-	const client = getMeiliClient();
-	if (!client) {
-		return {
-			enabled: false,
-			count: 0
-		};
-	}
-
-	await ensureFundingIndex(client);
-	const index = client.index(FUNDING_INDEX_UID);
-
-	const settingsTask = await index.updateSettings(FUNDING_SEARCH_SETTINGS);
-	await waitForMeiliTask(client, settingsTask);
-
-	const publishedRows = await sql`
-		SELECT
-			funding.id,
-			funding.slug,
-			funding.title,
-			funding.description,
-			funding.funder_name,
-			funding.funding_type,
-			funding.focus_areas,
-			funding.eligibility_type,
-			funding.application_status,
-			funding.region,
-			funding.tags,
-			funding.image_url,
-			funding.published_at,
-			funding.updated_at,
-			funding.deadline,
-			funding.featured,
-			organizations.name AS organization_name
-		FROM funding
-		LEFT JOIN organizations ON organizations.id = funding.organization_id
-		WHERE funding.status = 'published'
-		ORDER BY funding.title ASC
-	`;
-	const docs = publishedRows.map((row) => buildFundingSearchDoc(row));
-
-	const clearTask = await index.deleteAllDocuments();
-	await waitForMeiliTask(client, clearTask);
-
-	if (docs.length > 0) {
-		const addTask = await index.addDocuments(docs);
-		await waitForMeiliTask(client, addTask);
-	}
-
-	return {
-		enabled: true,
-		count: docs.length
-	};
-}
-
+/** @param {any} record */
 function toFundingRow(record, publishedAt = new Date()) {
 	return {
 		id: randomUUID(),
@@ -267,27 +72,41 @@ function toFundingRow(record, publishedAt = new Date()) {
 	};
 }
 
+/**
+ * Adds the curated records that are missing and removes old sample rows.
+ *
+ * @param {import('postgres').Sql} sql
+ * @param {{ prune?: boolean; publishedAt?: Date }} [opts]
+ */
 export async function syncCuratedFunding(sql, opts = {}) {
 	const prune = opts.prune ?? true;
 	const publishedAt = opts.publishedAt ?? new Date();
 	const summary = {
 		total: curatedCaliforniaFunding.length,
 		created: 0,
-		updated: 0,
+		kept: 0,
 		deleted: 0,
-		removed: [],
-		searchIndexed: false,
-		indexedCount: 0
+		/** @type {{ slug: string; source: string; title?: string; name?: string }[]} */
+		removed: []
 	};
 
 	const existingRows = await sql`
 		SELECT id, slug, source, title, status
 		FROM funding
 	`;
-	const existingBySlug = new Map(existingRows.map((row) => [row.slug, row]));
+	const existingSlugs = new Set(existingRows.map((row) => row.slug));
+	// Staff can change a listing's address, so its title counts too.
+	const existingTitles = new Set(
+		existingRows.filter((row) => row.source === CURATED_FUNDING_SOURCE).map((row) => row.title)
+	);
 	const curatedSlugs = new Set(curatedCaliforniaFunding.map((record) => record.slug));
 
 	for (const record of curatedCaliforniaFunding) {
+		// A listing already here belongs to staff: a rerun must not undo an edit or a takedown.
+		if (existingSlugs.has(record.slug) || existingTitles.has(record.title)) {
+			summary.kept += 1;
+			continue;
+		}
 		const row = toFundingRow(record, publishedAt);
 		await sql`
 			INSERT INTO funding (
@@ -317,58 +136,17 @@ export async function syncCuratedFunding(sql, opts = {}) {
 				${row.featured}, ${row.unlisted}, ${row.published_at}, ${row.admin_notes},
 				${row.submitted_by_id}, ${row.reviewed_by_id}
 			)
-			ON CONFLICT (slug) DO UPDATE SET
-				title = EXCLUDED.title,
-				description = EXCLUDED.description,
-				funder_name = EXCLUDED.funder_name,
-				funding_type = EXCLUDED.funding_type,
-				funding_types = EXCLUDED.funding_types,
-				eligibility_type = EXCLUDED.eligibility_type,
-				eligibility_types = EXCLUDED.eligibility_types,
-				focus_areas = EXCLUDED.focus_areas,
-				tags = EXCLUDED.tags,
-				application_status = EXCLUDED.application_status,
-				open_date = EXCLUDED.open_date,
-				deadline = EXCLUDED.deadline,
-				award_date = EXCLUDED.award_date,
-				funding_cycle_notes = EXCLUDED.funding_cycle_notes,
-				is_recurring = EXCLUDED.is_recurring,
-				recurring_schedule = EXCLUDED.recurring_schedule,
-				amount_min = EXCLUDED.amount_min,
-				amount_max = EXCLUDED.amount_max,
-				amount_description = EXCLUDED.amount_description,
-				funding_term = EXCLUDED.funding_term,
-				match_required = EXCLUDED.match_required,
-				match_requirements = EXCLUDED.match_requirements,
-				eligible_costs = EXCLUDED.eligible_costs,
-				region = EXCLUDED.region,
-				geographic_restrictions = EXCLUDED.geographic_restrictions,
-				apply_url = EXCLUDED.apply_url,
-				contact_email = EXCLUDED.contact_email,
-				contact_name = EXCLUDED.contact_name,
-				contact_phone = EXCLUDED.contact_phone,
-				image_url = EXCLUDED.image_url,
-				image_urls = EXCLUDED.image_urls,
-				status = EXCLUDED.status,
-				source = EXCLUDED.source,
-				featured = EXCLUDED.featured,
-				unlisted = EXCLUDED.unlisted,
-				published_at = COALESCE(funding.published_at, EXCLUDED.published_at),
-				admin_notes = EXCLUDED.admin_notes,
-				submitted_by_id = EXCLUDED.submitted_by_id,
-				reviewed_by_id = EXCLUDED.reviewed_by_id,
-				updated_at = NOW()
+			ON CONFLICT (slug) DO NOTHING
 		`;
 
-		if (existingBySlug.has(record.slug)) summary.updated += 1;
-		else summary.created += 1;
+		summary.created += 1;
 	}
 
 	if (prune) {
 		for (const row of existingRows) {
 			if (curatedSlugs.has(row.slug)) continue;
 			if (row.status !== 'published') continue;
-			if (row.source !== 'seed' && row.source !== CURATED_FUNDING_SOURCE) continue;
+			if (row.source !== 'seed') continue;
 
 			await sql`
 				DELETE FROM funding
@@ -382,10 +160,6 @@ export async function syncCuratedFunding(sql, opts = {}) {
 			});
 		}
 	}
-
-	const searchSummary = await reindexPublishedFundingSearch(sql);
-	summary.searchIndexed = searchSummary.enabled;
-	summary.indexedCount = searchSummary.count;
 
 	return summary;
 }

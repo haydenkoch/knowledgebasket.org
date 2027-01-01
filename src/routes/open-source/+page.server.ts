@@ -1,8 +1,6 @@
 import type { PageServerLoad } from './$types';
-import { getOpenSourcePageData } from '$lib/server/open-source';
+import type { OpenSourcePageData } from '../../../scripts/lib/open-source';
 
-export const load: PageServerLoad = async () => {
-	return {
-		openSource: await getOpenSourcePageData()
-	};
-};
+declare const __OPEN_SOURCE__: OpenSourcePageData;
+
+export const load: PageServerLoad = () => ({ openSource: __OPEN_SOURCE__ });

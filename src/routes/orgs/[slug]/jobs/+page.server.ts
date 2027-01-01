@@ -1,3 +1,4 @@
+import { publicationIssue } from '$lib/server/publication';
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { parseDateValue } from '$lib/server/admin-content';
@@ -13,9 +14,10 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		throw error(403, 'You do not have permission to manage organization jobs.');
 	}
 
+	const jobs = await getJobsByOrganizationIdForWorkspace(context.organization.id);
 	return {
 		...context,
-		jobs: await getJobsByOrganizationIdForWorkspace(context.organization.id)
+		jobs: jobs.map(({ id, title, status }) => ({ id, title, status }))
 	};
 };
 
@@ -30,7 +32,7 @@ export const actions: Actions = {
 		const title = formData.get('title')?.toString().trim() ?? '';
 		if (!title) return fail(400, { error: 'Job title is required.' });
 
-		await createJob({
+		const submission = {
 			title,
 			description: formData.get('description')?.toString().trim() || null,
 			employerName: context.organization.name,
@@ -39,12 +41,14 @@ export const actions: Actions = {
 			applicationDeadline: parseDateValue(formData, 'applicationDeadline'),
 			openUntilFilled: formData.has('openUntilFilled'),
 			location: formData.get('location')?.toString().trim() || null,
-			status: 'pending',
+			status: 'pending' as const,
 			source: 'organization_workspace',
 			submittedById: locals.user?.id ?? null,
 			reviewedById: null
-		});
-
+		};
+		const issue = publicationIssue({ ...submission, kind: 'jobs' });
+		if (issue) return fail(400, { error: issue });
+		await createJob(submission);
 		return { success: true };
 	}
 };

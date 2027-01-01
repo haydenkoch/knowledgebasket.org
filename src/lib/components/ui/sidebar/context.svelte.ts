@@ -42,7 +42,11 @@ class SidebarState {
 
 	// Event handler to apply to the `<svelte:window>`
 	handleShortcutKeydown = (e: KeyboardEvent) => {
-		if (e.key === SIDEBAR_KEYBOARD_SHORTCUT && (e.metaKey || e.ctrlKey)) {
+		// While someone types, the same keys mean bold.
+		const typing =
+			e.target instanceof HTMLElement &&
+			(e.target.isContentEditable || e.target.matches('input, textarea'));
+		if (e.key === SIDEBAR_KEYBOARD_SHORTCUT && (e.metaKey || e.ctrlKey) && !typing) {
 			e.preventDefault();
 			this.toggle();
 		}

@@ -17,19 +17,21 @@ export const INTERNAL_ITEM_FIELDS = [
 ] as const;
 
 /**
- * Fields no public page shows, by kind. The funding page shows the contact's email
- * and job pages show the location line, so those stay.
+ * Fields the editor says the public never sees, by kind. Event contacts come from
+ * the submitter. The funding page shows the contact's email, so that one stays.
  */
-const PRIVATE_FIELDS_BY_KIND: Record<string, readonly string[]> = {
+export const INTERNAL_FIELDS_BY_KIND: Record<string, readonly string[]> = {
 	events: ['contactEmail', 'contactName', 'contactPhone'],
 	funding: ['contactName', 'contactPhone'],
-	jobs: ['address', 'zip']
+	jobs: ['department', 'address', 'zip'],
+	redpages: ['tribalAffiliations', 'ownershipIdentity'],
+	toolbox: ['categories']
 };
 
 export function toPublicItem<T extends object>(item: T): T {
 	const copy = { ...item } as Record<string, unknown>;
 	for (const key of INTERNAL_ITEM_FIELDS) delete copy[key];
-	for (const key of PRIVATE_FIELDS_BY_KIND[String(copy.coil)] ?? []) delete copy[key];
+	for (const key of INTERNAL_FIELDS_BY_KIND[String(copy.coil)] ?? []) delete copy[key];
 	return copy as T;
 }
 

@@ -119,7 +119,6 @@ async function submitReset(token: string, newPassword: string, confirmPassword =
 describe('better-auth flows', () => {
 	beforeAll(async () => {
 		server = await startDevServer(4179, {
-			MEILISEARCH_HOST: 'http://127.0.0.1:65534',
 			GOOGLE_CLIENT_ID: 'test-google-client-id.apps.googleusercontent.com',
 			GOOGLE_CLIENT_SECRET: 'test-google-client-secret'
 		});
@@ -142,7 +141,17 @@ describe('better-auth flows', () => {
 		expect(count).toBe(0);
 	});
 
-	it('signs in with email and password and exposes the session', async () => {
+	it('starts Google registration with the local callback', async () => {
+		const result = await postForm('/auth/register?/signUpWithGoogle', {});
+		expect(result.status).toBe(302);
+		const destination = new URL(result.headers.get('location') ?? '');
+		expect(destination.origin).toBe('https://accounts.google.com');
+		expect(destination.searchParams.get('redirect_uri')).toBe(
+			`${server.baseUrl}/api/auth/callback/google`
+		);
+	});
+
+	it('signs in with email and password and can start linking Google', async () => {
 		const user = await createCredentialUser('contributor');
 		const { response, cookie } = await signIn(user.email, user.password);
 
@@ -154,6 +163,13 @@ describe('better-auth flows', () => {
 		expect(session?.user.id).toBe(user.id);
 		expect(session?.user.email).toBe(user.email);
 		expect(session?.user.role).toBe('contributor');
+		const link = await postForm('/account/settings?/linkGoogle', {}, cookie);
+		expect(link.status).toBe(302);
+		const destination = new URL(link.headers.get('location') ?? '');
+		expect(destination.origin).toBe('https://accounts.google.com');
+		expect(destination.searchParams.get('redirect_uri')).toBe(
+			`${server.baseUrl}/api/auth/callback/google`
+		);
 	});
 
 	it('revokes the session on sign-out', async () => {

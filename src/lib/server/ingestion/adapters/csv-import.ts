@@ -2,12 +2,14 @@ import { parse as parseCsv } from 'csv-parse/sync';
 import * as XLSX from 'xlsx';
 import { normalizeUrl } from '../dedupe';
 import { fetchText, inferDownloadUrlFromHtml, selectSourceUrl, splitTags } from '../shared';
+import { normalizeFunding } from './api-json';
 import type {
 	AdapterConfig,
 	ConfigValidationResult,
 	FetchResult,
 	IngestionAdapter,
 	NormalizeResult,
+	NormalizedFunding,
 	NormalizedRedPagesEntry,
 	ParseResult
 } from '../types';
@@ -17,13 +19,17 @@ type CsvImportConfig = AdapterConfig & {
 	field_map?: Record<string, string>;
 	skip_rows?: number;
 	sheet_name?: string;
+	/** Keeps rows whose semicolon-separated column holds one of the values, for every column named. */
+	row_filter?: Record<string, string[]>;
+	/** The same value for every row, by field name. */
+	fixed_fields?: Record<string, string>;
 	__sourceUrl?: string;
 };
 
 export const csvImportAdapter: IngestionAdapter = {
 	adapterType: 'csv_import',
 	displayName: 'CSV / XLSX Import',
-	supportedCoils: ['red_pages'],
+	supportedCoils: ['funding', 'red_pages'],
 
 	async fetch(source): Promise<FetchResult> {
 		const config = source.adapterConfig as CsvImportConfig;
@@ -47,6 +53,7 @@ export const csvImportAdapter: IngestionAdapter = {
 		}
 
 		return fetchText(url, {
+			binary: true,
 			accept:
 				'text/csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel, */*;q=0.8'
 		});
@@ -59,15 +66,27 @@ export const csvImportAdapter: IngestionAdapter = {
 				? parseWorkbook(rawContent, cfg.sheet_name)
 				: (parseCsv(rawContent, {
 						columns: true,
+						// Excel's "CSV UTF-8" starts with a byte-order mark.
+						bom: true,
 						skip_empty_lines: true,
 						from_line: Number(cfg.skip_rows ?? 0) + 1
 					}) as Array<Record<string, unknown>>);
 
-			const items = rows.map((row, index) => ({
-				fields: row,
-				sourceItemId: readString(row.id) ?? readString(row.OBJECTID) ?? `${index + 1}`,
-				sourceItemUrl: normalizeUrl(readString(row.website) ?? readString(row.url))
-			}));
+			const kept = rows.filter((row) =>
+				Object.entries(cfg.row_filter ?? {}).every(([column, wanted]) =>
+					splitList(row[column]).some((value) => wanted.includes(value))
+				)
+			);
+			const items = kept.map((row, index) => {
+				const mapped = (key: string) => readString(row[cfg.field_map?.[key] ?? key]);
+				const stableId = mapped('id') ?? readString(row.OBJECTID);
+				return {
+					fields: row,
+					sourceItemId: stableId ?? `${index + 1}`,
+					positionalId: !stableId,
+					sourceItemUrl: normalizeUrl(mapped('website') ?? mapped('url'))
+				};
+			});
 			return { success: true, items, totalFound: items.length, errors: [] };
 		} catch (error) {
 			return {
@@ -85,19 +104,38 @@ export const csvImportAdapter: IngestionAdapter = {
 		}
 	},
 
-	async normalize(items, _coil, config): Promise<NormalizeResult> {
+	async normalize(items, coil, config): Promise<NormalizeResult> {
 		const cfg = config as CsvImportConfig;
 		const fieldMap = cfg.field_map ?? {};
-		const records: NormalizedRedPagesEntry[] = [];
+		const records: Array<NormalizedFunding | NormalizedRedPagesEntry> = [];
 		const errors: NormalizeResult['errors'] = [];
 
 		items.forEach((item, index) => {
 			try {
 				const fields = item.fields;
+				if (coil === 'funding') {
+					const named = Object.fromEntries(
+						Object.entries(fieldMap).map(([field, column]) => [field, fields[column]])
+					);
+					records.push(
+						normalizeFunding({
+							...fields,
+							...named,
+							tags: splitList(named.tags ?? fields.tags),
+							...cfg.fixed_fields
+						})
+					);
+					return;
+				}
+				// Spreadsheets write "Name" or " city"; match columns whatever the case or spacing.
+				const loose = (key: string) => key.trim().toLowerCase();
+				const byLooseName = new Map(
+					Object.entries(fields).map(([key, value]) => [loose(key), value])
+				);
 				const get = (...keys: string[]) =>
 					keys
 						.map((key) => fieldMap[key] ?? key)
-						.map((key) => fields[key])
+						.map((key) => fields[key] ?? byLooseName.get(loose(key)))
 						.find((value) => value !== undefined && value !== null);
 
 				records.push({
@@ -163,7 +201,16 @@ function parseWorkbook(rawContent: string, sheetName?: string) {
 	>;
 }
 
+function splitList(value: unknown) {
+	return String(value ?? '')
+		.split(';')
+		.map((entry) => entry.trim())
+		.filter(Boolean);
+}
+
 function readString(value: unknown): string | null {
+	// Spreadsheets and JSON APIs give ids and zip codes as numbers.
+	if (typeof value === 'number' && Number.isFinite(value)) return String(value);
 	return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 

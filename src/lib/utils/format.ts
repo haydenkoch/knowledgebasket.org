@@ -1,18 +1,39 @@
+import { SITE_TIME_ZONE, zonedParts } from './deadline';
+const namedEntities: Record<string, string> = {
+	nbsp: ' ',
+	amp: '&',
+	lt: '<',
+	gt: '>',
+	quot: '"',
+	apos: "'"
+};
+
 /** Remove HTML tags AND decode common HTML entities for plain-text display (e.g. in list cards). */
+export function decodeHtmlEntities(text: string): string {
+	return text.replace(/&(\w+|#\d+|#x[\da-fA-F]+);/g, (entity: string, name: string) => {
+		if (!name.startsWith('#'))
+			return Object.hasOwn(namedEntities, name) ? namedEntities[name] : entity;
+		const code = Number(name.slice(1).replace(/^x/, '0x'));
+		return code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)
+			? '\uFFFD'
+			: String.fromCodePoint(code);
+	});
+}
+
 export function stripHtml(html: string): string {
 	if (!html) return '';
-	return html
-		.replace(/<[^>]+>/g, ' ')
-		.replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-		.replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-		.replace(/&nbsp;/g, ' ')
-		.replace(/&amp;/g, '&')
-		.replace(/&lt;/g, '<')
-		.replace(/&gt;/g, '>')
-		.replace(/&quot;/g, '"')
-		.replace(/&apos;/g, "'")
+	return decodeHtmlEntities(html.replace(/<[^>]+>/g, ' '))
 		.replace(/\s+/g, ' ')
 		.trim();
+}
+
+/**
+ * stripHtml for card excerpts. A removed tag leaves a space, so "Circle <b>1</b>, a" reads
+ * "Circle 1 , a"; this closes the gap before punctuation. Display only: imports and stored text
+ * keep using stripHtml unchanged.
+ */
+export function excerptText(html: string): string {
+	return stripHtml(html).replace(/ ([,;:.!?])(?= |$)/g, '$1');
 }
 
 /** Match item against search query (title, description, and extra text fields). */
@@ -59,6 +80,11 @@ export function getEventTypeTags(event: { type?: string; types?: string[] }): st
 		.filter(Boolean);
 }
 
+/** A listing's main choice followed by its other ones, each once. */
+export const mainFirst = (main?: string | null, others?: string[] | null): string[] => [
+	...new Set([main, ...(others ?? [])].filter((value): value is string => Boolean(value)))
+];
+
 /** Event matches a type group if it has any tag in the group's tags. */
 export function eventMatchesTypeGroup(
 	event: { type?: string; types?: string[] },
@@ -66,18 +92,6 @@ export function eventMatchesTypeGroup(
 ): boolean {
 	const tags = getEventTypeTags(event);
 	return tags.some((tag) => groupTags.includes(tag));
-}
-
-/** Count events per type group (for filter UI). Group label -> count. */
-export function eventTypeGroupCounts(
-	events: { type?: string; types?: string[] }[],
-	groups: readonly { label: string; tags: readonly string[] }[]
-): Record<string, number> {
-	const out: Record<string, number> = {};
-	for (const g of groups) {
-		out[g.label] = events.filter((e) => eventMatchesTypeGroup(e, g.tags)).length;
-	}
-	return out;
 }
 
 /** Count items per value for given field (for sidebar facet counts). */
@@ -92,7 +106,11 @@ export function facetCounts<T>(items: T[], field: keyof T): Record<string, numbe
 	return out;
 }
 
-/** Parse event start date (MM/DD/YYYY or ISO). Returns timestamp for sorting or null. */
+/**
+ * Parse event start date (MM/DD/YYYY or ISO). Returns timestamp for sorting or null.
+ * An instant is read on the site's Pacific clock and returned with those fields as local
+ * time, so the server and every browser show the hour the calendar shows.
+ */
 export function parseEventStart(startDate?: string): number | null {
 	if (!startDate?.trim()) return null;
 	const s = startDate.trim();
@@ -101,8 +119,38 @@ export function parseEventStart(startDate?: string): number | null {
 		const d = new Date(Number(mdy[3]), Number(mdy[1]) - 1, Number(mdy[2]));
 		return isNaN(d.getTime()) ? null : d.getTime();
 	}
-	const d = new Date(s);
-	return isNaN(d.getTime()) ? null : d.getTime();
+	// A date without a clock belongs to the same calendar day in every browser.
+	const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T00:00:00` : s);
+	if (isNaN(d.getTime())) return null;
+	if (!hasZone(s)) return d.getTime();
+	const p = zonedParts(d, SITE_TIME_ZONE);
+	return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second).getTime();
+}
+
+const hasZone = (value: string) => /T.*(Z|[+-]\d{2}:?\d{2})$/i.test(value);
+
+type Featurable = { featured?: boolean; featuredOrder?: number; startDate?: string };
+
+/** The Featured list in the order staff chose, then other featured events, then the rest by date. */
+export function byFeatured(a: Featurable, b: Featurable): number {
+	const place = (event: Featurable) => event.featuredOrder ?? (event.featured ? 1e6 : 1e6 + 1);
+	const start = (event: Featurable) => parseEventStart(event.startDate) ?? Number.MAX_SAFE_INTEGER;
+	return place(a) - place(b) || start(a) - start(b);
+}
+
+/** Today's date on the site's Pacific clock, as local fields like parseEventStart. */
+export function siteNow(): Date {
+	return new Date(parseEventStart(new Date().toISOString())!);
+}
+
+/** This weekend, from today if it has already begun, to the end of Sunday. */
+export function weekendRange(now: Date): { start: number; end: number } {
+	const [year, month, day] = [now.getFullYear(), now.getMonth(), now.getDate()];
+	const toSunday = (7 - now.getDay()) % 7;
+	return {
+		start: new Date(year, month, day + Math.max(0, toSunday - 1)).getTime(),
+		end: new Date(year, month, day + toSunday, 23, 59, 59, 999).getTime()
+	};
 }
 
 function isSameCalendarDay(start: Date, end: Date): boolean {
@@ -126,20 +174,27 @@ function formatClock(date: Date): string {
 	return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
 }
 
-/** Format event date for list/card: "Jun 8" or "Jun 8 – 12". */
-export function formatEventDateShort(startDate?: string, endDate?: string): string {
+/** Format event date for list/card: "Jun 8" or "Jun 8 – 12", if asked with a year that is not this one. */
+export function formatEventDateShort(
+	startDate?: string,
+	endDate?: string,
+	withYear = false
+): string {
 	const start = startDate?.trim() ? new Date(parseEventStart(startDate)!) : null;
 	if (!start || isNaN(start.getTime())) return 'Date TBA';
 	const opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
 	const startStr = start.toLocaleDateString('en-US', opts);
-	if (!endDate?.trim()) return startStr;
+	const year = (date: Date) =>
+		withYear && date.getFullYear() !== new Date().getFullYear() ? `, ${date.getFullYear()}` : '';
+	if (!endDate?.trim()) return startStr + year(start);
 	const end = new Date(parseEventStart(endDate)!);
-	if (isNaN(end.getTime()) || isSameCalendarDay(start, end)) return startStr;
-	const sameMonth =
-		start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear();
-	return sameMonth
-		? `${startStr} – ${end.getDate()}`
-		: `${startStr} – ${end.toLocaleDateString('en-US', opts)}`;
+	if (isNaN(end.getTime()) || isSameCalendarDay(start, end)) return startStr + year(start);
+	const sameYear = start.getFullYear() === end.getFullYear();
+	if (withYear && !sameYear)
+		return `${startStr}, ${start.getFullYear()} – ${end.toLocaleDateString('en-US', opts)}, ${end.getFullYear()}`;
+	return sameYear && start.getMonth() === end.getMonth()
+		? `${startStr} – ${end.getDate()}${year(end)}`
+		: `${startStr} – ${end.toLocaleDateString('en-US', opts)}${year(end)}`;
 }
 
 /** Format for detail page: "Saturday, June 8, 2025" or "Jun 8 – Jun 12, 2025". */
@@ -162,13 +217,6 @@ export function formatEventDateRange(startDate?: string, endDate?: string): stri
 	return `${startD.toLocaleDateString('en-US', shortOpts)} – ${endD.toLocaleDateString('en-US', shortOpts)}`;
 }
 
-/** Return calendar day (1–31) for event start, or null. */
-export function eventDayOfMonth(startDate?: string): number | null {
-	const t = parseEventStart(startDate);
-	if (t == null) return null;
-	return new Date(t).getDate();
-}
-
 /** Return { year, month (0–11), day } for event start, or null. */
 export function eventCalendarParts(
 	startDate?: string
@@ -186,46 +234,6 @@ export function eventDateForCalendarUrl(startDate?: string): string | null {
 	const m = String(p.month + 1).padStart(2, '0');
 	const d = String(p.day).padStart(2, '0');
 	return `${p.year}-${m}-${d}`;
-}
-
-/** True if event spans more than one calendar day. */
-export function isMultiDayEvent(startDate?: string, endDate?: string): boolean {
-	const startTs = parseEventStart(startDate);
-	if (startTs == null) return false;
-	const endTs = endDate?.trim() ? parseEventStart(endDate) : null;
-	if (endTs == null || endTs <= startTs) return false;
-	const startDay = new Date(startTs);
-	startDay.setHours(0, 0, 0, 0);
-	const endDay = new Date(endTs);
-	endDay.setHours(0, 0, 0, 0);
-	return endDay.getTime() > startDay.getTime();
-}
-
-/** All calendar days an event spans (start through end inclusive). Single day if no end or invalid end. */
-export function eventCalendarDaysSpanned(
-	startDate?: string,
-	endDate?: string
-): { year: number; month: number; day: number }[] {
-	const startTs = parseEventStart(startDate);
-	if (startTs == null) return [];
-	const start = new Date(startTs);
-	let endTs = endDate?.trim() ? parseEventStart(endDate) : null;
-	if (endTs == null || endTs < startTs) endTs = startTs;
-	const end = new Date(endTs);
-	const out: { year: number; month: number; day: number }[] = [];
-	const cur = new Date(start);
-	cur.setHours(0, 0, 0, 0);
-	const endDay = new Date(end);
-	endDay.setHours(0, 0, 0, 0);
-	while (cur.getTime() <= endDay.getTime()) {
-		out.push({
-			year: cur.getFullYear(),
-			month: cur.getMonth(),
-			day: cur.getDate()
-		});
-		cur.setDate(cur.getDate() + 1);
-	}
-	return out;
 }
 
 /** Format time for event start (e.g. "2:00 PM") when date has time component; otherwise null. */
@@ -255,12 +263,24 @@ export function formatEventTimeRange(startDate?: string, endDate?: string): stri
 	return startLabel === endLabel ? startLabel : `${startLabel} – ${endLabel}`;
 }
 
-/** Format date for Google Calendar URL: YYYYMMDDTHHmmssZ (UTC). */
-function toGoogleDate(ts: number): string {
-	return new Date(ts)
-		.toISOString()
-		.replace(/[-:]/g, '')
-		.replace(/\.\d{3}/, '');
+/** Format for a Google Calendar URL: YYYYMMDDTHHmmssZ (UTC), or YYYYMMDD for a day with no clock. */
+function toGoogleDate(value: string, extraDays = 0): string | null {
+	const s = value.trim();
+	if (hasZone(s) && !isNaN(Date.parse(s)))
+		return new Date(s)
+			.toISOString()
+			.replace(/[-:]/g, '')
+			.replace(/\.\d{3}/, '');
+	const ts = parseEventStart(s);
+	if (ts == null) return null;
+	const d = new Date(ts);
+	d.setDate(d.getDate() + extraDays);
+	const day = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+	if (!hasExplicitTime(d)) return day;
+	const clock = [d.getHours(), d.getMinutes(), d.getSeconds()]
+		.map((n) => String(n).padStart(2, '0'))
+		.join('');
+	return `${day}T${clock}`;
 }
 
 /** Build Google Calendar "Add to calendar" URL for an event, or null if no start date. */
@@ -272,15 +292,68 @@ export function eventGoogleCalendarUrl(event: {
 	location?: string;
 }): string | null {
 	const start = parseEventStart(event.startDate);
-	if (start == null) return null;
+	if (start == null || !event.startDate) return null;
 	const end = event.endDate?.trim() ? parseEventStart(event.endDate) : null;
-	const endTs = end != null && end > start ? end : start;
+	const last = end != null && end > start && event.endDate ? event.endDate : event.startDate;
+	const from = toGoogleDate(event.startDate);
+	// Google reads a day with no clock as all-day, ending the morning after the last day.
+	const to = toGoogleDate(last, from?.includes('T') ? 0 : 1);
+	if (!from || !to) return null;
 	const params = new URLSearchParams({
 		action: 'TEMPLATE',
 		text: (event.title ?? 'Event').slice(0, 200),
-		dates: `${toGoogleDate(start)}/${toGoogleDate(endTs)}`,
+		dates: `${from}/${to}`,
 		details: stripHtml(String(event.description ?? '')).slice(0, 500),
 		location: (event.location ?? '').slice(0, 200)
 	});
 	return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+/** An amount or a range in words, such as $52,000 to $68,000. */
+export function money(min?: number | null, max?: number | null) {
+	const usd = (amount: number) =>
+		amount.toLocaleString('en-US', {
+			style: 'currency',
+			currency: 'USD',
+			trailingZeroDisplay: 'stripIfInteger'
+		});
+	// Sources send 0 for "not given".
+	min ||= null;
+	max ||= null;
+	if (min != null && max != null && min !== max) return `${usd(min)} to ${usd(max)}`;
+	if (min != null) return max == null ? `From ${usd(min)}` : usd(min);
+	return max != null ? `Up to ${usd(max)}` : undefined;
+}
+
+const PAY_UNITS: Record<string, string> = {
+	hourly: 'an hour',
+	hour: 'an hour',
+	daily: 'a day',
+	day: 'a day',
+	weekly: 'a week',
+	week: 'a week',
+	monthly: 'a month',
+	month: 'a month',
+	annual: 'a year',
+	annually: 'a year',
+	yearly: 'a year',
+	year: 'a year',
+	salary: 'a year'
+};
+
+/** A job's pay as visitors read it: the words given, or else the amounts with what they are paid as. */
+export function jobPay(job: {
+	compensationDescription?: string | null;
+	compensationMin?: number | null;
+	compensationMax?: number | null;
+	compensationType?: string | null;
+}): string | null {
+	const words = job.compensationDescription?.trim();
+	if (words) return words;
+	const amount = money(job.compensationMin, job.compensationMax);
+	if (!amount) return null;
+	const type = job.compensationType?.trim();
+	if (!type) return amount;
+	const unit = PAY_UNITS[type.toLowerCase()];
+	return unit ? `${amount} ${unit}` : `${amount} (${type})`;
 }

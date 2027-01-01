@@ -1,12 +1,12 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import LogoBadge from '$lib/components/molecules/LogoBadge.svelte';
-	import type { JobItem } from '$lib/data/kb';
+	import type { ListingCard } from '$lib/server/listing-cards';
 	import { formatDisplayValue } from '$lib/utils/display.js';
-	import Star from '@lucide/svelte/icons/star';
+	import { deadlineDaysLeft } from '$lib/utils/deadline';
+	import { jobPay } from '$lib/utils/format';
 
-	let { job, index = 0 }: { job: JobItem; index?: number } = $props();
-
-	const href = $derived(`/jobs/${job.slug ?? job.id}`);
+	let { job }: { job: ListingCard<'jobs'> } = $props();
 
 	function initials(s: string): string {
 		if (!s?.trim()) return '?';
@@ -20,21 +20,24 @@
 	}
 
 	function deadlinePill(deadline?: string): { label: string; kind: 'urgent' | 'ok' | 'rolling' } {
-		if (!deadline?.trim()) return { label: 'Open until filled', kind: 'rolling' };
+		if (!deadline?.trim())
+			return job.openUntilFilled
+				? { label: 'Open until filled', kind: 'rolling' }
+				: { label: 'No deadline listed', kind: 'ok' };
 		const lower = deadline.toLowerCase();
 		if (lower.includes('rolling') || lower.includes('open until'))
 			return { label: 'Open until filled', kind: 'rolling' };
-		const inDays = (d: Date) => Math.ceil((d.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
 		const parsed = new Date(deadline);
 		if (isNaN(parsed.getTime()))
 			return { label: formatDisplayValue(deadline, { key: 'applicationDeadline' }), kind: 'ok' };
-		const days = inDays(parsed);
+		const days = deadlineDaysLeft(parsed);
+		if (days == null) return { label: 'Closed', kind: 'urgent' };
 		const shortDate = formatDisplayValue(deadline, {
 			key: 'applicationDeadline',
 			dateOptions: { month: 'short', day: 'numeric' }
 		});
 		const fullDate = formatDisplayValue(deadline, { key: 'applicationDeadline' });
-		const label = days <= 7 ? `Closes ${shortDate}` : fullDate;
+		const label = days <= 7 ? `Closes ${shortDate}` : 'Closes ' + fullDate;
 		return { label, kind: days <= 7 ? 'urgent' : 'ok' };
 	}
 
@@ -51,6 +54,7 @@
 	const seniorityLabel = $derived(
 		job.seniority ? formatDisplayValue(job.seniority, { key: 'seniority' }) : null
 	);
+	const compensationLabel = $derived(jobPay(job));
 
 	function normalizeForComparison(value: string): string {
 		return value
@@ -89,6 +93,8 @@
 			details.push({ label: 'Work setup', value: workArrangementLabel });
 		}
 
+		if (jobTypeLabel) details.push({ label: 'Job type', value: jobTypeLabel });
+		if (sectorLabel) details.push({ label: 'Sector', value: sectorLabel });
 		if (seniorityLabel) details.push({ label: 'Level', value: seniorityLabel });
 
 		return details;
@@ -98,9 +104,8 @@
 </script>
 
 <a
-	{href}
-	class="flex items-start gap-4 rounded-lg border border-[var(--rule)] bg-white p-4 text-inherit no-underline transition-[box-shadow,transform] duration-150 hover:translate-x-[3px] hover:no-underline hover:shadow-[var(--shh)]"
-	style="animation-delay: {index * 30}ms"
+	href={resolve('/jobs/[slug]', { slug: job.slug ?? job.id })}
+	class="kb-listing grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 p-4 sm:p-5 lg:grid-cols-[auto_minmax(0,1fr)_auto]"
 >
 	<LogoBadge
 		src={job.imageUrl ?? null}
@@ -109,53 +114,32 @@
 		size="card"
 		containerClass="flex-none"
 	/>
-	<div class="flex min-w-0 flex-1 flex-col gap-1">
-		{#if job.indigenousPriority}
-			<span class="text-[11px] font-bold tracking-[0.06em] text-[var(--teal)] uppercase"
-				><Star class="inline h-3 w-3 fill-current" /> Indigenous Hires Prioritized</span
-			>
-		{/if}
-		<h3 class="font-serif text-base leading-[1.3] font-semibold text-[var(--dark)]">{job.title}</h3>
+	<div class="min-w-0">
+		<h3 class="kb-listing__title">{job.title}</h3>
 		{#if job.employerName}
-			<p class="text-sm text-[var(--muted-foreground)]">{job.employerName}</p>
+			<p class="kb-listing__meta mt-1">{job.employerName}</p>
 		{/if}
-		{#if sectorLabel || jobTypeLabel}
-			<div class="mb-1 flex flex-wrap gap-1">
-				{#if sectorLabel}
-					<span
-						class="rounded bg-[var(--muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--muted-foreground)]"
-						>{sectorLabel}</span
-					>
-				{/if}
-				{#if jobTypeLabel}
-					<span
-						class="rounded bg-[var(--muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--muted-foreground)]"
-						>{jobTypeLabel}</span
-					>
-				{/if}
-			</div>
+		{#if compensationLabel}
+			<p class="mt-2 text-sm leading-snug font-semibold text-[var(--forest)]">
+				{compensationLabel}
+			</p>
 		{/if}
 		{#if metaDetails.length > 0}
-			<div
-				class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[var(--muted-foreground)]"
-			>
-				{#each metaDetails as detail, detailIndex (`${detail.label}-${detail.value}`)}
-					<span class="inline-flex items-baseline gap-1.5">
-						{#if detailIndex > 0}
-							<span aria-hidden="true" class="text-[var(--line)]">•</span>
-						{/if}
-						<span class="font-semibold text-[var(--dark)]">{detail.label}:</span>
-						<span>{detail.value}</span>
-					</span>
+			<div class="kb-listing__facts mt-1.5">
+				{#each metaDetails as detail (`${detail.label}-${detail.value}`)}
+					<span><span class="sr-only">{detail.label}: </span>{detail.value}</span>
 				{/each}
 			</div>
 		{/if}
+		{#if job.indigenousPriority}
+			<p class="mt-1.5 text-sm text-[var(--foreground)]">Indigenous hires prioritized</p>
+		{/if}
 	</div>
-	<div class="flex flex-none flex-col items-end gap-2">
-		<span
-			class="rounded-full px-2 py-0.5 text-[11px] font-semibold {pill.kind === 'urgent'
-				? 'bg-red-100 text-red-700'
-				: 'bg-[var(--muted)] text-[var(--muted-foreground)]'}">{pill.label}</span
-		>
-	</div>
+	<p
+		class="col-start-2 text-sm lg:col-start-3 lg:text-right {pill.kind === 'urgent'
+			? 'font-semibold text-[var(--color-ember-800)]'
+			: 'text-[var(--muted-foreground)]'}"
+	>
+		{pill.label}
+	</p>
 </a>

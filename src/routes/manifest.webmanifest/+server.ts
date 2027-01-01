@@ -1,4 +1,4 @@
-import { getSetting, BRAND_FAVICON_KEY, BRAND_LOGO_KEY } from '$lib/server/settings';
+import { getBrandImages } from '$lib/server/settings';
 import {
 	buildPublicAssetUrl,
 	DEFAULT_LOGO_OBJECT_KEY,
@@ -27,10 +27,7 @@ export async function GET({ url }: { url: URL }) {
 	}
 
 	try {
-		const [faviconUrl, logoUrl] = await Promise.all([
-			getSetting(BRAND_FAVICON_KEY),
-			getSetting(BRAND_LOGO_KEY)
-		]);
+		const { faviconUrl, logoUrl } = await getBrandImages();
 		iconUrl =
 			normalizeManifestIconUrl(faviconUrl, origin) ??
 			normalizeManifestIconUrl(logoUrl, origin) ??

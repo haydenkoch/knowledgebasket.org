@@ -1,3 +1,5 @@
+import { SITE_TIME_ZONE } from './deadline';
+
 const DEFAULT_DATE_OPTIONS = {
 	month: 'short',
 	day: 'numeric',
@@ -87,6 +89,10 @@ export const eligibilityTypeLabels: Record<string, string> = {
 	community_organization: 'Community organization'
 };
 
+/** The stored value for an applicant's shown name; any other words stay as typed. */
+export const eligibilityTypeValue = (text: string | null) =>
+	Object.keys(eligibilityTypeLabels).find((key) => eligibilityTypeLabels[key] === text) ?? text;
+
 export const sectorLabels: Record<string, string> = {
 	government: 'Government / Tribal',
 	environmental: 'Environmental / Conservation',
@@ -145,7 +151,9 @@ function isValidDate(date: Date): boolean {
 }
 
 function formatWithOptions(date: Date, options: Intl.DateTimeFormatOptions): string {
-	return new Intl.DateTimeFormat('en-US', options).format(date);
+	// The site's day is Pacific. The server runs in UTC and visitors anywhere,
+	// so the runtime's own zone would print a late-evening deadline a day off.
+	return new Intl.DateTimeFormat('en-US', { timeZone: SITE_TIME_ZONE, ...options }).format(date);
 }
 
 function formatCalendarDateParts(
@@ -213,7 +221,10 @@ export function formatDisplayDate(
 	}
 
 	const parsed = value instanceof Date ? value : new Date(value);
-	return isValidDate(parsed) ? formatWithOptions(parsed, options) : fallback;
+	if (!isValidDate(parsed)) return fallback;
+	// A day stored with no time is UTC midnight; keep it a calendar day.
+	const dateOnly = parseDateOnlyParts(parsed.toISOString());
+	return dateOnly ? formatCalendarDateParts(dateOnly, options) : formatWithOptions(parsed, options);
 }
 
 export function formatDisplayDateTime(
@@ -225,7 +236,8 @@ export function formatDisplayDateTime(
 		const dateOnly = parseDateOnlyParts(value.trim());
 		if (dateOnly) return formatCalendarDateParts(dateOnly, DEFAULT_DATE_OPTIONS);
 	}
-	return formatDisplayDate(value, options, fallback);
+	// A clock time is shown on the site's Pacific clock, on the server and in every browser.
+	return formatDisplayDate(value, { timeZone: SITE_TIME_ZONE, ...options }, fallback);
 }
 
 export function isUrlLike(value: unknown): boolean {

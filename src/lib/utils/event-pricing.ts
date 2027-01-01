@@ -30,8 +30,7 @@ export type EventPricingSummary = {
 const currencyFormatter = new Intl.NumberFormat('en-US', {
 	style: 'currency',
 	currency: 'USD',
-	maximumFractionDigits: 2,
-	minimumFractionDigits: 0
+	trailingZeroDisplay: 'stripIfInteger'
 });
 
 const genericCostLabels = new Set([
@@ -62,6 +61,26 @@ function isFiniteNumber(value: unknown): value is number {
 
 function formatUsd(value: number): string {
 	return currencyFormatter.format(value);
+}
+
+/** Ticket prices as pages can show them, or null when the value is anything else. */
+export function readPricingTiers(value: unknown): PricingTier[] | null {
+	if (!Array.isArray(value)) return null;
+	const tiers: PricingTier[] = [];
+	for (const tier of value) {
+		if (!tier || typeof tier !== 'object') return null;
+		const { label, price } = tier;
+		const number =
+			typeof price === 'string' &&
+			/^\$?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(price.trim())
+				? Number(price.replace(/[$,]/g, ''))
+				: price;
+		if (label != null && typeof label !== 'string') return null;
+		if (number != null && !isFiniteNumber(number)) return null;
+		if (label == null && number == null) return null;
+		tiers.push(number === price ? tier : { ...tier, price: number });
+	}
+	return tiers;
 }
 
 function sortPricingTiers(tiers?: PricingTier[]): PricingTier[] {
@@ -123,6 +142,8 @@ function getPriceRangeLabel(minPrice: number | null, maxPrice: number | null): s
 
 function isFreeEvent(costText: string, minPrice: number | null): boolean {
 	if (minPrice === 0) return true;
+	// A stated price outranks the word: "$20, members free" is not a free event.
+	if (minPrice != null && minPrice > 0) return false;
 	if (
 		costText.includes('free') ||
 		costText.includes('complimentary') ||
@@ -240,13 +261,21 @@ export function getEventPricingSummary(
 		badgeTone = 'variable';
 	}
 
+	const summaryLabel = isFree && !maxPrice ? 'Free' : (rangeLabel ?? badgeLabel ?? costText);
+	// "$45 – $180" says nothing that the "$45-$180" summary has not already said.
+	const comparable = (value: string | null) => value?.replace(/\s+/g, '').replace(/[–—]/g, '-');
 	const detailNote =
-		costText && !isGenericCostText(costText) && costText !== badgeLabel ? costText : null;
+		costText &&
+		!isGenericCostText(costText) &&
+		costText !== badgeLabel &&
+		comparable(costText) !== comparable(summaryLabel)
+			? costText
+			: null;
 
 	return {
 		badgeLabel,
 		badgeTone,
-		summaryLabel: rangeLabel ?? badgeLabel ?? costText,
+		summaryLabel,
 		detailNote,
 		filterBucket,
 		minPrice,

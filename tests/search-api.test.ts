@@ -5,17 +5,14 @@ let server: Awaited<ReturnType<typeof startDevServer>>;
 
 describe('search API contract', () => {
 	beforeAll(async () => {
-		server = await startDevServer(4174, {
-			MEILISEARCH_HOST: 'http://127.0.0.1:65535',
-			MEILISEARCH_API_KEY: ''
-		});
+		server = await startDevServer(4174);
 	});
 
 	afterAll(async () => {
 		await server?.stop();
 	});
 
-	it('reports readiness and fallback details when Meilisearch is configured but unavailable', async () => {
+	it('serves full search results directly from PostgreSQL', async () => {
 		const response = await fetch(`${server.baseUrl}/api/search?q=tribal`);
 		expect(response.status).toBe(200);
 
@@ -30,14 +27,14 @@ describe('search API contract', () => {
 		};
 
 		expect(payload.query).toBe('tribal');
-		expect(payload.readiness.state).toBe('offline');
-		expect(payload.readiness.detail).toBe('host-unavailable');
+		expect(payload.readiness.state).toBe('ready');
+		expect(payload.readiness.detail).toBe('ready');
 		expect(payload.resultSource).toBe('database');
-		expect(payload.experience.degraded).toBe(true);
-		expect(payload.experience.degradedLabel).toContain('compatibility');
+		expect(payload.experience.degraded).toBe(false);
+		expect(payload.experience.degradedLabel).toBeUndefined();
 		expect(payload.request.surface).toBe('autocomplete');
 		expect(payload.request.scope).toBe('all');
-		expect(payload.fallbackReason).toBe('search-offline');
+		expect(payload.fallbackReason).toBeUndefined();
 		expect(Array.isArray(payload.groups)).toBe(true);
 	});
 	it('ignores admin-only scopes and the admin surface for signed-out callers', async () => {

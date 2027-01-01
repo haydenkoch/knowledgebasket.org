@@ -37,8 +37,6 @@ export const eventTypeTags = [
 	'Other'
 ] as const;
 
-export type EventTypeTag = (typeof eventTypeTags)[number];
-
 /** Groups for filter UI: selecting a group shows events with any of its tags. */
 export const eventTypeGroups = [
 	{
@@ -73,19 +71,6 @@ export const eventTypeGroups = [
 		tags: ['Trade Show', 'Marketplace']
 	},
 	{ id: 'other', label: 'Other', tags: ['Other'] }
-] as const;
-
-/** Legacy single-select options (for backward compat). */
-export const eventTypeOptions = [
-	{ value: '', label: 'Select type…' },
-	{ value: 'Art Exhibit / Performance', label: 'Art Exhibit / Performance' },
-	{ value: 'Community Meeting / Forum', label: 'Community Meeting / Forum' },
-	{ value: 'Conference / Summit / Symposium', label: 'Conference / Summit / Symposium' },
-	{ value: 'Festival / Celebration', label: 'Festival / Celebration' },
-	{ value: 'Film Screening / Festival', label: 'Film Screening / Festival' },
-	{ value: 'Powwow / Big Time', label: 'Powwow / Big Time' },
-	{ value: 'Trade Show / Marketplace', label: 'Trade Show / Marketplace' },
-	{ value: 'Other', label: 'Other' }
 ] as const;
 
 export const eventAudienceOptions = [
@@ -165,9 +150,9 @@ export const redPagesAreaOptions = geographyOptions.filter((r) => r.value !== 'N
 /** Job type */
 export const jobTypeOptions = [
 	{ value: '', label: 'Select…' },
-	{ value: 'full-time', label: 'Full-Time' },
-	{ value: 'part-time', label: 'Part-Time' },
-	{ value: 'contract', label: 'Contract / Temporary' },
+	{ value: 'full-time', label: 'Full-time' },
+	{ value: 'part-time', label: 'Part-time' },
+	{ value: 'contract', label: 'Contract' },
 	{ value: 'temporary', label: 'Temporary' },
 	{ value: 'fellowship', label: 'Fellowship' },
 	{ value: 'internship', label: 'Internship' },
@@ -246,12 +231,12 @@ export const toolboxCategoryOptions = [
 
 /** Suggested placeholders for organization names (from kb data / mockup) */
 export const placeholders = {
-	organization: 'Indigenous Futures Society',
+	organization: 'e.g. Indigenous Futures Society',
 	organizationShort: 'e.g. Tribal government, Native-led nonprofit',
 	location: 'e.g. Placerville, CA or Remote',
 	locationCityState: 'e.g. Placerville, CA',
 	venue: 'e.g. Shingle Springs Tribal Grounds',
-	applyUrl: 'https://…',
+	applyUrl: 'https://',
 	email: 'you@example.org',
 	phone: '(555) 123-4567'
 } as const;

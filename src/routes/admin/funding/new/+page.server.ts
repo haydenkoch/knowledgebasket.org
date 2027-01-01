@@ -1,8 +1,12 @@
+import { getAllOptions, listingChoices } from '$lib/server/taxonomy';
+import { storeCoverPicture, validateCoverPicture } from '$lib/server/editor-image';
 import type { Actions, PageServerLoad } from './$types';
+import { eligibilityTypeValue } from '$lib/utils/display';
 import { fail, redirect } from '@sveltejs/kit';
-import { requirePrivilegedApiUser } from '$lib/server/access-control';
+import { newListingState } from '$lib/server/publication';
+import { adminActions, adminLoad, requirePrivilegedApiUser } from '$lib/server/access-control';
 import { createFunding } from '$lib/server/funding';
-import { getAllOrganizations } from '$lib/server/organizations';
+import { getOrganizationChoices } from '$lib/server/organizations';
 import {
 	parseString,
 	nullableString,
@@ -10,52 +14,47 @@ import {
 	parseNumberValue,
 	parseList,
 	validateRequired,
+	detailsCanWait,
 	validateDateOrder,
 	validateNumberOrder,
 	validateHttpUrl
 } from '$lib/server/admin-content';
 
-export const load: PageServerLoad = async () => {
-	const organizations = await getAllOrganizations();
+export const load: PageServerLoad = adminLoad(async () => {
+	const [organizations, options] = await Promise.all([getOrganizationChoices(), getAllOptions()]);
 	return {
-		organizations: organizations.map((organization) => ({
-			id: organization.id,
-			name: organization.name
-		}))
+		choices: listingChoices('funding', options),
+		organizations
 	};
-};
+});
 
-export const actions: Actions = {
+export const actions: Actions = adminActions({
 	default: async ({ request, locals }) => {
 		const user = requirePrivilegedApiUser(locals);
 		const formData = await request.formData();
 		const title = parseString(formData, 'title');
 		const funderName = parseString(formData, 'funderName');
 		const issues: string[] = [];
-		validateRequired(issues, title, 'Title is required');
-		validateRequired(issues, funderName, 'Funder name is required');
+		validateRequired(issues, title, 'Add a title.');
+		if (!detailsCanWait(formData)) validateRequired(issues, funderName, 'Add the funder.');
 		validateDateOrder(
 			issues,
 			parseDateValue(formData, 'openDate'),
 			parseDateValue(formData, 'deadline'),
-			'Open date must be before the deadline.'
+			'The opening date is after the deadline.'
 		);
 		validateNumberOrder(
 			issues,
 			parseNumberValue(formData, 'amountMin'),
 			parseNumberValue(formData, 'amountMax'),
-			'Minimum amount cannot be greater than maximum amount.'
+			'The highest amount is below the lowest amount.'
 		);
 		validateHttpUrl(
 			issues,
 			nullableString(formData, 'applyUrl'),
-			'Apply URL must be a valid http or https URL.'
+			'Check the application link. It should start with https://'
 		);
-		validateHttpUrl(
-			issues,
-			nullableString(formData, 'imageUrl'),
-			'Image URL must be a valid http or https URL.'
-		);
+		validateCoverPicture(issues, formData);
 		const imageUrlsRaw = (formData.get('imageUrls') as string) ?? '';
 		const imageUrls = imageUrlsRaw
 			? imageUrlsRaw
@@ -64,15 +63,19 @@ export const actions: Actions = {
 					.filter(Boolean)
 			: [];
 		if (issues.length > 0) return fail(400, { error: issues[0], issues });
+		const state = newListingState('funding', formData, user.id);
+		if (state.issue) return fail(400, { error: state.issue });
+		const pictureProblem = await storeCoverPicture(formData, 'funding');
+		if (pictureProblem) return fail(400, { error: pictureProblem });
 
 		const funding = await createFunding({
 			title,
 			description: nullableString(formData, 'description'),
-			funderName,
+			funderName: funderName || null,
 			organizationId: nullableString(formData, 'organizationId'),
 			fundingType: nullableString(formData, 'fundingType'),
 			fundingTypes: parseList(formData, 'fundingTypes'),
-			eligibilityType: nullableString(formData, 'eligibilityType'),
+			eligibilityType: eligibilityTypeValue(nullableString(formData, 'eligibilityType')),
 			eligibilityTypes: parseList(formData, 'eligibilityTypes'),
 			focusAreas: parseList(formData, 'focusAreas'),
 			tags: parseList(formData, 'tags'),
@@ -98,16 +101,14 @@ export const actions: Actions = {
 			contactPhone: nullableString(formData, 'contactPhone'),
 			imageUrl: nullableString(formData, 'imageUrl'),
 			imageUrls: imageUrls.length > 0 ? imageUrls : null,
-			status: 'draft',
+			...state.fields,
 			source: 'admin',
 			featured: formData.has('featured'),
 			unlisted: formData.has('unlisted'),
-			publishedAt: null,
 			adminNotes: nullableString(formData, 'adminNotes'),
-			submittedById: user.id,
-			reviewedById: null
+			submittedById: user.id
 		});
 
 		throw redirect(303, `/admin/funding/${funding.id}`);
 	}
-};
+});

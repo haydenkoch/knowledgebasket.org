@@ -1,120 +1,96 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
+	import { beforeNavigate } from '$app/navigation';
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { flip } from 'svelte/animate';
 	import { toast } from 'svelte-sonner';
-	import { dragHandleZone, dragHandle, type DndEvent } from 'svelte-dnd-action';
+	import { dragHandleZone, type DndEvent } from 'svelte-dnd-action';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import Eye from '@lucide/svelte/icons/eye';
+	import Plus from '@lucide/svelte/icons/plus';
+	import { shortDate } from '$lib/admin/labels';
+	import SaveProblem from '$lib/components/organisms/admin/SaveProblem.svelte';
 	import AdminPageHeader from '$lib/components/organisms/admin/AdminPageHeader.svelte';
-	import { Button } from '$lib/components/ui/button/index.js';
+	import { keepFocus, lostText } from '$lib/components/organisms/admin/editor-support';
 	import HomepageSectionRow from '$lib/components/organisms/admin/homepage/HomepageSectionRow.svelte';
 	import {
+		SOURCE_LABELS,
+		allSections,
+		focusSection,
+		sectionName,
+		type SectionPreviews
+	} from '$lib/components/organisms/admin/homepage/homepage-support';
+	import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
+	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
+	import { Button, buttonVariants } from '$lib/components/ui/button/index.js';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
+	import {
+		SOURCE_SORT_OPTIONS,
 		createSection,
-		DEFAULT_HEADINGS,
-		HOMEPAGE_LAYOUT_LABELS,
-		resolveSectionLayoutPreset,
 		type HomepageSectionConfig,
 		type SectionSource
 	} from '$lib/data/homepage';
-	import {
-		BookOpen,
-		Briefcase,
-		Calendar,
-		Coins,
-		Columns2,
-		Eye,
-		EyeOff,
-		FileText,
-		GripVertical,
-		ImageIcon,
-		Plus,
-		RefreshCw,
-		Rocket,
-		Sparkles,
-		Wrench
-	} from '@lucide/svelte';
-	import type { PageData } from './$types';
+	import type { PageProps } from './$types';
 
-	let { data } = $props<{ data: PageData }>();
+	let { data }: PageProps = $props();
+	/** Menu items for small windows only. Hidden by CSS, one would stop the arrow keys. */
+	const narrow = new IsMobile(640);
 
-	/* ── Sections state ── */
+	let sections = $derived<HomepageSectionConfig[]>(data.draftConfig.sections);
+	let previews = $derived<SectionPreviews>(data.sectionPreviews);
+	let opened = $state<Record<string, boolean>>({});
+	/** What was open before a drag folded everything. */
+	let folded: Record<string, boolean> | undefined;
+	let saving = $state(false);
+	/** Pictures of listings picked since the page loaded. The saved homepage holds only the listing. */
+	let picked = $state<Record<string, string>>({});
+	let asking = $state<'publish' | 'discard' | ''>('');
 
-	let sections = $state<(HomepageSectionConfig & { id: string })[]>([]);
-	let sectionPreviews = $state<Record<string, { id: string; title: string; skipped: boolean }[]>>(
-		{}
-	);
-	let expandedSections = $state<Record<string, boolean>>({});
-	let loadingPreviews = $state<Record<string, boolean>>({});
+	const payload = $derived(JSON.stringify(sections));
+	const loaded = $derived(JSON.stringify(data.draftConfig.sections));
+	const unsaved = $derived(payload !== loaded);
+	const canPublish = $derived(!saving && sections.length > 0 && (data.hasChanges || unsaved));
 
-	$effect(() => {
-		sections = data.draftConfig.sections.map((section: HomepageSectionConfig) => ({
-			...section,
-			excludedIds: section.excludedIds ? [...section.excludedIds] : undefined,
-			items: section.items ? section.items.map((item) => ({ ...item })) : undefined
-		}));
-		sectionPreviews = Object.fromEntries(
-			Object.entries(data.sectionPreviews ?? {}).map(([id, items]) => [
-				id,
-				[...(items as (typeof sectionPreviews)[string])]
-			])
-		);
-		expandedSections = {};
-	});
-
-	const flipDurationMs = 200;
-
-	function handleSectionDndConsider(
-		e: CustomEvent<DndEvent<HomepageSectionConfig & { id: string }>>
-	) {
-		expandedSections = {};
-		sections = e.detail.items;
-	}
-
-	function handleSectionDndFinalize(
-		e: CustomEvent<DndEvent<HomepageSectionConfig & { id: string }>>
-	) {
-		sections = e.detail.items;
-	}
-
-	function updateSection(
-		id: string,
-		updater: (section: HomepageSectionConfig) => HomepageSectionConfig
-	) {
-		sections = sections.map((section) =>
-			section.id === id ? { ...updater(section), id: section.id } : section
-		);
-	}
-
+	let added: HomepageSectionConfig | undefined;
 	function addSection(source: SectionSource) {
-		const newSection = createSection(source);
-		sections = [...sections, newSection];
-		expandedSections = { ...expandedSections, [newSection.id]: true };
+		const section = createSection(source);
+		opened[section.id] = true;
+		sections = [...sections, section];
+		added = section;
+	}
+	function moveSection(from: number, to: number) {
+		const next = [...sections];
+		const [section] = next.splice(from, 1);
+		next.splice(to, 0, section);
+		sections = next;
+		toast.success(`${sectionName(section)} is now number ${to + 1}`);
+	}
+	function removeSection(index: number) {
+		const section = sections[index];
+		const next = sections[index + 1] ?? sections[index - 1];
+		sections = sections.filter((entry) => entry.id !== section.id);
+		focusSection(next);
+		toast(`${sectionName(section)} removed`, {
+			action: {
+				label: 'Undo',
+				onClick: () => {
+					if (sections.some((entry) => entry.id === section.id)) return;
+					const next = [...sections];
+					next.splice(index, 0, section);
+					sections = next;
+					focusSection(section);
+				}
+			}
+		});
 	}
 
-	function removeSection(id: string) {
-		sections = sections.filter((section) => section.id !== id);
-		const nextPreviews = { ...sectionPreviews };
-		delete nextPreviews[id];
-		sectionPreviews = nextPreviews;
-	}
-
-	function toggleExcluded(sectionId: string, itemId: string, skipped: boolean) {
-		updateSection(sectionId, (section) => ({
-			...section,
-			excludedIds: skipped
-				? [...new Set([...(section.excludedIds ?? []), itemId])]
-				: (section.excludedIds ?? []).filter((entry) => entry !== itemId)
-		}));
-		sectionPreviews = {
-			...sectionPreviews,
-			[sectionId]: (sectionPreviews[sectionId] ?? []).map((item) =>
-				item.id === itemId ? { ...item, skipped } : item
-			)
-		};
-	}
-
-	async function fetchPreview(section: HomepageSectionConfig) {
-		if (section.source === 'featured' || section.source === 'richtext') return;
-		loadingPreviews = { ...loadingPreviews, [section.id]: true };
+	/* Keep what each section shows in step with its settings. */
+	const settingsOf = (s: HomepageSectionConfig) =>
+		JSON.stringify([s.limit, s.sortBy, s.sortDir, s.futureOnly, s.searchQuery, s.excludedIds]);
+	let asked: Record<string, string> = {};
+	const timers: Record<string, ReturnType<typeof setTimeout>> = {};
+	async function refreshPreview(section: HomepageSectionConfig, settings: string) {
 		try {
 			const response = await fetch('/api/admin/homepage-preview', {
 				method: 'POST',
@@ -122,527 +98,292 @@
 				body: JSON.stringify(section)
 			});
 			if (!response.ok) throw new Error('Preview request failed');
-			const payload = (await response.json()) as {
-				items?: { id: string; title: string; skipped?: boolean }[];
-			};
-			sectionPreviews = {
-				...sectionPreviews,
-				[section.id]: (payload.items ?? []).map((item) => ({
-					...item,
-					skipped: item.skipped ?? false
-				}))
-			};
+			const { items } = (await response.json()) as { items: SectionPreviews[string] };
+			// A slower, older answer must not replace a newer one.
+			if (asked[section.id] === settings) previews = { ...previews, [section.id]: items };
 		} catch {
-			/* silent — preview is non-critical */
-		} finally {
-			loadingPreviews = { ...loadingPreviews, [section.id]: false };
+			toast.error('Could not update the list for this section. Your changes are still here.');
 		}
 	}
-
-	/* Auto-refresh previews when section settings change (debounced) */
-
-	function sectionFingerprint(s: HomepageSectionConfig): string {
-		return `${s.source}|${s.limit}|${s.sortBy}|${s.sortDir}|${s.futureOnly}|${s.searchQuery ?? ''}|${(s.excludedIds ?? []).join(',')}`;
-	}
-
-	let prevFingerprints = $state<Record<string, string>>({});
-	let previewTimers: Record<string, ReturnType<typeof setTimeout>> = {};
-
 	$effect(() => {
-		// Collect all sections including container children
-		const allSections: HomepageSectionConfig[] = [];
-		for (const section of sections) {
-			allSections.push(section);
-			if (section.source === 'container' && section.children) {
-				allSections.push(...section.children);
-			}
-		}
-		for (const section of allSections) {
-			const fp = sectionFingerprint(section);
-			const prev = prevFingerprints[section.id];
-			if (prev !== undefined && prev !== fp) {
-				clearTimeout(previewTimers[section.id]);
-				const s = section;
-				previewTimers[section.id] = setTimeout(() => fetchPreview(s), 350);
-			}
-			prevFingerprints[section.id] = fp;
+		for (const section of allSections(sections)) {
+			if (!SOURCE_SORT_OPTIONS[section.source].length) continue;
+			const settings = settingsOf(section);
+			const before = asked[section.id];
+			asked[section.id] = settings;
+			const known = untrack(() => previews[section.id]);
+			if (before === settings || (before === undefined && known)) continue;
+			clearTimeout(timers[section.id]);
+			timers[section.id] = setTimeout(() => void refreshPreview(section, settings), 300);
 		}
 	});
 
-	/* ── Derived counts ── */
+	/** What went wrong with the last save. */
+	let failed = $state('');
+	/** Someone else saved first, so editing again will not help. */
+	let conflict = $state(false);
+	$effect(() => {
+		void payload;
+		untrack(() => {
+			if (!conflict) failed = '';
+		});
+	});
 
-	const totalFeaturedItems = $derived(
-		sections
-			.filter((s) => s.source === 'featured')
-			.reduce((sum, s) => sum + (s.items?.length ?? 0), 0)
-	);
-
-	/* ── Source icon map for minimap ── */
-
-	const SOURCE_ICONS: Record<string, typeof Calendar> = {
-		events: Calendar,
-		funding: Coins,
-		jobs: Briefcase,
-		redpages: BookOpen,
-		toolbox: Wrench,
-		featured: Sparkles,
-		richtext: FileText,
-		container: Columns2,
-		image: ImageIcon
-	};
-
-	/* ── Add section options ── */
-
-	const sourceOptions: Array<{ value: SectionSource; label: string }> = [
-		{ value: 'featured', label: "Editor's Picks" },
-		{ value: 'richtext', label: 'Announcement' },
-		{ value: 'container', label: 'Container' },
-		{ value: 'image', label: 'Image' },
-		{ value: 'events', label: 'Events' },
-		{ value: 'funding', label: 'Funding' },
-		{ value: 'jobs', label: 'Jobs' },
-		{ value: 'redpages', label: 'Red Pages' },
-		{ value: 'toolbox', label: 'Toolbox' }
-	];
-
-	/* ── Form helpers ── */
-
-	function enhanceToast(message: string): SubmitFunction {
-		return () => {
+	const save =
+		(message: string): SubmitFunction =>
+		({ cancel }) => {
+			if (saving) return cancel();
+			const place = document.activeElement;
+			const publishing = asking === 'publish';
+			saving = true;
+			asking = '';
+			failed = '';
+			conflict = false;
 			return async ({ result, update }) => {
-				if (result.type === 'success') toast.success(message);
-				else if (result.type === 'failure')
-					toast.error((result.data as { error?: string })?.error ?? 'Action failed');
-				await update({ reset: false, invalidateAll: true });
+				try {
+					if (result.type === 'error') {
+						failed = lostText(result);
+						return;
+					}
+					if (result.type === 'failure') {
+						failed = String(result.data?.error ?? 'That did not work. Try again.');
+						conflict = result.status === 409;
+						return;
+					}
+					await update({ reset: false });
+					toast.success(message);
+					if (previewTab) previewTab.location.href = '/?preview=draft';
+					previewTab = null;
+				} finally {
+					saving = false;
+					void keepFocus(() =>
+						publishing
+							? document.getElementById('publish-homepage')
+							: place instanceof HTMLElement && place.isConnected
+								? place
+								: null
+					);
+					previewTab?.close();
+					previewTab = null;
+				}
 			};
 		};
+	/* The preview shows the saved draft, so save first. The tab opens in the click, or it is blocked. */
+	let draftForm: HTMLFormElement;
+	let previewTab: Window | null = null;
+	function previewDraft(event: MouseEvent) {
+		if (!unsaved) return;
+		event.preventDefault();
+		saveAndPreview();
+	}
+	function saveAndPreview() {
+		previewTab = window.open('', '_blank');
+		draftForm.requestSubmit();
 	}
 
-	function itemCount(s: HomepageSectionConfig): number {
-		if (s.source === 'featured') return s.items?.length ?? 0;
-		if (s.source === 'richtext') return s.content?.trim() ? 1 : 0;
-		if (s.source === 'container') return s.children?.length ?? 0;
-		if (s.source === 'image') return s.imageUrl ? 1 : 0;
-		return sectionPreviews[s.id]?.filter((p) => !p.skipped).length ?? s.limit;
-	}
-
-	function serializeSections(value: HomepageSectionConfig[]): string {
-		return JSON.stringify(value);
-	}
-
-	const hasUnsavedSectionEdits = $derived(
-		serializeSections(sections) !== serializeSections(data.draftConfig.sections)
-	);
-	const canPublish = $derived(data.hasChanges || hasUnsavedSectionEdits);
-
-	const headerActionButtonClass =
-		'border-[color:color-mix(in_srgb,var(--color-alpine-snow-100)_58%,transparent)] bg-[color:color-mix(in_srgb,var(--color-lakebed-50)_94%,transparent)] text-[var(--color-lakebed-950)] shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_24px_rgba(23,38,71,0.18)] hover:bg-white focus-visible:ring-white/45';
-	const headerPublishButtonClass =
-		'border border-[color:color-mix(in_srgb,var(--color-flicker-100)_85%,transparent)] bg-[var(--color-flicker-200)] text-[var(--color-lakebed-950)] shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_10px_26px_rgba(23,38,71,0.24)] hover:bg-[var(--color-flicker-100)] focus-visible:ring-[color:color-mix(in_srgb,var(--color-flicker-100)_72%,white)]';
+	beforeNavigate(({ cancel, willUnload }) => {
+		if (!willUnload && unsaved && !confirm('Leave without saving the homepage draft?')) cancel();
+	});
+	const standing = $derived.by(() => {
+		if (saving) return 'Saving…';
+		if (unsaved) return 'Unsaved changes';
+		if (data.hasChanges) return 'Draft saved, not published yet';
+		const published = data.publishMeta?.publishedAt;
+		return published ? `Published ${shortDate(published)}` : 'Published';
+	});
 </script>
 
-<div class="space-y-5">
-	<AdminPageHeader
-		eyebrow="Settings"
-		title="Homepage"
-		description="Arrange sections, curate featured picks, and publish."
-	>
+<svelte:head><title>Homepage | KB Admin</title></svelte:head>
+<svelte:window
+	onbeforeunload={(event) => {
+		if (unsaved) event.preventDefault();
+	}}
+/>
+
+<div class="max-w-4xl pb-8">
+	<AdminPageHeader sticky title="Homepage" {standing}>
 		{#snippet actions()}
-			<div class="flex flex-wrap gap-2">
-				<Button
-					href="/?preview=draft"
-					target="_blank"
-					rel="noreferrer"
-					variant="secondary"
-					size="sm"
-					class={headerActionButtonClass}
-				>
-					<Eye class="mr-1.5 h-3.5 w-3.5" />
-					Preview
-				</Button>
-				<form method="POST" action="?/resetDraft" use:enhance={enhanceToast('Draft reset to live')}>
-					<Button
-						type="submit"
-						variant="secondary"
-						size="sm"
-						disabled={!data.hasChanges && !hasUnsavedSectionEdits}
-						class={headerActionButtonClass}
-					>
-						<RefreshCw class="mr-1.5 h-3.5 w-3.5" />
-						Reset
-					</Button>
-				</form>
-				<form
-					method="POST"
-					action="?/publishDraft"
-					use:enhance={enhanceToast('Homepage published')}
-				>
-					<input type="hidden" name="sectionsPayload" value={JSON.stringify(sections)} />
-					<Button
-						type="submit"
-						variant="secondary"
-						size="sm"
-						disabled={!canPublish}
-						class={headerPublishButtonClass}
-					>
-						<Rocket class="mr-1.5 h-3.5 w-3.5" />
-						Publish
-					</Button>
-				</form>
-			</div>
-		{/snippet}
-		{#snippet meta()}
-			<span>{sections.length} sections</span>
-			<span>{totalFeaturedItems} featured items</span>
-			<span
-				>{hasUnsavedSectionEdits
-					? 'Unsaved edits'
-					: data.hasChanges
-						? 'Unpublished changes'
-						: 'In sync'}</span
+			<Button
+				href="/?preview=draft"
+				target="_blank"
+				rel="noreferrer"
+				size="sm"
+				variant="ghost"
+				class="max-sm:hidden"
+				disabled={saving || !sections.length}
+				onclick={previewDraft}><Eye class="size-4" />Preview</Button
 			>
-			{#if data.publishMeta?.publishedAt}
-				<span>Published {new Date(data.publishMeta.publishedAt).toLocaleDateString()}</span>
-			{/if}
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger
+					aria-label="More actions"
+					class={[
+						buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
+						!(data.hasChanges || unsaved) && 'sm:hidden'
+					]}><Ellipsis class="size-4" /></DropdownMenu.Trigger
+				>
+				<DropdownMenu.Content align="end" class="w-52">
+					{#if narrow.current}<DropdownMenu.Item
+							disabled={saving || !sections.length}
+							onSelect={() =>
+								unsaved ? saveAndPreview() : window.open('/?preview=draft', '_blank', 'noreferrer')}
+							>Preview</DropdownMenu.Item
+						>{/if}
+					<DropdownMenu.Item
+						disabled={saving || !(data.hasChanges || unsaved)}
+						onSelect={() => (asking = 'discard')}>Discard draft…</DropdownMenu.Item
+					>
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+			<Button
+				form="homepage-draft"
+				type="submit"
+				size="sm"
+				variant="outline"
+				aria-disabled={saving || !unsaved || !sections.length}
+				><span>Save<span class="max-sm:sr-only">&nbsp;draft</span></span></Button
+			>
+			<Button
+				id="publish-homepage"
+				type="button"
+				size="sm"
+				aria-disabled={!canPublish}
+				onclick={() => canPublish && (asking = 'publish')}>Publish…</Button
+			>
+		{/snippet}
+		{#snippet problem()}
+			<SaveProblem text={failed} href={conflict ? '/admin/settings/homepage' : undefined} />
 		{/snippet}
 	</AdminPageHeader>
 
-	<div class="flex gap-5">
-		<!-- ═══════════ Left: Section editor ═══════════ -->
-		<div class="min-w-0 flex-1 space-y-3">
-			<!-- Add section row -->
+	<!-- The header already leaves room under its line. -->
+	<div inert={saving} class="-mt-3">
+		{#if data.unavailablePicks.length}
+			<p class="my-3 rounded-md border p-3 text-sm" role="status">
+				<strong class="font-semibold"
+					>Visitors will not see {data.unavailablePicks.join(', ')}.</strong
+				>
+				Check the listing’s dates and visibility before publishing.
+			</p>
+		{/if}
+		<form
+			method="POST"
+			id="homepage-draft"
+			bind:this={draftForm}
+			action="?/saveSections"
+			use:enhance={(input) =>
+				unsaved && sections.length ? save('Homepage draft saved')(input) : input.cancel()}
+		>
+			<input type="hidden" name="sectionsPayload" value={payload} />
+			<input type="hidden" name="loadedSections" value={loaded} />
 			<div
-				class="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-[color:var(--rule)] px-3 py-2.5"
+				role="list"
+				aria-label="Homepage sections"
+				class="divide-y"
+				use:dragHandleZone={{
+					items: sections,
+					flipDurationMs: 200,
+					type: 'sections',
+					zoneTabIndex: -1,
+					dropTargetStyle: {}
+				}}
+				onconsider={(event: CustomEvent<DndEvent<HomepageSectionConfig>>) => {
+					sections = event.detail.items;
+					// Letting go with the keyboard ends here, without a finalize event.
+					if (event.detail.info.trigger === 'dragStopped') {
+						opened = folded ?? opened;
+						folded = undefined;
+						return;
+					}
+					folded ??= opened;
+					opened = {};
+				}}
+				onfinalize={(event: CustomEvent<DndEvent<HomepageSectionConfig>>) => {
+					sections = event.detail.items;
+					opened = folded ?? opened;
+					folded = undefined;
+				}}
 			>
-				<span class="mr-1 text-xs font-medium text-[var(--mid)]">Add:</span>
-				{#each sourceOptions as option}
-					<Button
-						type="button"
-						variant="ghost"
-						size="sm"
-						class="h-7 px-2 text-xs"
-						onclick={() => addSection(option.value)}
+				{#each sections as section, index (section.id)}
+					<div
+						role="listitem"
+						aria-label={sectionName(section)}
+						class="bg-white"
+						animate:flip={{ duration: 200 }}
 					>
-						<Plus class="mr-1 h-3 w-3" />
-						{option.label}
-					</Button>
+						<HomepageSectionRow
+							{section}
+							{previews}
+							pictures={{ ...picked, ...data.pickPictures }}
+							onpicture={(itemId, imageUrl) => (picked[itemId] = imageUrl)}
+							{opened}
+							position={index}
+							count={sections.length}
+							onupdate={(next) =>
+								(sections = sections.map((entry) => (entry.id === section.id ? next : entry)))}
+							onmove={(to) => moveSection(index, to)}
+							onremove={() => removeSection(index)}
+						/>
+					</div>
 				{/each}
 			</div>
-
-			<!-- DnD section list -->
-			<form
-				method="POST"
-				action="?/saveSections"
-				use:enhance={enhanceToast('Sections saved')}
-				class="space-y-1.5"
+		</form>
+		{#if !sections.length}
+			<p class="py-4 text-sm text-[var(--mid)]">
+				The homepage needs at least one section. Add the first one.
+			</p>
+		{/if}
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger class="{buttonVariants({ variant: 'outline', size: 'sm' })} mt-3"
+				><Plus class="size-4" />Add section</DropdownMenu.Trigger
 			>
-				<input type="hidden" name="sectionsPayload" value={JSON.stringify(sections)} />
-
-				<div
-					use:dragHandleZone={{
-						items: sections,
-						flipDurationMs,
-						type: 'sections',
-						dropTargetStyle: {}
-					}}
-					onconsider={handleSectionDndConsider}
-					onfinalize={handleSectionDndFinalize}
-					class="space-y-1.5"
-				>
-					{#each sections as section (section.id)}
-						<div animate:flip={{ duration: flipDurationMs }}>
-							<div class="flex items-start gap-1">
-								<div
-									use:dragHandle
-									aria-label="Drag to reorder {section.heading}"
-									class="mt-2.5 flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded text-[var(--mid)] hover:text-[var(--color-lakebed-700)] active:cursor-grabbing"
-								>
-									<GripVertical class="h-4 w-4" />
-								</div>
-								<div class="min-w-0 flex-1">
-									<HomepageSectionRow
-										{section}
-										expanded={expandedSections[section.id] ?? false}
-										sectionPreview={sectionPreviews[section.id] ?? []}
-										loadingPreview={loadingPreviews[section.id] ?? false}
-										onupdate={(updated) => updateSection(section.id, () => updated)}
-										onremove={() => removeSection(section.id)}
-										ontoggleexpand={() =>
-											(expandedSections = {
-												...expandedSections,
-												[section.id]: !(expandedSections[section.id] ?? false)
-											})}
-										ontoggleexcluded={(itemId, skipped) =>
-											toggleExcluded(section.id, itemId, skipped)}
-									/>
-								</div>
-							</div>
-						</div>
-					{/each}
-				</div>
-
-				{#if sections.length === 0}
-					<div
-						class="rounded-xl border border-dashed border-[color:var(--rule)] px-6 py-8 text-center text-sm text-[var(--mid)]"
+			<DropdownMenu.Content
+				align="start"
+				class="w-48"
+				onCloseAutoFocus={(event) => {
+					if (!added) return;
+					event.preventDefault();
+					focusSection(added);
+					added = undefined;
+				}}
+			>
+				{#each Object.entries(SOURCE_LABELS) as [source, label] (source)}
+					<DropdownMenu.Item onSelect={() => addSection(source as SectionSource)}
+						>{label}</DropdownMenu.Item
 					>
-						No sections yet. Add one above to get started.
-					</div>
-				{/if}
-
-				<div class="flex justify-end pt-2">
-					<Button type="submit" size="sm">Save sections</Button>
-				</div>
-			</form>
-		</div>
-
-		<!-- ═══════════ Right: Visual page preview ═══════════ -->
-		<div class="hidden w-72 shrink-0 xl:block">
-			<div class="sticky top-20">
-				<p class="mb-2 text-[10px] font-semibold tracking-[0.08em] text-[var(--mid)] uppercase">
-					Page preview
-				</p>
-
-				<!-- Page frame -->
-				<div
-					class="overflow-hidden rounded-xl border border-[color:var(--rule)] bg-[var(--color-alpine-snow-100)]/60 shadow-sm"
-				>
-					<!-- Hero block -->
-					<div class="bg-[var(--color-lakebed-900)] px-4 py-5">
-						<div class="mx-auto max-w-[200px] space-y-2">
-							<div class="h-1.5 w-12 rounded-full bg-white/20"></div>
-							<div class="h-2.5 w-3/4 rounded bg-white/30"></div>
-							<div class="h-1.5 w-full rounded-full bg-white/15"></div>
-							<!-- Search bar -->
-							<div class="mt-1 h-4 rounded-md border border-white/20 bg-white/10"></div>
-						</div>
-					</div>
-
-					<!-- Section blocks (visible only) -->
-					{#each sections.filter((s) => s.visible) as section, index (section.id)}
-						{@const layout = resolveSectionLayoutPreset(section)}
-						{@const count = itemCount(section)}
-						{@const isActive = expandedSections[section.id] ?? false}
-						{@const bg = index % 2 === 0 ? 'bg-[var(--color-alpine-snow-100)]/80' : 'bg-white'}
-						<button
-							type="button"
-							class="group/block relative w-full border-b border-[color:var(--rule)] px-4 py-3 text-left transition-all {bg} {isActive
-								? 'ring-2 ring-[var(--color-lakebed-400)] ring-inset'
-								: 'hover:bg-[var(--color-lakebed-50)]/40'}"
-							onclick={() =>
-								(expandedSections = {
-									...expandedSections,
-									[section.id]: !isActive
-								})}
-						>
-							<!-- Section heading wire -->
-							<div class="mb-2 flex items-center gap-1.5">
-								<div class="h-px w-3 bg-[var(--mid)]/40"></div>
-								<span
-									class="truncate text-[8px] font-bold tracking-[0.06em] text-[var(--mid)] uppercase"
-								>
-									{section.heading || DEFAULT_HEADINGS[section.source]}
-								</span>
-							</div>
-
-							<!-- Layout block representation -->
-							{#if section.source === 'richtext'}
-								<!-- Banner / text block -->
-								{#if layout === 'cards'}
-									<div class="rounded border border-[color:var(--rule)] bg-white p-2">
-										<div class="space-y-1">
-											<div class="h-1 w-3/4 rounded-full bg-[var(--mid)]/15"></div>
-											<div class="h-1 w-full rounded-full bg-[var(--mid)]/10"></div>
-											<div class="h-1 w-1/2 rounded-full bg-[var(--mid)]/10"></div>
-										</div>
-									</div>
-								{:else}
-									<div
-										class="rounded border border-[var(--color-elderberry-200)]/30 bg-[var(--color-elderberry-50)]/20 p-2"
-									>
-										<div class="space-y-1">
-											<div class="h-1 w-3/4 rounded-full bg-[var(--mid)]/15"></div>
-											<div class="h-1 w-full rounded-full bg-[var(--mid)]/10"></div>
-											<div class="h-1 w-1/2 rounded-full bg-[var(--mid)]/10"></div>
-										</div>
-									</div>
-								{/if}
-							{:else if section.source === 'featured'}
-								<!-- Featured: lead + sidebar or other layouts -->
-								{#if layout === 'cards' || layout === 'auto'}
-									<div class="grid grid-cols-[1fr_0.45fr] gap-1.5">
-										<!-- Lead card -->
-										<div class="rounded border border-[color:var(--rule)] bg-white">
-											<div
-												class="h-10 rounded-t bg-gradient-to-br from-[var(--color-flicker-200)]/40 to-[var(--color-flicker-100)]/20"
-											></div>
-											<div class="space-y-0.5 p-1.5">
-												<div class="h-1 w-3/4 rounded-full bg-[var(--mid)]/20"></div>
-												<div class="h-1 w-1/2 rounded-full bg-[var(--mid)]/10"></div>
-											</div>
-										</div>
-										<!-- Secondary stack -->
-										<div class="space-y-1">
-											{#each { length: Math.min(Math.max(count - 1, 0), 3) } as _}
-												<div
-													class="flex gap-1 rounded border border-[color:var(--rule)] bg-white p-1"
-												>
-													<div class="h-3 w-3 shrink-0 rounded bg-[var(--mid)]/10"></div>
-													<div class="flex-1 space-y-0.5 py-0.5">
-														<div class="h-0.5 w-full rounded-full bg-[var(--mid)]/15"></div>
-														<div class="h-0.5 w-2/3 rounded-full bg-[var(--mid)]/10"></div>
-													</div>
-												</div>
-											{/each}
-										</div>
-									</div>
-								{:else if layout === 'list'}
-									<div class="space-y-1">
-										{#each { length: Math.min(count, 4) } as _}
-											<div
-												class="flex gap-1.5 rounded border border-[color:var(--rule)] bg-white p-1.5"
-											>
-												<div class="h-5 w-5 shrink-0 rounded bg-[var(--mid)]/10"></div>
-												<div class="flex-1 space-y-0.5 py-0.5">
-													<div class="h-1 w-3/4 rounded-full bg-[var(--mid)]/15"></div>
-													<div class="h-0.5 w-1/2 rounded-full bg-[var(--mid)]/10"></div>
-												</div>
-											</div>
-										{/each}
-									</div>
-								{:else}
-									<!-- compact -->
-									<div
-										class="divide-y divide-[var(--rule)] rounded border border-[color:var(--rule)] bg-white"
-									>
-										{#each { length: Math.min(count, 5) } as _}
-											<div class="flex items-center gap-1.5 px-1.5 py-1">
-												<div class="h-2.5 w-2.5 shrink-0 rounded-sm bg-[var(--mid)]/10"></div>
-												<div class="h-0.5 flex-1 rounded-full bg-[var(--mid)]/15"></div>
-											</div>
-										{/each}
-									</div>
-								{/if}
-							{:else if section.source === 'container'}
-								<!-- Container: columns -->
-								<div
-									class="grid gap-1"
-									style="grid-template-columns: repeat({section.columns ?? 2}, 1fr)"
-								>
-									{#each section.children?.filter((c) => c.visible) ?? [] as child}
-										<div class="rounded border border-[color:var(--rule)] bg-white p-1">
-											<div class="mb-0.5 h-0.5 w-2/3 rounded-full bg-[var(--mid)]/15"></div>
-											<div class="h-0.5 w-full rounded-full bg-[var(--mid)]/10"></div>
-											<div class="mt-0.5 h-0.5 w-1/2 rounded-full bg-[var(--mid)]/10"></div>
-										</div>
-									{:else}
-										{#each { length: section.columns ?? 2 } as _}
-											<div class="rounded border border-dashed border-[color:var(--rule)] p-2">
-												<div class="h-3 rounded bg-[var(--mid)]/5"></div>
-											</div>
-										{/each}
-									{/each}
-								</div>
-							{:else if section.source === 'image'}
-								<!-- Image block -->
-								<div
-									class="overflow-hidden {section.imageRounded !== false
-										? 'rounded'
-										: ''} border border-[color:var(--rule)] bg-gradient-to-br from-[var(--color-lakebed-100)]/30 to-[var(--color-alpine-snow-200)]/40 {section.imageHeight ===
-									'sm'
-										? 'h-6'
-										: section.imageHeight === 'lg'
-											? 'h-14'
-											: section.imageHeight === 'xl'
-												? 'h-18'
-												: 'h-10'}"
-								>
-									<div class="flex h-full items-center justify-center">
-										<ImageIcon class="h-3 w-3 text-[var(--mid)]/30" />
-									</div>
-								</div>
-							{:else}
-								<!-- Feed sections: events, funding, jobs, etc -->
-								{#if layout === 'cards'}
-									{@const cols = Math.min(count, 3)}
-									<div class="grid gap-1.5" style="grid-template-columns: repeat({cols}, 1fr)">
-										{#each { length: Math.min(count, cols * 2) } as _}
-											<div class="rounded border border-[color:var(--rule)] bg-white">
-												<div
-													class="h-6 rounded-t bg-gradient-to-br from-[var(--color-lakebed-100)]/50 to-transparent"
-												></div>
-												<div class="space-y-0.5 p-1">
-													<div class="h-0.5 w-3/4 rounded-full bg-[var(--mid)]/15"></div>
-													<div class="h-0.5 w-1/2 rounded-full bg-[var(--mid)]/10"></div>
-												</div>
-											</div>
-										{/each}
-									</div>
-								{:else if layout === 'list'}
-									<div class="space-y-1">
-										{#each { length: Math.min(count, 4) } as _}
-											<div
-												class="flex gap-1.5 rounded border border-[color:var(--rule)] bg-white p-1.5"
-											>
-												<div
-													class="h-5 w-5 shrink-0 rounded bg-[var(--color-lakebed-100)]/50"
-												></div>
-												<div class="flex-1 space-y-0.5 py-0.5">
-													<div class="h-1 w-3/4 rounded-full bg-[var(--mid)]/15"></div>
-													<div class="h-0.5 w-1/2 rounded-full bg-[var(--mid)]/10"></div>
-												</div>
-											</div>
-										{/each}
-									</div>
-								{:else}
-									<!-- compact -->
-									<div
-										class="divide-y divide-[var(--rule)] rounded border border-[color:var(--rule)] bg-white"
-									>
-										{#each { length: Math.min(count, 5) } as _}
-											<div class="flex items-center gap-1.5 px-1.5 py-1">
-												<div
-													class="h-2.5 w-2.5 shrink-0 rounded-sm bg-[var(--color-lakebed-100)]/50"
-												></div>
-												<div class="h-0.5 flex-1 rounded-full bg-[var(--mid)]/15"></div>
-												<div class="h-0.5 w-4 rounded-full bg-[var(--mid)]/10"></div>
-											</div>
-										{/each}
-									</div>
-								{/if}
-							{/if}
-
-							<!-- Item count pill -->
-							<div class="mt-1.5 flex items-center gap-1.5">
-								<span class="text-[8px] text-[var(--mid)]">
-									{count} item{count !== 1 ? 's' : ''}
-								</span>
-								<span
-									class="rounded bg-[var(--color-alpine-snow-200)]/80 px-1 py-px text-[7px] font-medium text-[var(--mid)]"
-								>
-									{HOMEPAGE_LAYOUT_LABELS[layout]}
-								</span>
-							</div>
-						</button>
-					{/each}
-
-					{#if sections.filter((s) => s.visible).length === 0}
-						<div class="px-4 py-8 text-center">
-							<p class="text-[10px] text-[var(--mid)]">
-								{sections.length === 0 ? 'No sections yet' : 'All sections hidden'}
-							</p>
-						</div>
-					{/if}
-
-					<!-- Footer nav wire -->
-					<div class="bg-[var(--color-lakebed-900)] px-4 py-3">
-						<div class="flex justify-center gap-2">
-							{#each { length: 5 } as _}
-								<div class="h-1 w-6 rounded-full bg-white/20"></div>
-							{/each}
-						</div>
-					</div>
-				</div>
-			</div>
-		</div>
+				{/each}
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
 	</div>
 </div>
+
+<AlertDialog.Root bind:open={() => !!asking, (open) => !open && (asking = '')}>
+	<AlertDialog.Content>
+		<AlertDialog.Header>
+			<AlertDialog.Title
+				>{asking === 'discard' ? 'Discard the draft?' : 'Publish the homepage?'}</AlertDialog.Title
+			>
+			<AlertDialog.Description
+				>{asking === 'discard'
+					? 'Your draft goes back to what visitors see now. This cannot be undone.'
+					: 'Visitors see your changes right away.'}</AlertDialog.Description
+			>
+		</AlertDialog.Header>
+		<form
+			method="POST"
+			action={asking === 'discard' ? '?/resetDraft' : '?/publishDraft'}
+			use:enhance={(input) =>
+				save(asking === 'discard' ? 'Draft discarded' : 'Homepage published')(input)}
+		>
+			<input type="hidden" name="loadedSections" value={loaded} />
+			{#if asking !== 'discard'}<input type="hidden" name="sectionsPayload" value={payload} />{/if}
+			<AlertDialog.Footer>
+				<AlertDialog.Cancel type="button">Cancel</AlertDialog.Cancel>
+				<AlertDialog.Action
+					type="submit"
+					class={asking === 'discard' ? buttonVariants({ variant: 'destructive' }) : ''}
+					>{asking === 'discard' ? 'Discard draft' : 'Publish'}</AlertDialog.Action
+				>
+			</AlertDialog.Footer>
+		</form>
+	</AlertDialog.Content>
+</AlertDialog.Root>

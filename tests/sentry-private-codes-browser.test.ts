@@ -1,18 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { scrubPrivatePathCodes } from '../src/lib/shared/sentry';
 
 type Envelope = [Record<string, unknown>, [Record<string, unknown>, unknown][]];
 const sent: Envelope[] = [];
 
 vi.mock('$app/environment', () => ({ dev: false, browser: false }));
-// The bug-report form and Replay only load in a browser, so they are off here;
-// the browser set-up file itself is the real one.
 vi.mock('$env/dynamic/public', () => ({
-	env: {
-		PUBLIC_SENTRY_DSN: 'https://public@sentry.example.test/1',
-		PUBLIC_SENTRY_ENABLE_FEEDBACK: 'false',
-		PUBLIC_SENTRY_ENABLE_REPLAY: 'false'
-	}
+	env: { PUBLIC_SENTRY_DSN: 'https://public@sentry.example.test/1' }
 }));
 vi.mock('$lib/insights/provider.client', () => ({ syncAnalyticsConsent: () => {} }));
 // The real SDK builds every payload; only the network send is replaced.
@@ -42,6 +35,7 @@ let Sentry: typeof import('@sentry/sveltekit');
 
 beforeAll(async () => {
 	vi.stubGlobal('window', { addEventListener: () => {} });
+	vi.stubGlobal('document', { addEventListener: () => {} });
 	Sentry = await import('@sentry/sveltekit');
 	const hooks = await import('../src/hooks.client');
 	await hooks.init();
@@ -79,17 +73,6 @@ describe('what the browser set-up sends to Sentry', () => {
 		});
 	});
 
-	it('leaves the invite code out of a replay summary', async () => {
-		// Replay hands its summary to the same event processors; without a
-		// browser, sending one through the client is the nearest stand-in.
-		const { everything, payload } = await sentBy('event', () => {
-			Sentry.captureEvent({ type: 'replay_event', urls: [inviteUrl] } as never);
-		});
-
-		expect(everything).not.toContain(inviteCode);
-		expect(payload.urls).toEqual(['https://example.com/org-invites/[token]']);
-	});
-
 	it('leaves the invite code out of a crash report', async () => {
 		const { everything } = await sentBy('event', () => {
 			Sentry.captureException(new Error(`could not load ${inviteUrl}`));
@@ -99,26 +82,13 @@ describe('what the browser set-up sends to Sentry', () => {
 		expect(everything).toContain('/org-invites/[token]');
 	});
 
-	it('leaves the invite code out of the entries a recording keeps', () => {
-		const navigation = {
-			type: 5,
-			timestamp: 1,
-			data: {
-				tag: 'breadcrumb',
-				payload: { category: 'navigation', data: { from: '/auth/login', to: inviteUrl } }
-			}
-		};
-		const request = {
-			type: 5,
-			timestamp: 2,
-			data: {
-				tag: 'performanceSpan',
-				payload: { op: 'resource.fetch', description: `${inviteUrl}/__data.json` }
-			}
-		};
+	it('leaves out a bare copy of a code whose address is elsewhere in the report', async () => {
+		const { everything } = await sentBy('event', () => {
+			Sentry.captureException(new Error(`no invite row for ${inviteCode}`), {
+				extra: { url: `https://example.com/auth/login?redirect=%2Forg-invites%2F${inviteCode}` }
+			});
+		});
 
-		expect(JSON.stringify([navigation, request].map(scrubPrivatePathCodes))).toBe(
-			JSON.stringify([navigation, request]).replaceAll(inviteCode, '[token]')
-		);
+		expect(everything).not.toContain(inviteCode);
 	});
 });

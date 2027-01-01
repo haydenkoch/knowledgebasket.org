@@ -1,4 +1,5 @@
 import { load } from 'cheerio';
+import { isDeadlinePast } from '$lib/utils/deadline';
 import {
 	addFieldProvenance,
 	addImageCandidate,
@@ -18,9 +19,25 @@ import type {
 	UrlRole,
 	UrlRoleMap
 } from './types';
-import { absoluteUrl } from './shared';
+import { absoluteUrl, findDate, parseDateLike, statedJobType, waitForCrawlDelay } from './shared';
+import { jobPay } from './adapters/job-fields';
 import { normalizeUrl } from './dedupe';
-import { fetchSafeOutboundResource, normalizePublicHttpUrl } from '$lib/server/url-safety';
+import {
+	fetchSafeOutboundResource,
+	normalizePublicHttpUrl,
+	readBodyWithLimit
+} from '$lib/server/url-safety';
+import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
+
+const MAX_DETAIL_HTML_BYTES = 5 * 1024 * 1024;
+// A scheduled pass can start a source near the end of its 10 minutes, and Cloudflare stops the run
+// at 15, so pages not opened within this time wait for a later run.
+const MAX_DETAIL_TIME_MS = 4 * 60 * 1000;
+// A pay line is short. Anything longer is prose that happens to mention money.
+const MAX_PAY_LENGTH = 120;
+// Never part of the listing text.
+const NOT_TEXT =
+	'script, style, noscript, template, form, button, iframe, svg, img, picture, video, audio, figcaption';
 
 type DetailEnrichmentArtifacts = {
 	records: NormalizedRecord[];
@@ -49,13 +66,19 @@ export async function enrichNormalizedRecords(
 	}
 
 	const warnings: string[] = [];
-	const nextRecords: NormalizedRecord[] = [];
-	const fieldProvenance: FieldProvenanceMap[] = [];
-	const urlRoles: UrlRoleMap[] = [];
-	const imageCandidates: ImageCandidate[][] = [];
-	const diagnostics: Array<Record<string, unknown>> = [];
+	// Filled by index, so the order of reading does not change the order of the results.
+	const nextRecords = [...records];
+	const fieldProvenance: FieldProvenanceMap[] = records.map(() => ({}));
+	const urlRoles: UrlRoleMap[] = records.map(() => ({}));
+	const imageCandidates: ImageCandidate[][] = records.map(() => []);
+	const diagnostics: Array<Record<string, unknown>> = records.map(() => ({}));
+	const startedAt = Date.now();
+	// Each run starts somewhere else, so a source too big to finish in time does not leave
+	// the same listings unread every time.
+	const start = Math.floor(Math.random() * records.length);
 
-	for (let index = 0; index < records.length; index += 1) {
+	for (let offset = 0; offset < records.length; offset += 1) {
+		const index = (start + offset) % records.length;
 		const record = records[index]!;
 		const parsedItem = parsedItems[index];
 		const detailUrl = getDetailUrl(enrichment, parsedItem, record);
@@ -65,14 +88,7 @@ export async function enrichNormalizedRecords(
 		let images: ImageCandidate[] = [];
 		let recordDiagnostics: Record<string, unknown> = {};
 
-		if (!detailUrl) {
-			nextRecords.push(record);
-			fieldProvenance.push(provenance);
-			urlRoles.push(links);
-			imageCandidates.push(images);
-			diagnostics.push(recordDiagnostics);
-			continue;
-		}
+		if (!detailUrl) continue;
 
 		links = addUrlEvidence(links, {
 			url: detailUrl,
@@ -83,15 +99,26 @@ export async function enrichNormalizedRecords(
 		});
 
 		try {
+			if (Date.now() - startedAt >= MAX_DETAIL_TIME_MS) {
+				throw new Error('Page left for a later run: the time for reading pages ran out');
+			}
 			const html = await fetchDetailHtml(detailUrl);
 			const enriched = extractDetailArtifacts(html, detailUrl, enrichment);
 			provenance = enriched.fieldProvenance;
 			links = enriched.urlRoles;
 			images = enriched.imageCandidates;
 			recordDiagnostics = enriched.diagnostics;
-			nextRecords.push(
-				applyExtractedFields(record, enriched.extractedFields, enrichment.preferPageFields ?? [])
+			const next = applyExtractedFields(
+				record,
+				enriched.extractedFields,
+				enrichment.preferPageFields ?? []
 			);
+			// What the list alone said, so that a listing rejected before this page was read
+			// is still recognised.
+			if (enrichment.selectorsOnly) {
+				recordDiagnostics.listedValues = listedValues(record, next);
+			}
+			nextRecords[index] = next;
 		} catch (error) {
 			warnings.push(
 				`${record.title}: ${error instanceof Error ? error.message : 'Page enrichment failed'}`
@@ -100,13 +127,12 @@ export async function enrichNormalizedRecords(
 				detailEnrichmentFailed: true,
 				detailUrl
 			};
-			nextRecords.push(record);
 		}
 
-		fieldProvenance.push(provenance);
-		urlRoles.push(links);
-		imageCandidates.push(images);
-		diagnostics.push(recordDiagnostics);
+		fieldProvenance[index] = provenance;
+		urlRoles[index] = links;
+		imageCandidates[index] = images;
+		diagnostics[index] = recordDiagnostics;
 	}
 
 	return {
@@ -129,7 +155,17 @@ function getDetailUrl(
 	return normalizePublicHttpUrl(normalizeUrl(source));
 }
 
+function listedValues(listed: NormalizedRecord, filled: NormalizedRecord) {
+	const before = listed as unknown as Record<string, unknown>;
+	return Object.fromEntries(
+		Object.entries(filled)
+			.filter(([key, value]) => before[key] !== value)
+			.map(([key]) => [key, before[key] ?? null])
+	);
+}
+
 async function fetchDetailHtml(url: string) {
+	await waitForCrawlDelay(url);
 	const response = await fetchSafeOutboundResource(fetch, url, {
 		headers: {
 			Accept: 'text/html, application/xhtml+xml;q=0.9, */*;q=0.8',
@@ -142,7 +178,7 @@ async function fetchDetailHtml(url: string) {
 		throw new Error(`HTML enrichment returned HTTP ${response.status}`);
 	}
 
-	return response.text();
+	return new TextDecoder().decode(await readBodyWithLimit(response, MAX_DETAIL_HTML_BYTES));
 }
 
 function extractDetailArtifacts(
@@ -157,11 +193,21 @@ function extractDetailArtifacts(
 	diagnostics: Record<string, unknown>;
 } {
 	const $ = load(html);
+	if (config.selectorsOnly) return extractSelectedFields($, detailUrl, config);
 	let fieldProvenance: FieldProvenanceMap = {};
-	let urlRoles: UrlRoleMap = {};
 	let imageCandidates: ImageCandidate[] = [];
 
 	const extractedFields: Partial<Record<DetailEnrichmentField, string | null>> = {};
+	const deadlineText = extractField($, config.selectors?.deadline)?.value;
+	const deadline = deadlineText ? parseDateLike(findDate(deadlineText)) : null;
+	if (deadline) {
+		extractedFields.deadline = deadline;
+		fieldProvenance = addFieldProvenance(fieldProvenance, 'deadline', {
+			value: deadline,
+			source: 'detail_page',
+			confidence: 0.9
+		});
+	}
 
 	const description =
 		extractField($, config.selectors?.description)?.value ??
@@ -230,7 +276,7 @@ function extractDetailArtifacts(
 		});
 	}
 
-	const heuristicFields = extractEventPageHeuristics($, detailUrl);
+	const heuristicFields = extractEventPageHeuristics($);
 	for (const [field, value] of Object.entries(heuristicFields.extractedFields) as Array<
 		[DetailEnrichmentField, string | null]
 	>) {
@@ -238,7 +284,6 @@ function extractDetailArtifacts(
 		if (!extractedFields[field]) extractedFields[field] = value;
 	}
 	fieldProvenance = mergeFieldProvenance(fieldProvenance, heuristicFields.fieldProvenance);
-	urlRoles = mergeUrlRoles(urlRoles, heuristicFields.urlRoles);
 
 	imageCandidates = addMetaImages(imageCandidates, $, detailUrl);
 	imageCandidates = addInlineImages(imageCandidates, $, detailUrl);
@@ -256,8 +301,10 @@ function extractDetailArtifacts(
 	}
 
 	const structured = extractStructuredData($, detailUrl);
+	extractedFields.organization_name ??= structured.organizerName;
+	extractedFields.location_name ??= structured.locationName;
 	fieldProvenance = mergeFieldProvenance(fieldProvenance, structured.fieldProvenance);
-	urlRoles = structured.urlRoles;
+	let urlRoles = structured.urlRoles;
 	imageCandidates = [...imageCandidates, ...structured.imageCandidates];
 
 	if (!extractedFields.image_url) {
@@ -300,10 +347,38 @@ function extractDetailArtifacts(
 	};
 }
 
-function extractEventPageHeuristics($: ReturnType<typeof load>, detailUrl: string) {
+function extractSelectedFields(
+	$: ReturnType<typeof load>,
+	detailUrl: string,
+	config: DetailEnrichmentConfig
+) {
+	const extractedFields: Partial<Record<DetailEnrichmentField, string | null>> = {};
+	let fieldProvenance: FieldProvenanceMap = {};
+	for (const [field, selector] of Object.entries(config.selectors ?? {}) as Array<
+		[DetailEnrichmentField, DetailEnrichmentSelector]
+	>) {
+		let value = extractField($, selector, detailUrl)?.value ?? null;
+		if (field === 'deadline' && value) value = parseDateLike(findDate(value));
+		if (!value) continue;
+		extractedFields[field] = value;
+		fieldProvenance = addFieldProvenance(fieldProvenance, field, {
+			value,
+			source: 'detail_page',
+			confidence: 0.9
+		});
+	}
+	return {
+		extractedFields,
+		fieldProvenance,
+		urlRoles: {} as UrlRoleMap,
+		imageCandidates: [] as ImageCandidate[],
+		diagnostics: { detailUrl } as Record<string, unknown>
+	};
+}
+
+function extractEventPageHeuristics($: ReturnType<typeof load>) {
 	let extractedFields: Partial<Record<DetailEnrichmentField, string | null>> = {};
 	let fieldProvenance: FieldProvenanceMap = {};
-	let urlRoles: UrlRoleMap = {};
 
 	const bodyText = cleanText($('body').text()) ?? '';
 	const detailsText =
@@ -326,7 +401,9 @@ function extractEventPageHeuristics($: ReturnType<typeof load>, detailUrl: strin
 
 	const isoDateMatch = detailsText.match(/\bDate:\s*(\d{4}-\d{2}-\d{2})\b/i);
 	if (isoDateMatch?.[1]) {
-		const normalizedDate = `${isoDateMatch[1]}T07:00:00.000Z`;
+		// The page gives a day and no time: an all-day event, stored as that
+		// calendar day at UTC midnight (see applyExtractedFields).
+		const normalizedDate = `${isoDateMatch[1]}T00:00:00.000Z`;
 		extractedFields.start_date = normalizedDate;
 		fieldProvenance = addFieldProvenance(fieldProvenance, 'start_date', {
 			value: normalizedDate,
@@ -388,43 +465,7 @@ function extractEventPageHeuristics($: ReturnType<typeof load>, detailUrl: strin
 		}
 	}
 
-	const organizerWebsite = normalizeDetailUrl(
-		$('a')
-			.filter(
-				(_, el) => cleanText($(el).text())?.toLowerCase().includes('organizer website') ?? false
-			)
-			.first()
-			.attr('href'),
-		detailUrl
-	);
-	if (organizerWebsite) {
-		urlRoles = addUrlEvidence(urlRoles, {
-			url: organizerWebsite,
-			role: 'organizer',
-			source: 'detail_page',
-			confidence: 0.9,
-			extracted: true
-		});
-	}
-
-	const venueWebsite = normalizeDetailUrl(
-		$('a')
-			.filter((_, el) => cleanText($(el).text())?.toLowerCase().includes('venue website') ?? false)
-			.first()
-			.attr('href'),
-		detailUrl
-	);
-	if (venueWebsite) {
-		urlRoles = addUrlEvidence(urlRoles, {
-			url: venueWebsite,
-			role: 'venue',
-			source: 'detail_page',
-			confidence: 0.88,
-			extracted: true
-		});
-	}
-
-	return { extractedFields, fieldProvenance, urlRoles };
+	return { extractedFields, fieldProvenance };
 }
 
 function extractField(
@@ -442,11 +483,53 @@ function extractField(
 	}
 
 	const target = $(selector.selector).first();
-	const value = extractSelectorValue(target, selector, baseUrl);
+	const value = selector.pattern
+		? matchText(target, selector.pattern, selector.remove)
+		: selector.extract === 'html'
+			? listingHtml(target, selector.remove, baseUrl)
+			: extractSelectorValue(target, selector, baseUrl);
 	return {
 		value,
 		label: cleanText(target.text())
 	};
+}
+
+function withoutParts(target: ReturnType<ReturnType<typeof load>>, remove: string | undefined) {
+	const copy = target.clone();
+	copy.find(remove ? `${NOT_TEXT}, ${remove}` : NOT_TEXT).remove();
+	return copy;
+}
+
+function matchText(
+	target: ReturnType<ReturnType<typeof load>>,
+	pattern: string,
+	remove: string | undefined
+) {
+	const copy = withoutParts(target, remove);
+	// Blocks that touch in the markup would otherwise run their words together.
+	copy.find('br, p, div, li, tr, td, dt, dd, h1, h2, h3, h4, h5, h6').after(' ');
+	return cleanText(cleanText(copy.text())?.match(new RegExp(pattern, 'i'))?.[1]);
+}
+
+/** The element's markup as listing text: cleaned as descriptions are when published. */
+function listingHtml(
+	target: ReturnType<ReturnType<typeof load>>,
+	remove: string | undefined,
+	baseUrl: string | undefined
+) {
+	const copy = withoutParts(target, remove);
+	// Cloudflare hides an address behind a code that changes on every request. A stand-in address
+	// lets listingText take it out with its label.
+	copy
+		.find('.__cf_email__, a[href*="/cdn-cgi/l/email-protection"]')
+		.replaceWith('x@hidden.invalid');
+	copy.find('a[href]').each((_, element) => {
+		const link = copy.find(element);
+		const url = normalizeDetailUrl(link.attr('href'), baseUrl);
+		if (url) link.attr('href', url);
+	});
+	if (!cleanText(copy.text())) return null;
+	return sanitizeRichTextHtml(cleanText(copy.html())) ?? null;
 }
 
 function extractSelectorValue(
@@ -455,8 +538,6 @@ function extractSelectorValue(
 	baseUrl?: string
 ) {
 	switch (selector.extract) {
-		case 'html':
-			return cleanText(target.html());
 		case 'href':
 			return normalizeDetailUrl(target.attr('href'), baseUrl);
 		case 'src':
@@ -535,6 +616,8 @@ function extractStructuredData($: ReturnType<typeof load>, detailUrl: string) {
 	);
 	let imageCandidates: ImageCandidate[] = [];
 	let structuredDataCount = 0;
+	let organizerName: string | null = null;
+	let locationName: string | null = null;
 
 	$('script[type="application/ld+json"]').each((_, element) => {
 		const raw = $(element).html();
@@ -570,10 +653,11 @@ function extractStructuredData($: ReturnType<typeof load>, detailUrl: string) {
 
 			const organizer = asObject(event.organizer);
 			if (organizer) {
-				const organizerName = readString(organizer.name);
-				if (organizerName) {
+				const name = readString(organizer.name);
+				if (name) {
+					organizerName ??= name;
 					fieldProvenance = addFieldProvenance(fieldProvenance, 'organization_name', {
-						value: organizerName,
+						value: name,
 						source: 'structured_data',
 						confidence: 0.9
 					});
@@ -593,10 +677,11 @@ function extractStructuredData($: ReturnType<typeof load>, detailUrl: string) {
 
 			const location = asObject(event.location);
 			if (location) {
-				const locationName = readString(location.name);
-				if (locationName) {
+				const name = readString(location.name);
+				if (name) {
+					locationName ??= name;
 					fieldProvenance = addFieldProvenance(fieldProvenance, 'location_name', {
-						value: locationName,
+						value: name,
 						source: 'structured_data',
 						confidence: 0.9
 					});
@@ -632,7 +717,14 @@ function extractStructuredData($: ReturnType<typeof load>, detailUrl: string) {
 		}
 	});
 
-	return { fieldProvenance, urlRoles, imageCandidates, structuredDataCount };
+	return {
+		fieldProvenance,
+		urlRoles,
+		imageCandidates,
+		structuredDataCount,
+		organizerName: organizerName as string | null,
+		locationName: locationName as string | null
+	};
 }
 
 function classifyPageLinks($: ReturnType<typeof load>, detailUrl: string) {
@@ -672,7 +764,6 @@ function classifyPageLinks($: ReturnType<typeof load>, detailUrl: string) {
 				lcUrl.includes('ticket')
 			)
 				role = 'registration';
-			else if (lcUrl !== detailUrl && !lcUrl.includes('google.com/maps')) role = 'canonical_item';
 		}
 
 		if (!role) return;
@@ -726,6 +817,17 @@ function applyExtractedFields(
 		[DetailEnrichmentField, string | null | undefined]
 	>) {
 		if (!value) continue;
+		if (field === 'deadline' && (next.coil !== 'funding' || next.is_rolling)) continue;
+		if (field === 'salary_description') {
+			if (next.coil !== 'jobs' || value.length > MAX_PAY_LENGTH) continue;
+			if (next.salary_description || next.salary_min || next.salary_max) continue;
+			Object.assign(next, jobPay({ pay: value }, null));
+			continue;
+		}
+		if (field === 'job_type') {
+			if (next.coil === 'jobs') next.job_type ??= statedJobType(value);
+			continue;
+		}
 		const currentValue = next[field as keyof NormalizedRecord];
 		const shouldReplace =
 			prefer.has(field) ||
@@ -733,6 +835,10 @@ function applyExtractedFields(
 			(typeof currentValue === 'string' && currentValue.trim().length === 0);
 		if (shouldReplace) {
 			(next as Record<string, unknown>)[field] = value;
+			if (field === 'deadline' && next.coil === 'funding' && isDeadlinePast(value))
+				next.status = 'closed';
+			// A timed event at midnight would leave "upcoming" as its own day began.
+			if (field === 'start_date' && next.coil === 'events') next.is_all_day = true;
 		}
 	}
 

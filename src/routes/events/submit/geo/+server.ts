@@ -6,6 +6,8 @@ import { buildRateLimitHeaders, consumeRateLimit } from '$lib/server/rate-limit'
 const PHOTON_URL = 'https://photon.komoot.io/api/';
 const CENSUS_URL = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
 const MAPBOX_URL = 'https://api.mapbox.com/geocoding/v5/mapbox.places';
+// The slowest service must not hold back the others' matches.
+const LOOKUP_TIMEOUT_MS = 4_000;
 const GEO_LOOKUP_RATE_LIMIT = {
 	key: 'public:geocode',
 	limit: 60,
@@ -21,6 +23,8 @@ type GeoFeature = {
 /** Mapbox Geocoding v5 feature (GeoJSON-like but with place_name, context) */
 type MapboxFeature = {
 	type: 'Feature';
+	/** Starts with what was found, such as `address.123` or `place.456`. */
+	id?: string;
 	geometry: { type: 'Point'; coordinates: [number, number] };
 	place_name?: string;
 	text?: string;
@@ -38,10 +42,16 @@ function mapboxToFeature(f: MapboxFeature): GeoFeature | null {
 	const place = ctx.find((c) => c.id.startsWith('place.'));
 	const region = ctx.find((c) => c.id.startsWith('region.'));
 	const country = ctx.find((c) => c.id.startsWith('country.'));
-	const city = place?.text ?? '';
-	const state = region?.text ?? '';
-	const street = f.address && f.text ? `${f.address} ${f.text}`.trim() : (f.text ?? '');
-	const name = f.place_name ?? [street, city, state].filter(Boolean).join(', ');
+	const kind = f.id?.split('.')[0];
+	const city = place?.text ?? (kind === 'place' ? f.text : undefined);
+	const state = region?.text ?? (kind === 'region' ? f.text : undefined);
+	const street = f.address
+		? [f.address, f.text].filter(Boolean).join(' ')
+		: kind === 'address'
+			? f.text
+			: undefined;
+	// A named place, such as a park. The form joins the parts, so the name must not repeat them.
+	const name = street || f.text === city || f.text === state ? undefined : f.text;
 	return {
 		type: 'Feature',
 		geometry: { type: 'Point', coordinates: [lng, lat] },
@@ -62,11 +72,8 @@ type CensusMatch = {
 	coordinates?: { x?: number; y?: number };
 	matchedAddress?: string;
 	addressComponents?: {
-		streetName?: string;
 		city?: string;
 		state?: string;
-		fromAddress?: string;
-		toAddress?: string;
 	};
 };
 
@@ -77,18 +84,14 @@ function censusToFeature(m: CensusMatch, index: number): GeoFeature | null {
 	const lat = Number(coords.y);
 	if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
 	const c = m.addressComponents;
-	const street = c?.streetName
-		? [c.fromAddress ?? '', c.streetName, c.toAddress ?? ''].filter(Boolean).join(' ').trim() ||
-			c.streetName
-		: '';
+	// The components give the block's number range; only the matched text has the house number.
+	const street = m.matchedAddress?.split(',')[0]?.trim();
 	const city = c?.city ?? '';
 	const state = c?.state ?? '';
-	const name = m.matchedAddress ?? [street, city, state].filter(Boolean).join(', ');
 	return {
 		type: 'Feature',
 		geometry: { type: 'Point', coordinates: [lng, lat] },
 		properties: {
-			name,
 			street: street || undefined,
 			city: city || undefined,
 			state: state || undefined,
@@ -124,16 +127,18 @@ export const GET: RequestHandler = async ({ url, request, locals, getClientAddre
 		);
 	}
 
-	const limit = Math.min(Number(url.searchParams.get('limit')) || 12, 25);
+	const limit = Math.min(Math.max(Math.trunc(Number(url.searchParams.get('limit'))) || 12, 1), 25);
 	const token = env.MAPBOX_ACCESS_TOKEN ?? env.MAPBOX_TOKEN;
 	const rateLimitHeaders = buildRateLimitHeaders(rateLimit);
+
+	const signal = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
 
 	try {
 		// Mapbox Geocoding (when token is set) – best address/place coverage
 		const mapboxPromise = token
 			? fetch(
 					`${MAPBOX_URL}/${encodeURIComponent(q)}.json?access_token=${encodeURIComponent(token)}&limit=10&country=US`,
-					{ headers: { Accept: 'application/json' } }
+					{ headers: { Accept: 'application/json' }, signal }
 				)
 					.then(async (res) => {
 						if (!res.ok) return [];
@@ -146,12 +151,16 @@ export const GET: RequestHandler = async ({ url, request, locals, getClientAddre
 
 		// Photon (OSM) – good for place names and international
 		const photonPromise = fetch(`${PHOTON_URL}?q=${encodeURIComponent(q)}&limit=${limit}`, {
-			headers: { Accept: 'application/json' }
-		}).then(async (res) => {
-			if (!res.ok) return [];
-			const data = await res.json();
-			return (data.features ?? []) as GeoFeature[];
-		});
+			headers: { Accept: 'application/json' },
+			signal
+		})
+			.then(async (res) => {
+				if (!res.ok) return [];
+				const data = await res.json();
+				return (data.features ?? []) as GeoFeature[];
+			})
+			// One service being down must not discard the others' matches.
+			.catch(() => []);
 
 		// US Census – good for US street addresses (no key required)
 		const censusPromise = fetch(
@@ -160,7 +169,8 @@ export const GET: RequestHandler = async ({ url, request, locals, getClientAddre
 				headers: {
 					Accept: 'application/json',
 					'User-Agent': 'KnowledgeBasket-Geocoder/1.0 (events form)'
-				}
+				},
+				signal
 			}
 		)
 			.then(async (res) => {

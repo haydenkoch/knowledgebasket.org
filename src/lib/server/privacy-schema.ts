@@ -1,5 +1,4 @@
 import {
-	clearSchemaHealthCache,
 	getSchemaHealth,
 	type SchemaHealth,
 	type SchemaRequirement
@@ -58,9 +57,4 @@ export async function assertAccountLifecycleSchemaHealthy(): Promise<void> {
 				'Account lifecycle tools are unavailable until the latest migration is applied.'
 		);
 	}
-}
-
-export function clearPrivacySchemaHealthCache() {
-	clearSchemaHealthCache('privacy-requests');
-	clearSchemaHealthCache('account-lifecycle');
 }

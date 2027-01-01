@@ -13,6 +13,8 @@ node_modules
 Thumbs.db
 
 # Env
+.dev.vars
+.dev.vars.*
 .env
 .env.*
 !.env.example
@@ -28,3 +30,7 @@ test-results/
 
 # scratch copy made by scripts/db-check-migrations.sh
 .drizzle-drift-check.*
+
+# Local mirror of R2 media (upload with pnpm images:sync); not committed
+/static/media/
+/static/uploads

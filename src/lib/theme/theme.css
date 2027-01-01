@@ -146,7 +146,7 @@
 	--sh: 0 2px 12px rgba(0, 0, 0, 0.08);
 	--shh: 0 6px 24px rgba(0, 0, 0, 0.14);
 
-	--font-sans: josefin-sans, sans-serif;
+	--font-sans: 'Knowledge Basket Sans', josefin-sans, sans-serif;
 	--font-serif: lora, serif;
 	--font-display: bodoni-std, serif;
 
@@ -186,13 +186,13 @@
 
 	/* Aliases: primaries mainly; other steps only where needed */
 	--navy: var(--color-lakebed-950);
+	/* Text links rest in this blue; navy titles turn this blue on hover. Links are never underlined. */
+	--link: var(--color-lakebed-700);
 	--teal: var(--color-lakebed-950);
 	--teal-dk: var(--color-lakebed-950);
 	--teal-lt: var(--color-lakebed-100);
 	--red: var(--color-ember-900);
-	--red-lt: var(--color-ember-100);
 	--gold: var(--color-flicker-900);
-	--gold-lt: var(--color-flicker-100);
 	--forest: var(--color-pinyon-800);
 	--forest-lt: var(--color-pinyon-200);
 	--slate: var(--color-obsidian-950);
@@ -204,21 +204,10 @@
 	--rule: color-mix(in srgb, var(--color-granite-400) 50%, transparent);
 	--white: var(--color-lakebed-50);
 	/* Hero gradients: primaries (Salmonberry 900, Flicker 900, Pinyon 800, etc.) */
-	--color-glacier-600: var(--color-lakebed-950);
-	--color-glacier-200: var(--color-granite-200);
 	/* Tailwind utilities / layout that reference color-kb-* */
-	--color-kb-sand: var(--sand);
-	--color-kb-bone: var(--bone);
 	--color-kb-teal: var(--teal);
-	--color-kb-teal-light: var(--teal-lt);
-	--color-kb-teal-dark: var(--teal-dk);
 	--color-kb-slate: var(--slate);
-	--color-kb-slate-light: var(--slate-lt);
-	--color-kb-navy: var(--navy);
-	--color-kb-red: var(--red);
 	--color-kb-forest: var(--forest);
-	--color-kb-forest-light: var(--forest-lt);
-	--color-kb-gold: var(--gold);
 }
 
 /* Coil theming: primary color per coil (Events = lakebed; future coils = other palette vars) */
@@ -229,35 +218,4 @@
 	--sidebar-primary: var(--color-lakebed-950);
 	--sidebar-primary-foreground: var(--color-alpine-snow-100);
 	--sidebar-ring: color-mix(in srgb, var(--color-lakebed-950) 50%, transparent);
-}
-
-.dark {
-	/* Primaries only */
-	--background: var(--color-lakebed-950);
-	--foreground: var(--color-alpine-snow-100);
-	--card: var(--color-obsidian-950);
-	--card-foreground: var(--color-alpine-snow-100);
-	--popover: var(--color-obsidian-950);
-	--popover-foreground: var(--color-alpine-snow-100);
-	--primary: var(--color-alpine-snow-100);
-	--primary-foreground: var(--color-lakebed-950);
-	--secondary: var(--color-granite-200);
-	--secondary-foreground: var(--color-alpine-snow-100);
-	--muted: var(--color-granite-200);
-	--muted-foreground: var(--color-alpine-snow-100);
-	--accent: var(--color-flicker-900);
-	--accent-foreground: var(--color-alpine-snow-100);
-	--destructive: var(--color-ember-900);
-	--destructive-foreground: var(--color-alpine-snow-100);
-	--border: color-mix(in srgb, var(--color-granite-200) 50%, transparent);
-	--input: color-mix(in srgb, var(--color-granite-200) 50%, transparent);
-	--ring: color-mix(in srgb, var(--color-alpine-snow-100) 50%, transparent);
-	--sidebar: var(--color-lakebed-950);
-	--sidebar-foreground: var(--color-alpine-snow-100);
-	--sidebar-primary: var(--color-alpine-snow-100);
-	--sidebar-primary-foreground: var(--color-lakebed-950);
-	--sidebar-accent: var(--color-granite-200);
-	--sidebar-accent-foreground: var(--color-alpine-snow-100);
-	--sidebar-border: color-mix(in srgb, var(--color-granite-200) 50%, transparent);
-	--sidebar-ring: color-mix(in srgb, var(--color-alpine-snow-100) 50%, transparent);
 }

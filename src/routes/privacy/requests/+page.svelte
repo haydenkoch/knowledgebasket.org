@@ -14,7 +14,6 @@
 </svelte:head>
 
 <LegalPage
-	eyebrow="Privacy Requests"
 	title="How to make a privacy request"
 	description="Knowledge Basket supports access, export, deletion, correction, suppression, and marketing-choice requests. Signed-in users can self-serve some of these actions directly."
 >

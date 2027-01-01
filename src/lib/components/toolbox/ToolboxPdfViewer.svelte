@@ -75,7 +75,7 @@
 	const viewerStatus = $derived.by(() => {
 		if (viewerState === 'error') return 'Preview unavailable';
 		if (viewerState === 'loading') {
-			return loadProgress === null ? 'Loading document' : `Loading document · ${loadProgress}%`;
+			return loadProgress === null ? 'Loading document' : `Loading document, ${loadProgress}%`;
 		}
 		return currentPageLabel;
 	});
@@ -626,7 +626,7 @@
 					<div class="kb-pdf__state">
 						<Spinner class="size-5" />
 						<p class="kb-pdf__state-title">
-							{loadProgress === null ? 'Loading document' : `Loading document · ${loadProgress}%`}
+							{loadProgress === null ? 'Loading document' : `Loading document, ${loadProgress}%`}
 						</p>
 					</div>
 				{:else if viewerState === 'error'}
@@ -858,8 +858,10 @@
 	   the column; at zoom>1 it grows wider and the stage scrolls horizontally. */
 	.kb-pdf__paper {
 		display: block;
-		max-width: 100%;
-		align-self: center;
+		flex: none;
+		/* Auto margins centre the page, and keep its left edge in reach once it is wider. */
+		align-self: flex-start;
+		margin-inline: auto;
 		background: #fff;
 		border: 1px solid var(--border);
 		box-shadow:
@@ -1010,9 +1012,8 @@
 	}
 
 	.kb-pdf__noscript a {
-		color: var(--foreground);
-		text-decoration: underline;
-		text-underline-offset: 0.2em;
+		color: var(--link);
+		font-weight: 600;
 	}
 
 	@media (max-width: 760px) {

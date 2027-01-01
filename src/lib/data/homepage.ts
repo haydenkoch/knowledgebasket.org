@@ -2,8 +2,10 @@
  * Homepage configuration types and constants.
  * Shared between server and client code.
  */
-import type { CoilKey } from '$lib/data/kb';
+import type { CoilKey, KBData } from '$lib/data/kb';
 import { coilPaths } from '$lib/data/kb';
+
+export type HomepageItem = KBData[CoilKey][number];
 
 /** A section can pull from any coil, be editor's picks, richtext, container, or image */
 export type SectionSource = CoilKey | 'featured' | 'richtext' | 'container' | 'image';
@@ -146,13 +148,6 @@ export const IMAGE_HEIGHT_LABELS: Record<ImageHeight, string> = {
 	xl: 'Extra Large'
 };
 
-export const IMAGE_HEIGHT_CLASSES: Record<ImageHeight, string> = {
-	sm: 'h-32 sm:h-40',
-	md: 'h-48 sm:h-56',
-	lg: 'h-64 sm:h-80',
-	xl: 'h-80 sm:h-[28rem]'
-};
-
 /** Sources that can be placed inside a container column */
 export const CONTAINER_CHILD_SOURCES: SectionSource[] = [
 	'featured',
@@ -205,7 +200,7 @@ export function resolveSectionLayoutPreset(
 
 export function buildHomepageSectionMoreHref(
 	section: Pick<HomepageSectionConfig, 'source' | 'searchQuery'> & { futureOnly?: boolean }
-): string | null {
+) {
 	if (
 		section.source === 'featured' ||
 		section.source === 'richtext' ||
@@ -214,7 +209,7 @@ export function buildHomepageSectionMoreHref(
 	)
 		return null;
 
-	const path = `/${coilPaths[section.source] ?? section.source}`;
+	const path = `/${coilPaths[section.source]}` as const;
 	const params = new URLSearchParams();
 
 	if (section.searchQuery?.trim()) {
@@ -226,37 +221,11 @@ export function buildHomepageSectionMoreHref(
 	}
 
 	const query = params.toString();
-	return query ? `${path}?${query}` : path;
+	return query ? (`${path}?${query}` as const) : path;
 }
 
-type HomepageItemHrefTarget = {
-	id: string;
-	slug?: string;
-	coil?: CoilKey;
-};
-
-function buildCoilHref(coil: CoilKey): string {
-	return `/${coilPaths[coil] ?? coil}`;
-}
-
-export function buildHomepageItemHref(coil: CoilKey, item: HomepageItemHrefTarget): string;
-export function buildHomepageItemHref(
-	source: SectionSource,
-	item: HomepageItemHrefTarget
-): string | null;
-export function buildHomepageItemHref(
-	source: SectionSource,
-	item: HomepageItemHrefTarget
-): string | null {
-	if (source === 'featured') {
-		return item.coil ? `${buildCoilHref(item.coil)}/${item.slug ?? item.id}` : null;
-	}
-
-	if (source === 'richtext' || source === 'container' || source === 'image') {
-		return null;
-	}
-
-	return `${buildCoilHref(source)}/${item.slug ?? item.id}`;
+export function buildHomepageItemHref(item: Pick<HomepageItem, 'coil' | 'id' | 'slug'>) {
+	return `/${coilPaths[item.coil]}/${item.slug ?? item.id}` as const;
 }
 
 let _idCounter = 0;
@@ -311,6 +280,23 @@ export function createSection(
 	}
 
 	return base;
+}
+
+/** A web address or a page of this site: never a script link, or a bare "www." one that opens nothing. */
+export const isHomepageLink = (link: string) =>
+	/^(https?:\/\/[^\s/]|\/(?![/\\\s]))/i.test(link) || link === '/';
+
+/** Whether visitors see anything of this section. An empty one takes no space on the page. */
+export function homepageSectionShows(
+	section: HomepageSectionConfig,
+	items: Record<string, unknown[]>
+): boolean {
+	if (!section.visible) return false;
+	if (section.source === 'container')
+		return (section.children ?? []).some((child) => homepageSectionShows(child, items));
+	if (section.source === 'richtext') return !!section.content;
+	if (section.source === 'image') return !!section.imageUrl;
+	return !!items[section.id]?.length;
 }
 
 export function cloneSectionConfig(section: HomepageSectionConfig): HomepageSectionConfig {

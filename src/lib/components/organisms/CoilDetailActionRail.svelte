@@ -1,58 +1,13 @@
 <script lang="ts">
+	import { applyAction, enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
 	import { trackSaveClicked } from '$lib/insights/events';
 	import type { Snippet } from 'svelte';
 	import Heart from '@lucide/svelte/icons/heart';
 
 	/**
-	 * Unified utility bar for public coil detail pages.
-	 *
-	 * Docks immediately beneath the hero as a single horizontal strip with up
-	 * to four snippet regions laid out on a three-column grid:
-	 *
-	 *   [ breadcrumb ] · [ meta ] · [ tail: save + actions + primary CTA ]
-	 *
-	 * ─── Layout stability ─────────────────────────────────────────────────
-	 *
-	 * The rail is physically incapable of overflowing its parent. Three
-	 * layers of protection combine to make it bulletproof regardless of
-	 * content length, async reflow, or font-swap:
-	 *
-	 *   1. Grid columns are `auto | minmax(0, 1fr) | auto` — the middle
-	 *      column can shrink to zero, so the tail is always reachable.
-	 *   2. Every cell carries an explicit `min-width: 0` to opt out of the
-	 *      default `min-width: auto` that would otherwise inflate flex/grid
-	 *      items to their intrinsic min-content width.
-	 *   3. The outer strip uses `overflow-x: clip` as a hard safety net —
-	 *      anything that somehow escapes the grid is clipped horizontally
-	 *      without creating a scroll context (focus rings and portaled
-	 *      tooltips remain visible).
-	 *
-	 * At ≤720px viewport the rail collapses into a stacked layout: the
-	 * meta region becomes a block with inline children so author lists,
-	 * dates, and venue names flow as natural prose and wrap at word
-	 * boundaries. The tail (heart + actions + primary CTA) drops to its
-	 * own row with the CTA stretched full-width.
-	 *
-	 * ─── Meta fade (desktop) ──────────────────────────────────────────────
-	 *
-	 * Long meta content on desktop fades gracefully into transparent via
-	 * a `mask-image` gradient on the right edge rather than being abruptly
-	 * clipped. When content fits with trailing room the fade falls over
-	 * empty background and is invisible.
-	 *
-	 * ─── Logo overhang ────────────────────────────────────────────────────
-	 *
-	 * Pages whose hero drops a 112px circular logo -36px into the rail
-	 * (jobs, red-pages, organizations) pass `hasLogoOverhang={true}`. The
-	 * component shifts its grid 9rem right on desktop to clear the logo,
-	 * and swaps the indent for a top spacer in the stacked layout so the
-	 * logo never collides with rail content.
-	 *
-	 * ─── Save button ──────────────────────────────────────────────────────
-	 *
-	 * The heart save button is rendered internally for cross-coil
-	 * consistency and posts to `?/toggleBookmark`. It animates on save
-	 * using the provided `accent` color with a cubic-bezier overshoot.
+	 * Bar directly under a detail page's hero: key facts on the left, then save, secondary
+	 * actions and the main action. Below 720px it stacks and the main action fills the row.
 	 */
 	let {
 		isAuthed = false,
@@ -62,8 +17,6 @@
 		contentSlug = undefined,
 		saveLabel = '',
 		accent = 'var(--teal)',
-		hasLogoOverhang = false,
-		breadcrumb,
 		meta,
 		actions,
 		primary
@@ -77,30 +30,17 @@
 		saveLabel?: string;
 		/** CSS color for the filled heart state; defaults to teal. */
 		accent?: string;
-		/**
-		 * Set true on pages whose hero drops a circular logo that overlaps
-		 * the rail's top-left (jobs, red-pages, organizations). Shifts inner
-		 * content right on desktop and down in stacked mode.
-		 */
-		hasLogoOverhang?: boolean;
-		breadcrumb?: Snippet;
 		meta?: Snippet;
 		actions?: Snippet;
 		primary?: Snippet;
 	} = $props();
 </script>
 
-<div class="coil-rail" class:has-logo-overhang={hasLogoOverhang} style="--coil-accent: {accent}">
+<div class="coil-rail" style="--coil-accent: {accent}">
 	<div class="coil-rail-inner">
-		{#if breadcrumb}
-			<div class="coil-rail-crumb">
-				{@render breadcrumb()}
-			</div>
+		{#if meta}
+			<div class="coil-rail-meta">{@render meta()}</div>
 		{/if}
-
-		<div class="coil-rail-meta" class:is-empty={!meta}>
-			{#if meta}{@render meta()}{/if}
-		</div>
 
 		<div class="coil-rail-tail">
 			{#if saveLabel}
@@ -117,6 +57,12 @@
 								signedIn: isAuthed,
 								isBookmarked
 							})}
+						use:enhance={() =>
+							async ({ result }) => {
+								// A refused save also redraws: the page then shows sign-in, or that the listing is gone.
+								if (result.type === 'success' || result.type === 'failure') await invalidateAll();
+								else await applyAction(result);
+							}}
 					>
 						<button
 							type="submit"
@@ -125,7 +71,7 @@
 							aria-label={isBookmarked ? `Remove ${saveLabel} from saved` : `Save ${saveLabel}`}
 							aria-pressed={isBookmarked}
 						>
-							<Heart class="size-[18px]" />
+							<Heart class="size-4" />
 						</button>
 					</form>
 				{:else if loginHref}
@@ -143,7 +89,7 @@
 								requiresAuth: true
 							})}
 					>
-						<Heart class="size-[18px]" />
+						<Heart class="size-4" />
 					</a>
 				{/if}
 			{/if}
@@ -165,270 +111,100 @@
 
 <style>
 	.coil-rail {
-		position: relative;
-		background: color-mix(in srgb, var(--background) 92%, transparent);
-		backdrop-filter: blur(10px) saturate(1.05);
-		-webkit-backdrop-filter: blur(10px) saturate(1.05);
-		border-top: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
-		border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
-
-		/* Bulletproof horizontal containment. `overflow-x: clip` clips
-		   without creating a scroll/overflow context, so it doesn't break
-		   position: sticky on ancestors (events page) and doesn't cut off
-		   focus rings or portaled tooltip content. */
-		overflow-x: clip;
-		overflow-y: visible;
-		width: 100%;
-		max-width: 100%;
-		min-width: 0;
+		border-bottom: 1px solid var(--rule);
+		background: var(--background);
 	}
-
-	/* Gossamer accent line across the top edge — catches a whisper of the
-	   page's coil color and gives the strip a quiet anchor under the hero. */
-	.coil-rail::before {
-		content: '';
-		position: absolute;
-		inset: 0 0 auto 0;
-		height: 1px;
-		background: linear-gradient(
-			90deg,
-			transparent 0%,
-			color-mix(in srgb, var(--coil-accent, var(--teal)) 35%, transparent) 50%,
-			transparent 100%
-		);
-		pointer-events: none;
-		z-index: 1;
-	}
-
 	.coil-rail-inner {
-		display: grid;
-		grid-template-columns: auto minmax(0, 1fr) auto;
+		display: flex;
 		align-items: center;
-		column-gap: 1.25rem;
-		row-gap: 0;
-		padding-block: 0.875rem;
-		min-width: 0;
-		max-width: 100%;
+		justify-content: space-between;
+		gap: 0.75rem 1.5rem;
+		padding-block: 0.75rem;
 	}
 
-	/* Logo overhang: shift the grid past the 112px dangling logo. */
-	.coil-rail.has-logo-overhang .coil-rail-inner {
-		padding-left: 9rem;
-	}
-
-	/* ── Breadcrumb cell ───────────────────────────────── */
-	.coil-rail-crumb {
-		grid-column: 1;
-		min-width: 0;
-		max-width: 100%;
-		font-size: 0.8125rem;
-		letter-spacing: 0.005em;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		font-variant-numeric: tabular-nums;
-	}
-
-	/* ── Meta cell ─────────────────────────────────────── */
+	/* Facts are separated by space and wrap as whole items. */
 	.coil-rail-meta {
-		/* Explicit column placement: always the flexible middle column,
-		   even when the breadcrumb snippet isn't passed (otherwise the
-		   grid would auto-place meta into column 1 and size it to its
-		   content, letting the fade mask eat the last few characters). */
-		grid-column: 2;
 		display: flex;
+		flex: 1 1 auto;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.625rem;
+		gap: 0.125rem 1.25rem;
 		min-width: 0;
-		max-width: 100%;
-		/* Right padding creates a runway for the fade mask: when content
-		   fits, the fade falls entirely inside this padding (over empty
-		   background and is invisible); when content overflows, only the
-		   overflowing tail fades. */
-		padding-right: 1.75rem;
-		overflow: hidden;
-		white-space: nowrap;
-		font-size: 0.8125rem;
-		letter-spacing: 0.005em;
 		color: var(--muted-foreground);
+		font-size: 1rem;
+		line-height: 1.5;
 		font-variant-numeric: tabular-nums;
-
-		mask-image: linear-gradient(to right, black 0%, black calc(100% - 1.75rem), transparent 100%);
-		-webkit-mask-image: linear-gradient(
-			to right,
-			black 0%,
-			black calc(100% - 1.75rem),
-			transparent 100%
-		);
-		mask-mode: alpha;
-		-webkit-mask-mode: alpha;
 	}
-	.coil-rail-meta.is-empty {
-		display: none;
-	}
-	/* Any snippet content inside meta shouldn't introduce its own min-width. */
-	.coil-rail-meta :global(*) {
-		min-width: 0;
+	.coil-rail-meta :global(strong) {
+		color: var(--navy);
+		font-weight: 600;
 	}
 
-	/* ── Tail cell (heart + actions + primary) ─────────── */
 	.coil-rail-tail {
-		grid-column: 3;
 		display: flex;
+		flex: none;
 		align-items: center;
 		gap: 0.5rem;
-		justify-content: flex-end;
-		min-width: 0;
+		margin-left: auto;
 	}
 	.coil-rail-actions {
 		display: flex;
 		align-items: center;
-		gap: 0.375rem;
+		gap: 0.5rem;
 	}
-	.coil-rail-primary {
-		display: flex;
-		align-items: center;
-	}
-
-	/* ── Heart save button ─────────────────────────────── */
 	.coil-rail-heart-form {
 		display: inline-flex;
 	}
-	.coil-rail-heart {
+	/* Icon-only actions share one 2.25rem square, the height of the main button. */
+	.coil-rail-heart,
+	.coil-rail-actions :global(:is(a, button)),
+	.coil-rail-primary :global(:is(a, button)) {
+		height: 2.25rem;
+	}
+	.coil-rail-heart,
+	.coil-rail-actions :global(a[aria-label]),
+	.coil-rail-actions :global(button[aria-label]) {
 		display: inline-flex;
+		flex: none;
 		align-items: center;
 		justify-content: center;
-		width: 38px;
-		height: 38px;
-		border-radius: 999px;
-		border: 1px solid var(--border);
-		background: var(--background);
-		color: var(--muted-foreground);
+		width: 2.25rem;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius-md);
+		background: var(--card);
+		color: var(--navy);
 		cursor: pointer;
-		flex-shrink: 0;
-		transition:
-			background-color 0.22s ease,
-			border-color 0.22s ease,
-			color 0.22s ease,
-			transform 0.22s ease,
-			box-shadow 0.22s ease;
+		transition: background-color 150ms ease;
 	}
 	.coil-rail-heart:hover {
-		border-color: var(--coil-accent, var(--teal));
-		color: var(--coil-accent, var(--teal));
-		transform: translateY(-1px);
-		box-shadow: 0 2px 12px color-mix(in srgb, var(--coil-accent, var(--teal)) 20%, transparent);
+		background: var(--sand);
 	}
-	.coil-rail-heart:active {
-		transform: scale(0.92);
+	.coil-rail-heart:focus-visible {
+		outline: 3px solid var(--navy);
+		outline-offset: 2px;
 	}
 	.coil-rail-heart.is-saved {
-		background: color-mix(in srgb, var(--coil-accent, var(--teal)) 14%, var(--background));
-		border-color: var(--coil-accent, var(--teal));
-		color: var(--coil-accent, var(--teal));
-		animation: coil-heart-pop 0.38s cubic-bezier(0.34, 1.56, 0.64, 1);
+		border-color: var(--coil-accent);
+		color: var(--coil-accent);
 	}
 	.coil-rail-heart.is-saved :global(svg) {
-		fill: var(--coil-accent, var(--teal));
-		stroke: var(--coil-accent, var(--teal));
-	}
-	@keyframes coil-heart-pop {
-		0% {
-			transform: scale(1);
-		}
-		45% {
-			transform: scale(1.25);
-		}
-		100% {
-			transform: scale(1);
-		}
+		fill: currentColor;
 	}
 
-	/* ── Stacked layout on narrow viewports ─────────────────────
-	   Using a media query (not a container query) for maximum
-	   reliability across Svelte scoping and browser quirks. The rail
-	   is always near-full-width of the content area so viewport width
-	   ≈ rail inline-size for our purposes. */
 	@media (max-width: 720px) {
 		.coil-rail-inner {
-			grid-template-columns: minmax(0, 1fr);
-			grid-auto-flow: row;
-			row-gap: 0.625rem;
-			padding-block: 0.875rem 1rem;
+			flex-direction: column;
+			align-items: stretch;
 		}
-
-		/* Reset explicit column placements so each region flows into its
-		   own row in the single-column stacked layout. */
-		.coil-rail-crumb,
-		.coil-rail-meta,
 		.coil-rail-tail {
-			grid-column: auto;
-		}
-
-		.coil-rail-crumb {
-			white-space: normal;
-			overflow: visible;
-			text-overflow: clip;
-		}
-
-		/* Switch meta to natural inline/block flow. Everything inside
-		   (author text, separator dots, dates, location icons) flows as
-		   prose and wraps at word boundaries like a sentence, regardless
-		   of `white-space: nowrap` that pages set for their desktop look. */
-		.coil-rail-meta {
-			display: block;
-			flex-wrap: initial;
-			white-space: normal;
-			overflow: visible;
-			padding-right: 0;
-			mask-image: none;
-			-webkit-mask-image: none;
-			line-height: 1.55;
-		}
-		.coil-rail-meta :global(*) {
-			display: inline;
-			white-space: normal;
-			overflow-wrap: anywhere;
-			max-width: 100%;
-		}
-		/* Exception: keep icons (svg) as inline-flex aligned glyphs so
-		   they don't collapse to a baseline-broken square. */
-		.coil-rail-meta :global(svg) {
-			display: inline-block;
-			vertical-align: -0.15em;
-		}
-
-		.coil-rail-tail {
-			justify-content: flex-start;
 			flex-wrap: wrap;
-			gap: 0.5rem 0.625rem;
+			margin-left: 0;
 		}
-
 		.coil-rail-primary {
 			flex: 1 1 auto;
-			min-width: 0;
 		}
-		.coil-rail-primary :global(a),
-		.coil-rail-primary :global(button) {
+		.coil-rail-primary :global(:is(a, button)) {
 			width: 100%;
-			justify-content: center;
-		}
-
-		/* Logo-overhang pages: swap horizontal indent for top spacer that
-		   clears the 36px dangling logo + its shadow. */
-		.coil-rail.has-logo-overhang .coil-rail-inner {
-			padding-left: 0;
-			padding-top: 3.75rem;
-		}
-	}
-
-	/* Very narrow phones: tighten gaps. */
-	@media (max-width: 420px) {
-		.coil-rail-inner {
-			column-gap: 0.75rem;
-		}
-		.coil-rail-tail {
-			gap: 0.375rem 0.5rem;
 		}
 	}
 </style>

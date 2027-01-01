@@ -1,3 +1,4 @@
+import { env } from '$env/dynamic/private';
 import { resolveRuntimeOrigin } from '$lib/server/runtime-config';
 
 const NOINDEX_SERVER_PATTERNS = [
@@ -38,6 +39,7 @@ export function isIndexableBrowseRequest(url: URL): boolean {
 }
 
 export function getServerRobotsDirective(pathname: string): string | null {
+	if (env.DEPLOYMENT_ENV === 'staging') return 'noindex, nofollow';
 	return NOINDEX_SERVER_PATTERNS.some((pattern) => pattern.test(pathname))
 		? 'noindex, nofollow'
 		: null;

@@ -1,18 +1,32 @@
 <script lang="ts">
+	import SeoHead from '$lib/components/SeoHead.svelte';
 	import LegalPage from '$lib/components/organisms/LegalPage.svelte';
 	import { legalConfig } from '$lib/legal/config';
+	import { buildOgImagePath } from '$lib/seo/metadata';
+
+	let { data } = $props();
+	const origin = $derived((data.seoOrigin ?? '') as string);
 </script>
 
-<svelte:head>
-	<title>Terms of Service | Knowledge Basket</title>
-	<meta
-		name="description"
-		content="Read the rules for using Knowledge Basket, submitting content, creating an account, and interacting with curated community listings."
-	/>
-</svelte:head>
+<SeoHead
+	{origin}
+	pathname="/terms"
+	title="Terms of Service | Knowledge Basket"
+	description="Read the rules for using Knowledge Basket, submitting content, creating an account, and interacting with curated community listings."
+	ogImage={buildOgImagePath({
+		title: 'Terms of Service',
+		eyebrow: 'Knowledge Basket',
+		theme: 'neutral',
+		meta: 'Rules for using Knowledge Basket'
+	})}
+	ogImageAlt="Knowledge Basket terms of service social preview"
+	breadcrumbItems={[
+		{ name: 'Knowledge Basket', pathname: '/' },
+		{ name: 'Terms of Service', pathname: '/terms' }
+	]}
+/>
 
 <LegalPage
-	eyebrow="Terms"
 	title="Terms of Service"
 	description="These terms govern access to Knowledge Basket, user accounts, submissions, and how curated or community-submitted information may appear on the site."
 >
@@ -71,7 +85,7 @@
 	<h2>Takedown and reporting</h2>
 	<p>
 		If you believe material on Knowledge Basket infringes rights, exposes unsafe information, or
-		should be corrected or removed, use <a href="/privacy/requests">Privacy Requests</a> or contact
+		should be corrected or removed, use <a href="/privacy/requests">Privacy requests</a> or contact
 		<a href={`mailto:${legalConfig.privacyEmail}`}>{legalConfig.privacyEmail}</a>.
 	</p>
 

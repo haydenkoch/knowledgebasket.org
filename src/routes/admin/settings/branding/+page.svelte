@@ -1,105 +1,83 @@
 <script lang="ts">
+	import { imageProblem, lostText } from '$lib/components/organisms/admin/editor-support';
 	import { enhance } from '$app/forms';
+	import { beforeNavigate } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
-	import * as Card from '$lib/components/ui/card/index.js';
-	import * as Field from '$lib/components/ui/field/index.js';
+	import defaultLogo from '$lib/assets/logo.png';
+	import AdminPageHeader from '$lib/components/organisms/admin/AdminPageHeader.svelte';
+	import ImageField from '$lib/components/organisms/admin/ImageField.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
+	import type { PageProps } from './$types';
 
-	let { data } = $props();
+	let { data }: PageProps = $props();
+	let chosen = $state<{ logo?: FileList; favicon?: FileList }>({});
+	let saving = $state('');
+	const images = $derived([
+		{
+			name: 'logo',
+			title: 'Site logo',
+			where: 'In the site header',
+			current: data.logoUrl ?? defaultLogo,
+			action: '?/uploadLogo'
+		},
+		{
+			name: 'favicon',
+			title: 'Site icon',
+			where: 'On browser tabs',
+			current: data.faviconUrl ?? '/favicon.svg',
+			action: '?/uploadFavicon'
+		}
+	] as const);
+	beforeNavigate(({ cancel, willUnload }) => {
+		if (!chosen.logo?.length && !chosen.favicon?.length) return;
+		if (willUnload || !confirm('Leave without saving your picture?')) cancel();
+	});
 </script>
 
-<svelte:head>
-	<title>Branding | KB Admin</title>
-</svelte:head>
+<svelte:head><title>Logo and site icon | KB Admin</title></svelte:head>
 
-<div class="max-w-2xl space-y-6">
-	<h1 class="text-2xl font-bold">Branding</h1>
-	<p class="text-muted-foreground">
-		Site logo and favicon. Changes apply to the public site header and browser tab.
-	</p>
-
-	<Card.Root>
-		<Card.Header>
-			<Card.Title>Site logo</Card.Title>
-			<Card.Description>Shown in the site header. JPG, PNG, or WebP · max 5 MB.</Card.Description>
-		</Card.Header>
-		<Card.Content class="space-y-4">
-			{#if data.logoUrl}
-				<div class="flex items-center gap-4">
-					<img src={data.logoUrl} alt="Current logo" class="h-16 w-auto rounded object-contain" />
-				</div>
-			{/if}
+<div class="max-w-4xl pb-8">
+	<AdminPageHeader title="Logo and site icon" />
+	<div class="divide-y border-t">
+		{#each images as image (image.name)}
 			<form
 				method="POST"
-				action="?/uploadLogo"
+				action={image.action}
 				enctype="multipart/form-data"
-				use:enhance={() =>
-					({ result, update }) => {
-						if (result.type === 'success') toast.success('Logo saved');
-						else if (result.type === 'failure')
-							toast.error((result.data as { error?: string })?.error ?? 'Upload failed');
-						update();
-					}}
-				class="flex flex-wrap items-end gap-3"
+				class="flex flex-wrap items-center gap-x-6 gap-y-3 py-4"
+				use:enhance={({ cancel }) => {
+					if (saving) return cancel();
+					saving = image.name;
+					return async ({ result, update }) => {
+						saving = '';
+						if (result.type === 'success') {
+							await update();
+							chosen[image.name] = undefined;
+							toast.success(`${image.title} saved`);
+						} else if (result.type === 'failure')
+							toast.error(String(result.data?.error ?? 'That did not work. Try again.'));
+						else if (result.type === 'error') toast.error(lostText(result));
+					};
+				}}
 			>
-				<Field.Field>
-					<Field.Label for="logo">Upload new logo</Field.Label>
-					<Field.Description>JPG, PNG, or WebP · max 5 MB.</Field.Description>
-					<Field.Content>
-						<Input
-							id="logo"
-							name="logo"
-							type="file"
-							accept="image/jpeg,image/png,image/webp"
-							class="w-full"
-						/>
-					</Field.Content>
-				</Field.Field>
-				<Button type="submit">Save logo</Button>
-			</form>
-		</Card.Content>
-	</Card.Root>
-
-	<Card.Root>
-		<Card.Header>
-			<Card.Title>Favicon</Card.Title>
-			<Card.Description>Browser tab icon. JPG, PNG, or WebP · max 5 MB.</Card.Description>
-		</Card.Header>
-		<Card.Content class="space-y-4">
-			{#if data.faviconUrl}
-				<div class="flex items-center gap-4">
-					<img src={data.faviconUrl} alt="Current favicon" class="h-8 w-8 rounded object-contain" />
+				<div class="w-full sm:w-40">
+					<h2 class="text-sm font-semibold">{image.title}</h2>
+					<p class="text-[0.8125rem] text-[var(--mid)]">{image.where}</p>
 				</div>
-			{/if}
-			<form
-				method="POST"
-				action="?/uploadFavicon"
-				enctype="multipart/form-data"
-				use:enhance={() =>
-					({ result, update }) => {
-						if (result.type === 'success') toast.success('Favicon saved');
-						else if (result.type === 'failure')
-							toast.error((result.data as { error?: string })?.error ?? 'Upload failed');
-						update();
-					}}
-				class="flex flex-wrap items-end gap-3"
-			>
-				<Field.Field>
-					<Field.Label for="favicon">Upload new favicon</Field.Label>
-					<Field.Description>JPG, PNG, or WebP · max 5 MB.</Field.Description>
-					<Field.Content>
-						<Input
-							id="favicon"
-							name="favicon"
-							type="file"
-							accept="image/jpeg,image/png,image/webp"
-							class="w-full"
-						/>
-					</Field.Content>
-				</Field.Field>
-				<Button type="submit">Save favicon</Button>
+				<div class="min-w-0 flex-1">
+					<ImageField
+						name={image.name}
+						label={image.title}
+						src={image.current}
+						bind:files={chosen[image.name]}
+					/>
+				</div>
+				{#if chosen[image.name]?.length && !imageProblem(chosen[image.name]?.[0])}
+					<Button type="submit" size="sm" aria-disabled={!!saving}
+						>Save {image.title.toLowerCase()}</Button
+					>
+				{/if}
 			</form>
-		</Card.Content>
-	</Card.Root>
+		{/each}
+	</div>
 </div>

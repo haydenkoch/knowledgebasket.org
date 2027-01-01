@@ -1,9 +1,11 @@
+import {
+	encodeKey,
+	parseStoredUrl,
+	storageHostMatcher
+} from '../../../scripts/lib/bucket-copy-plan.mjs';
+
 function stripTrailingSlash(value: string): string {
 	return value.replace(/\/+$/, '');
-}
-
-function stripLeadingSlash(value: string): string {
-	return value.replace(/^\/+/, '');
 }
 
 function normalizeObjectKey(objectKey: string): string {
@@ -40,63 +42,40 @@ function normalizeOptionalPublicAssetBaseUrl(value?: string | null): string | nu
 	return normalized ? normalizePublicAssetBaseUrl(normalized) : null;
 }
 
-function isLocalNetworkHostname(hostname: string): boolean {
-	const normalized = hostname.trim().toLowerCase();
-	if (!normalized) return false;
+export type LegacyObjectStorageRewriteOptions = {
+	baseUrl?: string | null;
+	/** Extra public hostnames (or `host:port`) of retired object storage to rewrite. */
+	legacyHosts?: readonly string[];
+};
 
-	if (
-		normalized === 'localhost' ||
-		normalized === '127.0.0.1' ||
-		normalized === '0.0.0.0' ||
-		normalized === '::1' ||
-		normalized === '[::1]' ||
-		normalized.endsWith('.local')
-	) {
-		return true;
-	}
-
-	if (/^10(?:\.\d{1,3}){3}$/.test(normalized)) return true;
-	if (/^192\.168(?:\.\d{1,3}){2}$/.test(normalized)) return true;
-	return /^172\.(1[6-9]|2\d|3[0-1])(?:\.\d{1,3}){2}$/.test(normalized);
+/** Parses a comma- or space-separated list of hostnames, e.g. `LEGACY_ASSET_HOSTS`. */
+export function parseLegacyAssetHosts(value: string | null | undefined): string[] {
+	return (value ?? '')
+		.split(/[\s,]+/)
+		.map((host) => host.trim().toLowerCase())
+		.filter(Boolean);
 }
 
-function resolveObjectKeyFromCandidatePath(candidatePath: string, basePath: string): string | null {
-	if (!basePath) return stripLeadingSlash(candidatePath);
-
-	if (candidatePath.startsWith(`${basePath}/`)) {
-		return stripLeadingSlash(candidatePath.slice(basePath.length));
-	}
-
-	// Support legacy MinIO bucket-style URLs like `/kb-uploads/...` even when the
-	// public origin now serves the same objects from `/uploads/...`.
-	if (candidatePath.startsWith('/kb-uploads/')) {
-		return stripLeadingSlash(candidatePath.slice('/kb-uploads'.length));
-	}
-
-	return null;
-}
-
+/**
+ * Points a link to a stored file on a local, private-network or named legacy host at the asset
+ * base, keeping any query or fragment. The key keeps its spelling when the read rule accepts it
+ * (raw, or exactly as `encodeKey` writes it); any other spelling, such as lowercase percent
+ * escapes, is written as `encodeKey` would, or the file would stay private. Absolute and protocol-relative
+ * links are parsed by `parseStoredUrl`, the same parser the bucket copy uses, so every link the
+ * copy counts as a stored file is one this rewrites. Site paths and other hosts -> null.
+ */
 export function rewriteLegacyLocalObjectStorageUrl(
 	value: string,
-	options?: { baseUrl?: string | null }
+	options?: LegacyObjectStorageRewriteOptions
 ): string | null {
 	const baseUrl = normalizeOptionalPublicAssetBaseUrl(options?.baseUrl);
 	if (!baseUrl) return null;
-
-	try {
-		const candidate = new URL(value);
-		if (!isLocalNetworkHostname(candidate.hostname)) return null;
-
-		const base = new URL(baseUrl);
-		const basePath = stripTrailingSlash(base.pathname);
-		const candidatePath = candidate.pathname;
-		const objectKey = resolveObjectKeyFromCandidatePath(candidatePath, basePath);
-
-		if (!objectKey) return null;
-		return `${buildPublicAssetUrlFromBase(baseUrl, objectKey)}${candidate.search}${candidate.hash}`;
-	} catch {
-		return null;
-	}
+	const parsed = parseStoredUrl(value, storageHostMatcher(options?.legacyHosts ?? []));
+	if (!parsed || parsed.relative) return null;
+	const written = parsed.prefix === 'resources' ? `resources/${parsed.written}` : parsed.written;
+	const path =
+		written === parsed.key || written === encodeKey(parsed.key) ? written : encodeKey(parsed.key);
+	return `${baseUrl}/${path}${parsed.suffix}`;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -107,7 +86,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 export function rewriteLegacyLocalObjectStorageUrlsInValue<T>(
 	value: T,
-	options?: { baseUrl?: string | null }
+	options?: LegacyObjectStorageRewriteOptions
 ): { value: T; changes: number } {
 	if (typeof value === 'string') {
 		const rewritten = rewriteLegacyLocalObjectStorageUrl(value, options);

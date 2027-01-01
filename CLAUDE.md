@@ -1,6 +1,6 @@
 # Project Notes
 
-Follow the [repository instructions](AGENTS.md) and [database migration guide](docs/DATABASE_MIGRATIONS.md).
+Follow the [repository instructions](AGENTS.md), [database migration guide](docs/DATABASE_MIGRATIONS.md) and [release and rollback runbook](docs/RELEASE_AND_ROLLBACK.md).
 
 <!-- gitnexus:start -->
 

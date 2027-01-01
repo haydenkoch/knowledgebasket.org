@@ -41,6 +41,13 @@ describe('a description keeps only the listing text', () => {
 		['Call/text 707-555-0134.\nLunch is served.', 'Lunch is served.'],
 		['Questions? Toll free: (800) 555-0134', 'Questions?'],
 		['Example, CA 95501 707-555-0134', 'Example, CA 95501'],
+		[
+			'Send your application by fax or email: <strong>jobs@example.org</strong>.',
+			'Send your application by fax.'
+		],
+		['Email: <span><b>jobs@example.org.</b></span> Closes soon.', 'Closes soon.'],
+		['<p>Open to all.</p><p>Phone: <em>707-555-0134</em></p>', '<p>Open to all.</p><p></p>'],
+		['<p>707-555-0134</p>', null],
 		['707-555-0134', null],
 		['staff@example.org', null]
 	])('%j', (text, expected) => {
@@ -56,6 +63,7 @@ describe('a description keeps only the listing text', () => {
 		'Meeting ID: 707-555-0134. See 1-2-3. Ages +18 20 30.',
 		'See https://example.org/707-555-0134/a@example.org?tel=707-555-0134 for more.',
 		'<a href="https://example.org/call/707-555-0134">Read more</a>',
+		'Grant no. <b>707-555-0134</b> ( ) is open.',
 		'Call for artists! Contact hours: 20. Email us your work. Phone lines open.',
 		'Serving 555-0134 people, 1234567890 units, ages 18-24, 2027-2028.',
 		'Follow @example or read example.org/a.',
@@ -77,6 +85,7 @@ describe('a description keeps only the listing text', () => {
 			'a@',
 			'<a ',
 			'<a href="tel:1">',
+			'<b>a@b.co',
 			'( ',
 			'+1 ',
 			'or , ',

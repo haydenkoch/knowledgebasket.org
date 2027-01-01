@@ -265,11 +265,25 @@
 				"delay_ms": 2100
 			},
 			"baseUrl": "https://www.ncai.org",
-			"maxItems": 70
+			"maxItems": 70,
+			"detailEnrichment": {
+				"enabled": true,
+				"selectorsOnly": true,
+				"selectors": {
+					"description": {
+						"selector": "section.col-7",
+						"extract": "html",
+						"remove": "header"
+					},
+					"salary_description": {
+						"selector": "section.col-7 > dl > dt:contains(\"Salary\") + dd"
+					}
+				}
+			}
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from National Congress of American Indians",
-		"stewardNotes": "Relevance: high. Checked 2026-12-31. 41 open jobs, 7 to a page. The card class has a build prefix that changes, so the selector matches only the stable part. Posted and closing dates are in the page's __NEXT_DATA__ script, matched to each card by order and title. robots.txt returns 404, so nothing is disallowed.",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. 41 open jobs, 7 to a page. The card class has a build prefix that changes, so the selector matches only the stable part. Posted and closing dates are in the page's __NEXT_DATA__ script, matched to each card by order and title. robots.txt returns 404, so nothing is disallowed. Each job's page is read for its description and salary line. The side column, with application directions and a contact person, is left out.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -1187,11 +1201,22 @@
 				}
 			},
 			"baseUrl": "https://www.ncai.org",
-			"maxItems": 50
+			"maxItems": 50,
+			"detailEnrichment": {
+				"enabled": true,
+				"selectorsOnly": true,
+				"selectors": {
+					"description": {
+						"selector": "main [class*=\"_inner\"] > [class*=\"_content\"]",
+						"extract": "html",
+						"remove": "p:contains(\"not an NCAI-affiliated event\"), p:has(a[href^=\"mailto:\"])"
+					}
+				}
+			}
 		},
 		"fetchCadence": "weekly",
 		"attributionText": "National Congress of American Indians (NCAI)",
-		"stewardNotes": "One page that gathers the main national conferences (UNITY, RES, NICWA, Tribal Self-Governance, AIHEC, ATNI, gaming), so it replaces several separate sources. No place or end date: open the link to add them. The page repeats some cards; the link is the same, so url matching removes the repeats. Class names carry a build suffix, so the selectors match on the stable part and could break after a redesign. robots.txt returns 404, so nothing is disallowed (checked 2026-12-27). The featured event at the top has its own class and is read too (2027-01-01).",
+		"stewardNotes": "One page that gathers the main national conferences (UNITY, RES, NICWA, Tribal Self-Governance, AIHEC, ATNI, gaming), so it replaces several separate sources. The list gives no place: open the link to add it. The page repeats some cards; the link is the same, so url matching removes the repeats. Class names carry a build suffix, so the selectors match on the stable part and could break after a redesign. robots.txt returns 404, so nothing is disallowed (checked 2026-12-27). The featured event at the top has its own class and is read too (2027-01-01). Each event's page is read for its description; contact paragraphs and the line saying an event is not NCAI's are left out.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -2337,11 +2362,25 @@
 			"fixedValues": {
 				"organization_name": "K'ima:w Medical Center",
 				"location_state": "CA"
+			},
+			"detailEnrichment": {
+				"enabled": true,
+				"selectorsOnly": true,
+				"selectors": {
+					"description": {
+						"selector": "body.single-job .entry-content",
+						"extract": "html"
+					},
+					"salary_description": {
+						"selector": "body.single-job .entry-content",
+						"pattern": "Salary(?: Level| Range)?:?\\s*(?:Grade\\s*\\d+\\s*)?\\(?(\\$\\d[\\d,]*(?:\\.\\d+)?K?(?:\\s*[-–—]\\s*\\$?\\d[\\d,]*(?:\\.\\d+)?K?)?(?:\\s*(?:per|/)\\s*(?:year|hour|annum|month)\\b)?)"
+					}
+				}
 			}
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from K'ima:w Medical Center",
-		"stewardNotes": "Checked 2026-12-27: 14 records with posted dates; 2 had closing dates (28 December 2026 and 4 January 2027), the rest are open until filled.",
+		"stewardNotes": "Checked 2026-12-27: 14 records with posted dates; 2 had closing dates (28 December 2026 and 4 January 2027), the rest are open until filled. Each job's page is read for its description and pay. The application form on the page is left out.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -2382,11 +2421,29 @@
 				"organization_name": "American Indian Health & Services",
 				"location_state": "CA"
 			},
-			"skipTitles": ["General Employment"]
+			"skipTitles": ["General Employment"],
+			"detailEnrichment": {
+				"enabled": true,
+				"selectorsOnly": true,
+				"selectors": {
+					"description": {
+						"selector": ".awsm-job-entry-content",
+						"extract": "html"
+					},
+					"salary_description": {
+						"selector": ".awsm-job-entry-content",
+						"pattern": "(?:Pay|Salary) Range:\\s*(\\$\\d[\\d,]*(?:\\.\\d+)?(?:\\s*[-–—]\\s*\\$\\d[\\d,]*(?:\\.\\d+)?)?(?:\\s*(?:per|/)\\s*(?:year|hour|annum|month)\\b)?)"
+					},
+					"job_type": {
+						"selector": ".awsm-job-entry-content",
+						"pattern": "Employment Status:\\s*(Full[- ]?Time|Part[- ]?Time|Temporary|Contract|Per Diem)"
+					}
+				}
+			}
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from American Indian Health & Services (Santa Barbara)",
-		"stewardNotes": "Checked 2026-12-27: 9 records in Santa Barbara, Carpinteria (spelled 'Carpenteria' on the site) and Pomona. No closing date is shown on the list, so a job closes 60 days after the importer last sees it. \"General Employment\" is an open application and is skipped. A job listed in two places gets no city.",
+		"stewardNotes": "Checked 2026-12-27: 9 records in Santa Barbara, Carpinteria (spelled 'Carpenteria' on the site) and Pomona. No closing date is shown on the list, so a job closes 60 days after the importer last sees it. \"General Employment\" is an open application and is skipped. A job listed in two places gets no city. Each job's page is read for its description, pay range and employment status.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -2651,11 +2708,22 @@
 			"fixedValues": {
 				"organization_name": "Elk Valley Rancheria",
 				"location_state": "CA"
+			},
+			"detailEnrichment": {
+				"enabled": true,
+				"selectorsOnly": true,
+				"selectors": {
+					"description": {
+						"selector": "body.single-jobs .fl-builder-content-412 .fl-row:has(.fl-module-rich-text)",
+						"extract": "html",
+						"remove": ".fl-module-separator, .fl-module-html, .fl-module-button, .fl-module-fl-post-navigation"
+					}
+				}
 			}
 		},
 		"fetchCadence": "daily",
 		"attributionText": "Listings from Elk Valley Rancheria",
-		"stewardNotes": "Checked 2026-12-27: 12 records, most of them casino or restaurant jobs, with pay in the title. Casino or resort jobs share this list; cap or skip them if they crowd out other work. No closing date is shown on the list, so a job closes 60 days after the importer last sees it.",
+		"stewardNotes": "Checked 2026-12-27: 12 records, most of them casino or restaurant jobs, with pay in the title. Casino or resort jobs share this list; cap or skip them if they crowd out other work. No closing date is shown on the list, so a job closes 60 days after the importer last sees it. Each job's page is read for its description; robots.txt asks for 10 seconds between requests. The selector uses the page builder's layout number (412), so a new job template would leave descriptions empty.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,
@@ -3198,11 +3266,22 @@
 			"fixedValues": {
 				"organization_name": "California Indian Manpower Consortium",
 				"location_state": "CA"
+			},
+			"detailEnrichment": {
+				"enabled": true,
+				"selectorsOnly": true,
+				"selectors": {
+					"description": {
+						"selector": "#left span.left_articles > table:nth-of-type(2) tr:first-child td",
+						"extract": "html",
+						"remove": "table"
+					}
+				}
 			}
 		},
 		"fetchCadence": "weekly",
 		"attributionText": "Listings from California Indian Manpower Consortium",
-		"stewardNotes": "Checked 2026-12-27: 1 record (CCDBG Program Secretary, Sacramento). The table has a closing date column. The list says when a job closes; 'open until filled' is stored as no date. The site has no robots.txt (404).",
+		"stewardNotes": "Checked 2026-12-27: 1 record (CCDBG Program Secretary, Sacramento). The table has a closing date column. The list says when a job closes; 'open until filled' is stored as no date. The site has no robots.txt (404). Each job's page is read for its description, without the work site table, which names a contact person. Pay is not read.",
 		"status": "discovered",
 		"enabled": false,
 		"autoApprove": false,

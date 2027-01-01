@@ -3305,5 +3305,305 @@
 		"enabled": false,
 		"autoApprove": false,
 		"reviewRequired": true
+	},
+	{
+		"name": "NCAI Working in Indian Country job listings",
+		"slug": "jobs-ncai-working-in-indian-country",
+		"description": "Job listings that the National Congress of American Indians gathers from tribal governments, tribal organizations and Native nonprofits across the country.",
+		"sourceUrl": "https://www.ncai.org/resources/job-listings",
+		"homepageUrl": "https://www.ncai.org",
+		"fetchUrl": "https://www.ncai.org/resources/job-listings",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "professional_association",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "article[class*='jobCardContainer']",
+			"fieldRules": {
+				"title": {
+					"selector": "h4",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "a[href]",
+					"extract": "href"
+				},
+				"employer": {
+					"selector": "h5",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"location": {
+					"selector": "small",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"pageData": {
+				"selector": "#__NEXT_DATA__",
+				"items_path": "props.pageProps.jobs",
+				"fields": {
+					"date": "_createdAt",
+					"deadline": "closeDate"
+				}
+			},
+			"pagination": {
+				"url_template": "https://www.ncai.org/resources/job-listings/page/{page}/sort/newest",
+				"max_pages": 10,
+				"delay_ms": 2100
+			},
+			"baseUrl": "https://www.ncai.org",
+			"maxItems": 70
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from National Congress of American Indians",
+		"stewardNotes": "Relevance: high. Checked 2026-12-31. 41 open jobs, 7 to a page. The card class has a build prefix that changes, so the selector matches only the stable part. Posted and closing dates are in the page's __NEXT_DATA__ script, matched to each card by order and title. robots.txt returns 404, so nothing is disallowed.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "NCAI Indian Country events",
+		"slug": "events-ncai-indian-country",
+		"description": "National conferences, summits and conventions listed by the National Congress of American Indians, its own and those of other Native organizations.",
+		"sourceUrl": "https://www.ncai.org/events",
+		"homepageUrl": "https://www.ncai.org",
+		"fetchUrl": "https://www.ncai.org/events",
+		"coils": ["events"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "professional_association",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "a[href^='/event/'][class*='_card'], a[href^='/event/'][class$='_featured']",
+			"fieldRules": {
+				"title": {
+					"selector": "[class*='_title']",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": ":scope",
+					"extract": "href"
+				},
+				"date": {
+					"selector": "[class*='_description']",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"category": {
+					"selector": "[class*='_label']",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"end_date": {
+					"selector": "[class*='_description']",
+					"extract": "text",
+					"pattern": "\\s[–—-]\\s((?:[A-Z]{3,9})\\s+\\d{1,2},\\s+\\d{4})\\s*$"
+				}
+			},
+			"baseUrl": "https://www.ncai.org",
+			"maxItems": 50
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "National Congress of American Indians (NCAI)",
+		"stewardNotes": "One page that gathers the main national conferences (UNITY, RES, NICWA, Tribal Self-Governance, AIHEC, ATNI, gaming), so it replaces several separate sources. No place or end date: open the link to add them. The page repeats some cards; the link is the same, so url matching removes the repeats. Class names carry a build suffix, so the selectors match on the stable part and could break after a redesign. robots.txt returns 404, so nothing is disallowed (checked 2026-12-27). The featured event at the top has its own class and is read too (2027-01-01).",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "K'ima:w Medical Center jobs",
+		"slug": "jobs-kimaw-medical-center",
+		"description": "Clinical, dental, outreach and office jobs at K'ima:w Medical Center in Hoopa, the health center of the Hoopa Valley Tribe.",
+		"sourceUrl": "https://kimaw.org/jobs/",
+		"homepageUrl": "https://kimaw.org",
+		"fetchUrl": "https://kimaw.org/jobs/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_tribal",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "tr:has(td a[href^='/jobs/'])",
+			"fieldRules": {
+				"title": {
+					"selector": "td a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "td a",
+					"extract": "href"
+				},
+				"date": {
+					"selector": "time",
+					"extract": "attribute",
+					"attribute": "datetime"
+				},
+				"deadline": {
+					"selector": "td:nth-of-type(3)",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"type": {
+					"selector": "td a",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://kimaw.org",
+			"maxItems": 50,
+			"fixedValues": {
+				"organization_name": "K'ima:w Medical Center",
+				"location_state": "CA"
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from K'ima:w Medical Center",
+		"stewardNotes": "Checked 2026-12-27: 14 records with posted dates; 2 had closing dates (28 December 2026 and 4 January 2027), the rest are open until filled.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "American Indian Health & Services (Santa Barbara) jobs",
+		"slug": "jobs-aihs-santa-barbara",
+		"description": "Clinic, dental, technology and office jobs at American Indian Health & Services, the urban Indian health clinic in Santa Barbara.",
+		"sourceUrl": "https://www.aihscorp.org/job-openings/",
+		"homepageUrl": "https://www.aihscorp.org",
+		"fetchUrl": "https://www.aihscorp.org/job-openings/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "nonprofit",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": ".awsm-job-listing-item",
+			"fieldRules": {
+				"title": {
+					"selector": ".awsm-job-post-title a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": ".awsm-job-post-title a",
+					"extract": "href"
+				},
+				"location": {
+					"selector": ".awsm-job-specification-job-location:not(:has(.awsm-job-specification-term ~ .awsm-job-specification-term:not(:contains('Hybrid'))))",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://www.aihscorp.org",
+			"maxItems": 50,
+			"fixedValues": {
+				"organization_name": "American Indian Health & Services",
+				"location_state": "CA"
+			},
+			"skipTitles": ["General Employment"]
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from American Indian Health & Services (Santa Barbara)",
+		"stewardNotes": "Checked 2026-12-27: 9 records in Santa Barbara, Carpinteria (spelled 'Carpenteria' on the site) and Pomona. No closing date is shown on the list, so a job closes 60 days after the importer last sees it. \"General Employment\" is an open application and is skipped. A job listed in two places gets no city.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "Elk Valley Rancheria jobs",
+		"slug": "jobs-elk-valley-rancheria",
+		"description": "Casino, resort and tribal office jobs at Elk Valley Rancheria in Crescent City.",
+		"sourceUrl": "https://elk-valley.com/job-postings/",
+		"homepageUrl": "https://elk-valley.com",
+		"fetchUrl": "https://elk-valley.com/job-postings/",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "government_tribal",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "a[href*='elk-valley.com/jobs/']",
+			"fieldRules": {
+				"title": {
+					"selector": ":scope",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": ":scope",
+					"extract": "href"
+				},
+				"type": {
+					"selector": ":scope",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://elk-valley.com",
+			"maxItems": 50,
+			"fixedValues": {
+				"organization_name": "Elk Valley Rancheria",
+				"location_state": "CA"
+			}
+		},
+		"fetchCadence": "daily",
+		"attributionText": "Listings from Elk Valley Rancheria",
+		"stewardNotes": "Checked 2026-12-27: 12 records, most of them casino or restaurant jobs, with pay in the title. Casino or resort jobs share this list; cap or skip them if they crowd out other work. No closing date is shown on the list, so a job closes 60 days after the importer last sees it.",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
+	},
+	{
+		"name": "California Indian Manpower Consortium jobs",
+		"slug": "jobs-cimc",
+		"description": "Jobs at the California Indian Manpower Consortium, a workforce and childcare organization serving tribes across California.",
+		"sourceUrl": "https://www.cimcinc.org/job_opportunities.html",
+		"homepageUrl": "https://www.cimcinc.org",
+		"fetchUrl": "https://www.cimcinc.org/job_opportunities.html",
+		"coils": ["jobs"],
+		"ingestionMethod": "html_scrape",
+		"sourceCategory": "nonprofit",
+		"adapterType": "html_selector",
+		"adapterConfig": {
+			"itemSelector": "tr:has(> td > a[href^='JA'])",
+			"fieldRules": {
+				"title": {
+					"selector": "td a",
+					"extract": "text",
+					"transform": "trim"
+				},
+				"url": {
+					"selector": "td a",
+					"extract": "href"
+				},
+				"deadline": {
+					"selector": "td:nth-of-type(3)",
+					"extract": "text",
+					"transform": "parse_date"
+				},
+				"location": {
+					"selector": "td:nth-of-type(2)",
+					"extract": "text",
+					"transform": "trim"
+				}
+			},
+			"baseUrl": "https://www.cimcinc.org",
+			"maxItems": 50,
+			"fixedValues": {
+				"organization_name": "California Indian Manpower Consortium",
+				"location_state": "CA"
+			}
+		},
+		"fetchCadence": "weekly",
+		"attributionText": "Listings from California Indian Manpower Consortium",
+		"stewardNotes": "Checked 2026-12-27: 1 record (CCDBG Program Secretary, Sacramento). The table has a closing date column. The list says when a job closes; 'open until filled' is stored as no date. The site has no robots.txt (404).",
+		"status": "discovered",
+		"enabled": false,
+		"autoApprove": false,
+		"reviewRequired": true
 	}
 ]

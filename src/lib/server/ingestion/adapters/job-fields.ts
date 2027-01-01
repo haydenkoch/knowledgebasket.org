@@ -85,7 +85,7 @@ function statedPayAmount(value: unknown): number | null {
 	return amount;
 }
 
-function jobPay(fields: Record<string, unknown>, type: string | null) {
+export function jobPay(fields: Record<string, unknown>, type: string | null) {
 	const pay = readText(fields.pay);
 	const text = pay ?? type ?? '';
 	const amounts = [...text.matchAll(PAY_AMOUNT)];

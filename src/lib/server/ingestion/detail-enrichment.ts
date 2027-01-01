@@ -19,15 +19,25 @@ import type {
 	UrlRole,
 	UrlRoleMap
 } from './types';
-import { absoluteUrl, findDate, parseDateLike } from './shared';
+import { absoluteUrl, findDate, parseDateLike, statedJobType, waitForCrawlDelay } from './shared';
+import { jobPay } from './adapters/job-fields';
 import { normalizeUrl } from './dedupe';
 import {
 	fetchSafeOutboundResource,
 	normalizePublicHttpUrl,
 	readBodyWithLimit
 } from '$lib/server/url-safety';
+import { sanitizeRichTextHtml } from '$lib/server/sanitize-rich-text';
 
 const MAX_DETAIL_HTML_BYTES = 5 * 1024 * 1024;
+// A scheduled pass can start a source near the end of its 10 minutes, and Cloudflare stops the run
+// at 15, so pages not opened within this time wait for a later run.
+const MAX_DETAIL_TIME_MS = 4 * 60 * 1000;
+// A pay line is short. Anything longer is prose that happens to mention money.
+const MAX_PAY_LENGTH = 120;
+// Never part of the listing text.
+const NOT_TEXT =
+	'script, style, noscript, template, form, button, iframe, svg, img, picture, video, audio, figcaption';
 
 type DetailEnrichmentArtifacts = {
 	records: NormalizedRecord[];
@@ -61,6 +71,7 @@ export async function enrichNormalizedRecords(
 	const urlRoles: UrlRoleMap[] = [];
 	const imageCandidates: ImageCandidate[][] = [];
 	const diagnostics: Array<Record<string, unknown>> = [];
+	const startedAt = Date.now();
 
 	for (let index = 0; index < records.length; index += 1) {
 		const record = records[index]!;
@@ -90,15 +101,26 @@ export async function enrichNormalizedRecords(
 		});
 
 		try {
+			if (Date.now() - startedAt >= MAX_DETAIL_TIME_MS) {
+				throw new Error('Page left for a later run: the time for reading pages ran out');
+			}
 			const html = await fetchDetailHtml(detailUrl);
 			const enriched = extractDetailArtifacts(html, detailUrl, enrichment);
 			provenance = enriched.fieldProvenance;
 			links = enriched.urlRoles;
 			images = enriched.imageCandidates;
 			recordDiagnostics = enriched.diagnostics;
-			nextRecords.push(
-				applyExtractedFields(record, enriched.extractedFields, enrichment.preferPageFields ?? [])
+			const next = applyExtractedFields(
+				record,
+				enriched.extractedFields,
+				enrichment.preferPageFields ?? []
 			);
+			// What the list alone said, so that a listing rejected before this page was read
+			// is still recognised.
+			if (enrichment.selectorsOnly) {
+				recordDiagnostics.listedValues = listedValues(record, next);
+			}
+			nextRecords.push(next);
 		} catch (error) {
 			warnings.push(
 				`${record.title}: ${error instanceof Error ? error.message : 'Page enrichment failed'}`
@@ -136,7 +158,17 @@ function getDetailUrl(
 	return normalizePublicHttpUrl(normalizeUrl(source));
 }
 
+function listedValues(listed: NormalizedRecord, filled: NormalizedRecord) {
+	const before = listed as unknown as Record<string, unknown>;
+	return Object.fromEntries(
+		Object.entries(filled)
+			.filter(([key, value]) => before[key] !== value)
+			.map(([key]) => [key, before[key] ?? null])
+	);
+}
+
 async function fetchDetailHtml(url: string) {
+	await waitForCrawlDelay(url);
 	const response = await fetchSafeOutboundResource(fetch, url, {
 		headers: {
 			Accept: 'text/html, application/xhtml+xml;q=0.9, */*;q=0.8',
@@ -164,6 +196,7 @@ function extractDetailArtifacts(
 	diagnostics: Record<string, unknown>;
 } {
 	const $ = load(html);
+	if (config.selectorsOnly) return extractSelectedFields($, detailUrl, config);
 	let fieldProvenance: FieldProvenanceMap = {};
 	let imageCandidates: ImageCandidate[] = [];
 
@@ -317,6 +350,35 @@ function extractDetailArtifacts(
 	};
 }
 
+function extractSelectedFields(
+	$: ReturnType<typeof load>,
+	detailUrl: string,
+	config: DetailEnrichmentConfig
+) {
+	const extractedFields: Partial<Record<DetailEnrichmentField, string | null>> = {};
+	let fieldProvenance: FieldProvenanceMap = {};
+	for (const [field, selector] of Object.entries(config.selectors ?? {}) as Array<
+		[DetailEnrichmentField, DetailEnrichmentSelector]
+	>) {
+		let value = extractField($, selector, detailUrl)?.value ?? null;
+		if (field === 'deadline' && value) value = parseDateLike(findDate(value));
+		if (!value) continue;
+		extractedFields[field] = value;
+		fieldProvenance = addFieldProvenance(fieldProvenance, field, {
+			value,
+			source: 'detail_page',
+			confidence: 0.9
+		});
+	}
+	return {
+		extractedFields,
+		fieldProvenance,
+		urlRoles: {} as UrlRoleMap,
+		imageCandidates: [] as ImageCandidate[],
+		diagnostics: { detailUrl } as Record<string, unknown>
+	};
+}
+
 function extractEventPageHeuristics($: ReturnType<typeof load>) {
 	let extractedFields: Partial<Record<DetailEnrichmentField, string | null>> = {};
 	let fieldProvenance: FieldProvenanceMap = {};
@@ -424,11 +486,53 @@ function extractField(
 	}
 
 	const target = $(selector.selector).first();
-	const value = extractSelectorValue(target, selector, baseUrl);
+	const value = selector.pattern
+		? matchText(target, selector.pattern, selector.remove)
+		: selector.extract === 'html'
+			? listingHtml(target, selector.remove, baseUrl)
+			: extractSelectorValue(target, selector, baseUrl);
 	return {
 		value,
 		label: cleanText(target.text())
 	};
+}
+
+function withoutParts(target: ReturnType<ReturnType<typeof load>>, remove: string | undefined) {
+	const copy = target.clone();
+	copy.find(remove ? `${NOT_TEXT}, ${remove}` : NOT_TEXT).remove();
+	return copy;
+}
+
+function matchText(
+	target: ReturnType<ReturnType<typeof load>>,
+	pattern: string,
+	remove: string | undefined
+) {
+	const copy = withoutParts(target, remove);
+	// Blocks that touch in the markup would otherwise run their words together.
+	copy.find('br, p, div, li, tr, td, dt, dd, h1, h2, h3, h4, h5, h6').after(' ');
+	return cleanText(cleanText(copy.text())?.match(new RegExp(pattern, 'i'))?.[1]);
+}
+
+/** The element's markup as listing text: cleaned as descriptions are when published. */
+function listingHtml(
+	target: ReturnType<ReturnType<typeof load>>,
+	remove: string | undefined,
+	baseUrl: string | undefined
+) {
+	const copy = withoutParts(target, remove);
+	// Cloudflare hides an address behind a code that changes on every request. A stand-in address
+	// lets listingText take it out with its label.
+	copy
+		.find('.__cf_email__, a[href*="/cdn-cgi/l/email-protection"]')
+		.replaceWith('x@hidden.invalid');
+	copy.find('a[href]').each((_, element) => {
+		const link = copy.find(element);
+		const url = normalizeDetailUrl(link.attr('href'), baseUrl);
+		if (url) link.attr('href', url);
+	});
+	if (!cleanText(copy.text())) return null;
+	return sanitizeRichTextHtml(cleanText(copy.html())) ?? null;
 }
 
 function extractSelectorValue(
@@ -437,8 +541,6 @@ function extractSelectorValue(
 	baseUrl?: string
 ) {
 	switch (selector.extract) {
-		case 'html':
-			return cleanText(target.html());
 		case 'href':
 			return normalizeDetailUrl(target.attr('href'), baseUrl);
 		case 'src':
@@ -719,6 +821,16 @@ function applyExtractedFields(
 	>) {
 		if (!value) continue;
 		if (field === 'deadline' && (next.coil !== 'funding' || next.is_rolling)) continue;
+		if (field === 'salary_description') {
+			if (next.coil !== 'jobs' || value.length > MAX_PAY_LENGTH) continue;
+			if (next.salary_description || next.salary_min || next.salary_max) continue;
+			Object.assign(next, jobPay({ pay: value }, null));
+			continue;
+		}
+		if (field === 'job_type') {
+			if (next.coil === 'jobs') next.job_type ??= statedJobType(value);
+			continue;
+		}
 		const currentValue = next[field as keyof NormalizedRecord];
 		const shouldReplace =
 			prefer.has(field) ||

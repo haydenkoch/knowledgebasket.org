@@ -634,6 +634,9 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	const legacyContentHashes = imaged.records.map((record, index) =>
 		legacySourceChangeHashes(record, fullDescriptions[index]!)
 	);
+	const listedContentHashes = imaged.records.map((record, index) =>
+		listedHashes(record, enrichment.diagnostics[index]?.listedValues)
+	);
 
 	const aiEnriched = await executeStage(
 		stages,
@@ -745,6 +748,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 		async () =>
 			buildPreviewCandidates(source, sourceItems, flagged.records, sourceContentHashes, {
 				legacyContentHashes,
+				listedContentHashes,
 				fieldProvenance: flagged.fieldProvenance,
 				urlRoles: flagged.urlRoles,
 				imageCandidates: flagged.imageCandidates,
@@ -878,6 +882,17 @@ function withListingText(record: NormalizedRecord): NormalizedRecord {
 }
 
 /**
+ * The hashes this record had before its own page filled it in, so that a listing a reviewer
+ * rejected then is still recognised.
+ */
+export function listedHashes(record: NormalizedRecord, listedValues: unknown): string[] {
+	if (!listedValues) return [];
+	const listed = { ...record, ...(listedValues as object) } as NormalizedRecord;
+	const shortened = withListingText(listed);
+	return [sourceChangeHash(shortened), ...legacySourceChangeHashes(shortened, listed.description)];
+}
+
+/**
  * Normalize one item at a time so each record stays paired with the item it
  * came from. Adapters drop items they cannot normalize, which would otherwise
  * shift every later record onto the wrong source id and URL.
@@ -915,7 +930,10 @@ async function buildPreviewCandidates(
 	parsedItems: ParsedItem[],
 	normalizedRecords: NormalizedRecord[],
 	sourceContentHashes: string[],
-	artifacts: Omit<CandidateArtifacts, 'records'> & { legacyContentHashes: string[][] }
+	artifacts: Omit<CandidateArtifacts, 'records'> & {
+		legacyContentHashes: string[][];
+		listedContentHashes: string[][];
+	}
 ): Promise<PreviewCandidate[]> {
 	const sourceLinks = await readSourceLinks(source.id, parsedItems);
 	const dedupeLookup: DedupeLookup = {
@@ -930,6 +948,7 @@ async function buildPreviewCandidates(
 		const fingerprint = contentFingerprint(normalizedData);
 		const sourceContentHash = sourceContentHashes[index] ?? fingerprint;
 		const legacyContentHashes = artifacts.legacyContentHashes[index];
+		const listedContentHashes = artifacts.listedContentHashes[index];
 		const key = compositeKey(normalizedData);
 		const dedupe = await runDedupeStrategies(
 			source.dedupeStrategies,
@@ -954,6 +973,7 @@ async function buildPreviewCandidates(
 			contentFingerprint: fingerprint,
 			sourceContentHash,
 			legacyContentHashes,
+			listedContentHashes,
 			compositeKeyRaw: key.raw,
 			compositeKeyHash: key.hash,
 			dedupe,
@@ -1019,7 +1039,7 @@ function persistedForApproval(
 	};
 }
 
-async function upsertImportedCandidate(
+export async function upsertImportedCandidate(
 	source: SourceRecord,
 	batchId: string,
 	candidate: PreviewCandidate
@@ -1038,7 +1058,9 @@ async function upsertImportedCandidate(
 		!existing.reviewedAt &&
 		!existing.enriched &&
 		candidate.diagnostics.aiEnrichmentApplied === true;
-	if (existing && sameVersion && !fillMissingFacts) {
+	// A page that could not be read says nothing about the listing, so the queued version stands.
+	const pageUnread = candidate.diagnostics.detailEnrichmentFailed === true;
+	if (existing && (sameVersion || pageUnread) && !fillMissingFacts) {
 		return { id: existing.id, outcome: 'unchanged', status: existing.status, persisted: existing };
 	}
 	if (
@@ -1062,6 +1084,8 @@ async function upsertImportedCandidate(
 			);
 		return { id: existing.id, outcome: 'unchanged', status: existing.status, persisted: existing };
 	}
+	// Nor is a published listing changed by a page that could not be read this time.
+	if (pageUnread && candidate.dedupe.result === 'update') return { id: null, outcome: 'skipped' };
 	// A version a reviewer rejected never replaces anything, even when the
 	// source reverts to it while a later version is waiting.
 	if (await wasRejectedUnchanged(source.id, candidate)) {
@@ -1220,7 +1244,8 @@ async function wasRejectedUnchanged(sourceId: string, candidate: PreviewCandidat
 	const sameVersion = or(
 		inArray(importedCandidates.sourceContentHash, [
 			candidate.sourceContentHash,
-			...(candidate.legacyContentHashes ?? [])
+			...(candidate.legacyContentHashes ?? []),
+			...(candidate.listedContentHashes ?? [])
 		]),
 		and(
 			isNull(importedCandidates.sourceContentHash),

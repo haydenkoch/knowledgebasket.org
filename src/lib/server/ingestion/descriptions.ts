@@ -96,10 +96,25 @@ function dropCutSentences(text: string): string {
 }
 const CONTACT_LINK =
 	/<a\s[^<>]{0,500}?\bhref\s?=\s?["']?\s?(?:mailto|tel|sms):[^<>]{0,500}>([\s\S]{0,500}?)<\/a\s?>/gi;
+// An address or number that is all of a formatted run, as in "Email: <b>a@example.org</b>". The
+// tags go, so that its label is found beside it.
+const WRAPPED = new RegExp(
+	`<(a|b|em|i|span|strong|u)(?:\\s[^<>]{0,500})?>(\\s{0,4}(?:${EMAIL}|${PHONE})[.,;]?\\s{0,4})</\\1\\s?>`,
+	'giu'
+);
+// A tag, or else a letter or digit outside one.
+const TAG_OR_WORD = /<[^>]*>|[\p{L}\d]/gu;
+
+function hasWords(text: string): boolean {
+	for (const [found] of text.matchAll(TAG_OR_WORD)) if (!found.startsWith('<')) return true;
+	return false;
+}
 
 export function listingText(description: string | null): string | null {
 	if (!description) return description;
-	const source = description.replace(CONTACT_LINK, '$1');
+	const unlinked = description.replace(CONTACT_LINK, '$1');
+	// Twice, for one formatted run inside another.
+	const source = unlinked.replace(WRAPPED, '$2').replace(WRAPPED, '$2');
 	const text = source.replace(CONTACTS, (match, ...rest) => {
 		const groups = rest.at(-1) as Record<string, string | undefined>;
 		const { lead = '', please = '', list, tail = '', next = '' } = groups;
@@ -126,10 +141,10 @@ export function listingText(description: string | null): string | null {
 		const mark = /^\s*[^\s|–—-]/.test(after) && !tail ? lead.match(/[|–—-]/)?.[0] : undefined;
 		return (mark ? ' ' + mark : '') + tail + next;
 	});
-	if (text === description) return description;
+	if (text === source && unlinked === description) return description;
 	const tidy = dropCutSentences(text)
 		.replace(/[ \t]?\([\s,;|/]{0,8}\)/g, '')
 		.replace(/(?<![ \t])[ \t]+$/gm, '')
 		.replace(/^[\s,;|]+|(?<![\s,;:|–—-])[\s,;:|–—-]+$/g, '');
-	return /[\p{L}\d]/u.test(tidy.replace(/<[^>]*>/g, '')) ? tidy : null;
+	return hasWords(tidy) ? tidy : null;
 }

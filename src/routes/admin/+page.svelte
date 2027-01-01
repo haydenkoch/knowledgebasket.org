@@ -44,9 +44,8 @@
 		}
 	};
 
-	const everything = $derived(data.counts.reduce((sum, { count }) => sum + count, 0));
 	const filters = $derived([
-		{ tab: 'all', title: 'Everything', count: everything },
+		{ tab: 'all', title: 'Everything', count: data.everything },
 		...data.counts
 	]);
 	const filter = $derived(
@@ -150,7 +149,7 @@
 	groups={data.sections.map((section) => ({
 		...section,
 		title: data.total > section.count ? section.title : undefined,
-		href: resolve(section.href)
+		href: section.href && resolve(section.href)
 	}))}
 	offset={data.sections[0]?.offset}
 	before={data.privacyCount || showSources ? notices : undefined}

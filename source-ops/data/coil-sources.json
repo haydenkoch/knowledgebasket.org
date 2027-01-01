@@ -2763,6 +2763,12 @@
 					"selector": "a[href*='/job-categories/']",
 					"extract": "href"
 				},
+				"id": {
+					"selector": "a[href*='/job-categories/']",
+					"extract": "href",
+					"pattern": "/job-categories/[^/?#]+/(\\d+)/?(?:[?#]|$)",
+					"prefix": "https://www.rvit.org/job-categories/round-valley-indian-tribes-jobs/"
+				},
 				"description": {
 					"selector": ".rich-text-block",
 					"extract": "text",

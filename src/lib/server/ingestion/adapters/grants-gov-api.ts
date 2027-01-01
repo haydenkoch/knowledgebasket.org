@@ -1,3 +1,4 @@
+import { load } from 'cheerio';
 import { normalizeUrl } from '../dedupe';
 import {
 	cleanText,
@@ -165,7 +166,7 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 				// search2 hits name their fields title, number, agency and agencyCode;
 				// older payloads use opportunityTitle, opportunityNumber and agencyName.
 				const agency = agencyName(
-					readString(fields.agencyName) ?? readString(fields.agency),
+					decodeText(readString(fields.agencyName) ?? readString(fields.agency)),
 					readString(fields.agencyCode)
 				);
 				const link = normalizeUrl(opportunityUrl(fields));
@@ -178,17 +179,18 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 				records.push({
 					coil: 'funding',
 					title:
-						readString(fields.opportunityTitle) ??
-						readString(fields.synopsisTitle) ??
-						readString(fields.title) ??
-						'Untitled funding',
+						decodeText(
+							readString(fields.opportunityTitle) ??
+								readString(fields.synopsisTitle) ??
+								readString(fields.title)
+						) ?? 'Untitled funding',
 					description: deadlineNote
 						? [description, 'Deadline note: ' + deadlineNote].filter(Boolean).join('\n\n')
 						: description,
 					url: link,
 					organization_name: agency,
 					organization_id: null,
-					tags: splitTags(fields.categoryExplanation),
+					tags: splitTags(fields.categoryExplanation).flatMap((tag) => decodeText(tag) ?? []),
 					region: 'US',
 					image_url: null,
 					funding_type: 'grant',
@@ -209,7 +211,7 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 							[fields.closeDate, fields.closeDateExplanation],
 							[fields.synopsis, fields.description]
 						),
-					eligibility: cleanText(readString(fields.eligibleApplicants)),
+					eligibility: plainText(readString(fields.eligibleApplicants)),
 					funder_name: agency,
 					funder_url: normalizeUrl(readString(fields.agencyUrl)),
 					application_url: link,
@@ -330,6 +332,30 @@ function readStringList(value: unknown): string | null {
 	if (!Array.isArray(value)) return readString(value);
 	const parts = value.map(readString).filter((part): part is string => Boolean(part));
 	return parts.length > 0 ? parts.join(', ') : null;
+}
+
+/**
+ * Turns "&ndash;" and other character references into the characters, once. Each one is parsed
+ * alone, so the rest of the text is never read as HTML. Not for descriptions, which are HTML.
+ */
+function decodeText(value: string | null): string | null {
+	const decoded = value?.replace(/&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi, (reference) =>
+		load(reference, null, false).text()
+	);
+	return decoded?.trim() || null;
+}
+
+/** A field that may hold markup, as plain text. Tags go first, so an encoded "<" stays text. */
+function plainText(value: string | null): string | null {
+	const untagged = value
+		?.replace(/<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
+		.replace(/<[^>]+>/g, ' ');
+	return (
+		decodeText(untagged ?? null)
+			?.replace(/\uFEFF/g, '')
+			.replace(/\s+/g, ' ')
+			.trim() || null
+	);
 }
 
 function readString(value: unknown): string | null {

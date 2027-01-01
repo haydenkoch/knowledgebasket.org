@@ -54,7 +54,8 @@ export function parseIcalEvents(rawContent: string): ParsedIcalEvent[] {
 		const uid = (textOf(value.uid) || key).trim();
 		const summary = textOf(value.summary);
 		const description = textOf(value.description);
-		const url = textOf(value.url).trim() || null;
+		// Some calendars put a site path here, which leads nowhere on its own.
+		const url = httpUrl(textOf(value.url).trim());
 		const descriptionUrl = url ? null : httpUrl(description.trim());
 		const dedupeKey = `${uid}|${start.toISOString()}`;
 		if (seen.has(dedupeKey)) continue;

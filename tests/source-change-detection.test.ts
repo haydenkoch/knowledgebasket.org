@@ -432,12 +432,14 @@ describe.runIf(Boolean(process.env.DATABASE_URL))('source change detection (data
 		expect((await candidatesOf(other.id))[0]?.status).toBe('pending_review');
 	});
 
-	it('leaves a closed opportunity for review and still publishes the next valid one', async () => {
+	it('leaves an opportunity that closed while waiting for review and still publishes the next valid one', async () => {
 		const source = await insertFundingSource('expired-then-valid');
 		await database
 			.update(schema.sources)
 			.set({ autoApprove: true, reviewRequired: false, confidenceScore: 5 })
 			.where(eq(schema.sources.id, source.id));
+		feeds.set(source.fetchUrl, [grant('expired', 'Open at first.')]);
+		await pipeline.ingestSource(source.id);
 		feeds.set(source.fetchUrl, [
 			{ ...grant('expired', 'Past deadline.'), deadline: '2000-04-10' },
 			grant('valid', 'Still open.')

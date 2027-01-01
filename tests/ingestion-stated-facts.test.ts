@@ -144,7 +144,7 @@ describe('listings imported before unknown values were left unknown', () => {
 			await runDedupeStrategies([], record, 's', lookup(stored), {
 				externalId: '1',
 				sourceContentHash: sourceChangeHash(record),
-				legacyContentHash: legacySourceChangeHash(record)
+				legacyContentHashes: [legacySourceChangeHash(record)]
 			})
 		).result;
 

@@ -145,9 +145,15 @@ Sources that need setup first:
 
 Reader settings:
 
-- All adapters accept optional text values in `fixedValues`. Region, city, state and timezone fill gaps.
+- All adapters accept optional text values in `fixedValues`. Region, city, state and timezone fill gaps. `location_city` and `location_state` also fill an empty place on a directory entry.
+- All adapters accept `skipTitles`, a list of short texts such as `["office closed", "council meeting"]`. A new item is left out when its title contains one of them as whole words, in any letter case. List each spelling, such as `canceled` and `cancelled`.
 - JSON job sources need `fieldMap` entries for `title` and `url`. Map a field with a path or with paths in braces inside a template. URL templates encode each inserted value.
 - HTML field rules can read job department and pay, read funding `rolling` prose, and use `find_date` to extract a date with a year from text.
+
+What an import leaves out:
+
+- New events that are over, new jobs and funding that have closed, and new jobs with no closing date that were posted 60 or more days ago. The source's check says how many. An item the source already brought in still gets its update.
+- Anything in a description that is not listing text. Readers follow the link for the rest.
 
 ### Update sources that are already seeded
 

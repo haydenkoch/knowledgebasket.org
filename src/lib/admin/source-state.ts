@@ -275,10 +275,17 @@ export const countList = (counts: [number, string][]) =>
 
 function readText(run: Run) {
 	if (!run.itemsFetched) return;
-	const { endedEventsSkipped: over = 0 } = (run.metrics ?? {}) as { endedEventsSkipped?: number };
+	// Checks from before each count was kept do not have it.
+	const {
+		endedEventsSkipped: over = 0,
+		closedListingsSkipped: closed = 0,
+		titlesSkipped = 0
+	} = (run.metrics ?? {}) as Record<string, number | undefined>;
 	const parts = countList([
-		[run.itemsNew - over, 'new'],
+		[run.itemsNew - over - closed - titlesSkipped, 'new'],
 		[over, 'already over'],
+		[closed, 'already closed'],
+		[titlesSkipped, 'left out by title'],
 		[run.itemsUpdated, 'changed'],
 		[run.itemsDuplicate, 'already listed'],
 		[run.itemsFailed, 'could not be read']

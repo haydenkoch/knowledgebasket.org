@@ -1,5 +1,5 @@
 import { pageTotal } from '$lib/server/page-total';
-import { NO_DEADLINE_TTL_DAYS } from '$lib/server/content-expiry';
+import { NO_DEADLINE_TTL_DAYS, postedTooLongAgo } from '$lib/server/content-expiry';
 import { requirePublishable, PublicationError } from '$lib/server/publication';
 import { and, asc, desc, eq, ilike, inArray, isNull, sql } from 'drizzle-orm';
 import { matchesWords } from '$lib/server/search-fold';
@@ -852,11 +852,7 @@ async function publishCandidateRecord(
 				kind: 'jobs'
 			});
 			// Publishing it would list it as already closed, as a passed deadline would.
-			if (
-				!previousData &&
-				!payload.applicationDeadline &&
-				Date.now() - payload.publishedAt.getTime() >= NO_DEADLINE_TTL_DAYS * 24 * 60 * 60 * 1000
-			)
+			if (!previousData && !payload.applicationDeadline && postedTooLongAgo(payload.publishedAt))
 				throw new PublicationError(
 					`This job was posted more than ${NO_DEADLINE_TTL_DAYS} days ago and gives no deadline. Check that it is still open.`
 				);

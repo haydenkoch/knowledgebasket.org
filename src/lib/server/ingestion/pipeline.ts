@@ -11,8 +11,12 @@ import {
 import { suggestOrganizationMatches } from '$lib/server/organizations';
 import { suggestVenueMatches } from '$lib/server/venues';
 import { approveCandidate } from '$lib/server/import-candidates';
-import { markListingsConfirmed } from '$lib/server/content-expiry';
-import { SITE_TIME_ZONE, zonedParts, zonedTime } from '$lib/utils/deadline';
+import {
+	isRollingFundingStatus,
+	markListingsConfirmed,
+	postedTooLongAgo
+} from '$lib/server/content-expiry';
+import { isDeadlinePast, SITE_TIME_ZONE, zonedParts, zonedTime } from '$lib/utils/deadline';
 import {
 	applyBestImage,
 	computeConfidence,
@@ -21,6 +25,7 @@ import {
 	addFieldProvenance
 } from './evidence';
 import { applyAiEnrichment, enrichmentKey, shouldRunAiEnrichment } from './ai-enrichment';
+import { listingText } from './descriptions';
 import { enrichNormalizedRecords } from './detail-enrichment';
 import { UNDATED_EVENT_MESSAGE } from './shared';
 import {
@@ -31,13 +36,18 @@ import {
 	readSourceLinks,
 	runDedupeStrategies,
 	sourceChangeHash,
-	legacySourceChangeHash,
+	legacySourceChangeHashes,
 	sourceItemKey
 } from './dedupe';
 import { adapterRegistry } from './registry';
 import { createSourceRun, recordSourceRunStages, updateSourceRun } from './source-runs';
 import { computeCandidatePriority, computeHealthStatus, computeNextCheckAt } from './status';
-import { applyFixedValues, buildAdapterConfig, validateSourceConfig } from './validation';
+import {
+	applyFixedValues,
+	buildAdapterConfig,
+	hasSkippedTitle,
+	validateSourceConfig
+} from './validation';
 import type {
 	CandidateConfidence,
 	DedupeLookup,
@@ -339,7 +349,7 @@ async function runIngestion(
 
 	let candidatesCreated = 0;
 	let updatesQueued = 0;
-	let endedEventsSkipped = 0;
+	const leftOut: Record<LeaveOutReason, number> = { ended: 0, closed: 0, title: 0 };
 	if (batchId) {
 		await options.assertLockHeld?.();
 		await touchSourceLinks(preview.candidates, now);
@@ -362,7 +372,7 @@ async function runIngestion(
 			// every later one; it is reported on the run instead.
 			try {
 				const written = await upsertImportedCandidate(source, batchId, candidate);
-				if (written.outcome === 'ended') endedEventsSkipped += 1;
+				if (written.leftOut) leftOut[written.leftOut] += 1;
 				const queued = written.outcome === 'created' || written.outcome === 'refreshed';
 				// An unchanged item still waiting gets another chance at automatic
 				// approval: an earlier attempt may have failed, or automatic
@@ -433,7 +443,12 @@ async function runIngestion(
 		autoApprovedCount,
 		warnings: preview.stages.flatMap((stage) => stage.warnings),
 		errors,
-		metrics: { ...buildRunMetrics(preview), endedEventsSkipped }
+		metrics: {
+			...buildRunMetrics(preview),
+			endedEventsSkipped: leftOut.ended,
+			closedListingsSkipped: leftOut.closed,
+			titlesSkipped: leftOut.title
+		}
 	});
 
 	return {
@@ -550,7 +565,8 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	);
 	const dated = dropUndatedEvents(sourceItems, enrichment);
 	sourceItems = dated.sourceItems;
-	enrichment = dated.enrichment;
+	const fullDescriptions = dated.enrichment.records.map((record) => record.description);
+	enrichment = { ...dated.enrichment, records: dated.enrichment.records.map(withListingText) };
 
 	normalizeResult = {
 		...normalizeResult,
@@ -615,7 +631,9 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 	// Fingerprint each item as the source listed it, before AI enrichment, whose
 	// output varies between runs. Change detection compares these.
 	const sourceContentHashes = imaged.records.map((record) => sourceChangeHash(record));
-	const legacyContentHashes = imaged.records.map((record) => legacySourceChangeHash(record));
+	const legacyContentHashes = imaged.records.map((record, index) =>
+		legacySourceChangeHashes(record, fullDescriptions[index]!)
+	);
 
 	const aiEnriched = await executeStage(
 		stages,
@@ -659,10 +677,10 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 				if (row.enriched) previous.set(key, row.facts as AiExtractedFacts);
 				else if (row.status !== 'pending_review' || row.reviewedAt) previous.set(key, null);
 			}
-			// Skipped events are not saved, so they would use up the allowance on every run.
+			// Items left out are not saved, so they would use up the allowance on every run.
 			imaged.records.forEach((record, index) => {
 				const key = enrichmentKey(sourceItems[index]!, sourceContentHashes[index]!);
-				if (isPastEvent(record, sourceItems[index]!.fields) && !previous.has(key))
+				if (!previous.has(key) && leaveOutReason(record, sourceItems[index]!.fields, config))
 					previous.set(key, null);
 			});
 			const enriched = await applyAiEnrichment(
@@ -676,7 +694,7 @@ async function runPreview(source: SourceRecord): Promise<IngestionPreviewResult>
 			);
 			return {
 				...imaged,
-				records: enriched.records,
+				records: enriched.records.map(withListingText),
 				fieldProvenance: enriched.fieldProvenance,
 				urlRoles: enriched.urlRoles,
 				extractedFacts: enriched.extractedFacts,
@@ -830,6 +848,35 @@ function isPastEvent(record: NormalizedRecord, fields: Record<string, unknown>) 
 	return !onlyPostDate && eventHasEnded(record);
 }
 
+type LeaveOutReason = 'ended' | 'closed' | 'title';
+
+/**
+ * Why a new item does not go into the queue: its title is one the source is set to skip, its event
+ * is over, or approval would refuse it because applications have closed. Null when it belongs there.
+ */
+export function leaveOutReason(
+	record: NormalizedRecord,
+	fields: Record<string, unknown>,
+	config: AdapterConfig
+): LeaveOutReason | null {
+	if (hasSkippedTitle(record, config)) return 'title';
+	if (isPastEvent(record, fields)) return 'ended';
+	const closed =
+		record.coil === 'jobs'
+			? record.closing_date
+				? isDeadlinePast(record.closing_date)
+				: Boolean(record.posted_date) && postedTooLongAgo(new Date(record.posted_date!))
+			: record.coil === 'funding' &&
+				(record.status === 'closed' ||
+					(!isRollingFundingStatus(record.status) && isDeadlinePast(record.deadline)));
+	return closed ? 'closed' : null;
+}
+
+function withListingText(record: NormalizedRecord): NormalizedRecord {
+	const description = listingText(record.description);
+	return description === record.description ? record : { ...record, description };
+}
+
 /**
  * Normalize one item at a time so each record stays paired with the item it
  * came from. Adapters drop items they cannot normalize, which would otherwise
@@ -868,7 +915,7 @@ async function buildPreviewCandidates(
 	parsedItems: ParsedItem[],
 	normalizedRecords: NormalizedRecord[],
 	sourceContentHashes: string[],
-	artifacts: Omit<CandidateArtifacts, 'records'> & { legacyContentHashes: string[] }
+	artifacts: Omit<CandidateArtifacts, 'records'> & { legacyContentHashes: string[][] }
 ): Promise<PreviewCandidate[]> {
 	const sourceLinks = await readSourceLinks(source.id, parsedItems);
 	const dedupeLookup: DedupeLookup = {
@@ -882,7 +929,7 @@ async function buildPreviewCandidates(
 		const parsedItem = parsedItems[index]!;
 		const fingerprint = contentFingerprint(normalizedData);
 		const sourceContentHash = sourceContentHashes[index] ?? fingerprint;
-		const legacyContentHash = artifacts.legacyContentHashes[index];
+		const legacyContentHashes = artifacts.legacyContentHashes[index];
 		const key = compositeKey(normalizedData);
 		const dedupe = await runDedupeStrategies(
 			source.dedupeStrategies,
@@ -893,7 +940,7 @@ async function buildPreviewCandidates(
 				externalId: parsedItem.sourceItemId,
 				sourceItemUrl: parsedItem.sourceItemUrl,
 				sourceContentHash,
-				legacyContentHash
+				legacyContentHashes
 			}
 		);
 
@@ -906,7 +953,7 @@ async function buildPreviewCandidates(
 			positionalId: parsedItem.positionalId,
 			contentFingerprint: fingerprint,
 			sourceContentHash,
-			legacyContentHash,
+			legacyContentHashes,
 			compositeKeyRaw: key.raw,
 			compositeKeyHash: key.hash,
 			dedupe,
@@ -936,9 +983,10 @@ type CandidateWrite = {
 	 * created: a new open review item. refreshed: an open item replaced by a
 	 * changed version. unchanged: the open item already has this version.
 	 * skipped: a reviewer rejected this version, or another source's open item
-	 * has the same content. ended: a new event that is already over.
+	 * has the same content, or a new item was left out (`leftOut` says why).
 	 */
-	outcome: 'created' | 'refreshed' | 'unchanged' | 'skipped' | 'ended';
+	outcome: 'created' | 'refreshed' | 'unchanged' | 'skipped';
+	leftOut?: LeaveOutReason;
 	/** The open item's review state, when the outcome is unchanged. */
 	status?: (typeof importedCandidates.$inferSelect)['status'];
 	/** The open item as saved, when the outcome is unchanged. */
@@ -982,7 +1030,8 @@ async function upsertImportedCandidate(
 	const sameVersion =
 		existing?.sourceContentHash === candidate.sourceContentHash ||
 		(existing?.status === 'needs_info' &&
-			existing.sourceContentHash === candidate.legacyContentHash);
+			existing.sourceContentHash !== null &&
+			candidate.legacyContentHashes?.includes(existing.sourceContentHash));
 	const fillMissingFacts =
 		sameVersion &&
 		existing?.status === 'pending_review' &&
@@ -1084,11 +1133,13 @@ async function upsertImportedCandidate(
 		return { id: null, outcome: 'skipped' };
 	}
 
-	if (
-		candidate.dedupe.result === 'new' &&
-		isPastEvent(candidate.normalizedData, candidate.rawData)
-	) {
-		return { id: null, outcome: 'ended' };
+	if (candidate.dedupe.result === 'new') {
+		const leftOut = leaveOutReason(
+			candidate.normalizedData,
+			candidate.rawData,
+			buildAdapterConfig(source)
+		);
+		if (leftOut) return { id: null, outcome: 'skipped', leftOut };
 	}
 
 	// The open-item unique indexes turn a same-content item already queued by
@@ -1169,7 +1220,7 @@ async function wasRejectedUnchanged(sourceId: string, candidate: PreviewCandidat
 	const sameVersion = or(
 		inArray(importedCandidates.sourceContentHash, [
 			candidate.sourceContentHash,
-			candidate.legacyContentHash ?? candidate.sourceContentHash
+			...(candidate.legacyContentHashes ?? [])
 		]),
 		and(
 			isNull(importedCandidates.sourceContentHash),

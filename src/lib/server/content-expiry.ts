@@ -24,6 +24,11 @@ import { SITE_TIME_ZONE } from '$lib/utils/deadline';
 export { SITE_TIME_ZONE };
 export const NO_DEADLINE_TTL_DAYS = 60;
 
+/** Whether a job with no deadline was posted so long ago that it would be listed as closed. */
+export function postedTooLongAgo(postedAt: Date, now = new Date()): boolean {
+	return now.getTime() - postedAt.getTime() >= NO_DEADLINE_TTL_DAYS * 24 * 60 * 60 * 1000;
+}
+
 type Expr = SQLWrapper;
 
 /** When a deadline stops accepting applications. Mirrors deadlineCutoff in $lib/utils/deadline. */

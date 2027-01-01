@@ -19,9 +19,10 @@ import type {
 	AdapterConfig,
 	Coil,
 	IngestionAdapter,
+	NormalizedRecord,
 	SourceRecord
 } from '../src/lib/server/ingestion/types';
-import { validateSourceConfig } from '../src/lib/server/ingestion/validation';
+import { applyFixedValues, validateSourceConfig } from '../src/lib/server/ingestion/validation';
 
 const site = 'https://list.example.invalid';
 const source = (
@@ -434,6 +435,50 @@ it('uses link-only calendar descriptions when the event has no URL', async () =>
 		expect(original.records[0]).toMatchObject({ url: url ?? null, description });
 	}
 });
+
+it('uses the link in the description when the event gives only a site path', async () => {
+	const link = 'https://calendar.example.invalid/calendar.aspx?EID=7';
+	const path = '/common/modules/iCalendar/iCalendar.aspx?feed=calendar&catID=14';
+	const [linked] = (await read(icalGenericAdapter, calendar(' ' + link, path), 'events')).records;
+	expect(linked).toMatchObject({ url: link, description: null });
+	const [plain] = (await read(icalGenericAdapter, calendar('Bring a chair', path), 'events'))
+		.records;
+	expect(plain).toMatchObject({ url: null, description: 'Bring a chair' });
+});
+
+it('reads a calendar with no events, but not a web page or an empty reply', async () => {
+	const empty = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:sample\r\nEND:VCALENDAR\r\n';
+	expect((await read(icalGenericAdapter, empty, 'events')).records).toEqual([]);
+	for (const body of ['<!doctype html><title>Calendar</title>', '']) {
+		const parsed = await icalGenericAdapter.parse(body, {});
+		expect(parsed.success).toBe(false);
+	}
+});
+
+it('fills an empty place on a directory entry from the fixed location', () => {
+	const config = { fixedValues: { location_city: 'Example', location_state: 'California' } };
+	const entry = { coil: 'red_pages', title: 'Sample', city: null, state: '' };
+	const fill = (record: object) => applyFixedValues(record as NormalizedRecord, config);
+	expect(fill(entry)).toEqual({ ...entry, city: 'Example', state: 'CA' });
+	expect(fill({ ...entry, city: 'Reno', state: 'NV' })).toMatchObject({
+		city: 'Reno',
+		state: 'NV'
+	});
+	// Remote work with no stated place is not given one.
+	const job = { coil: 'jobs', location_city: null, location_state: null, is_remote: true };
+	expect(fill(job)).toEqual(job);
+});
+
+it.each(['office closed', [''], ['  '], [3], {}, null])('rejects skipTitles %j', (skipTitles) =>
+	expect(validateSourceConfig(source('ical_generic', 'events', { skipTitles })).errors).toEqual([
+		'skipTitles must be a list of texts, none of them empty.'
+	])
+);
+
+it('accepts a skipTitles list', () =>
+	expect(
+		validateSourceConfig(source('ical_generic', 'events', { skipTitles: ['office closed'] })).valid
+	).toBe(true));
 
 it('keeps the existing readers’ items, records, ids and hashes', async () => {
 	const results = [

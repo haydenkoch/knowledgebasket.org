@@ -82,6 +82,18 @@ export function legacySourceChangeHash(record: NormalizedRecord): string {
 	return sourceChangeHash(asFirstImported(record));
 }
 
+/**
+ * The hashes earlier imports may have stored for the same listing, when descriptions were kept
+ * whole, so that a listing the source has not edited does not look changed.
+ */
+export function legacySourceChangeHashes(
+	record: NormalizedRecord,
+	fullDescription: string | null
+): string[] {
+	const listed = { ...record, description: fullDescription };
+	return [legacySourceChangeHash(listed), sourceChangeHash(listed)];
+}
+
 export function compositeKey(record: NormalizedRecord): { raw: string; hash: string } {
 	let parts: string[];
 
@@ -121,7 +133,7 @@ export async function runDedupeStrategies(
 		externalId?: string | null;
 		sourceItemUrl?: string | null;
 		sourceContentHash?: string | null;
-		legacyContentHash?: string | null;
+		legacyContentHashes?: string[];
 	}
 ): Promise<DedupeCheckResult> {
 	// An item this source already published is identified by its own link, so
@@ -136,7 +148,7 @@ export async function runDedupeStrategies(
 				link.contentHash &&
 				options?.sourceContentHash &&
 				link.contentHash !== options.sourceContentHash &&
-				link.contentHash !== options.legacyContentHash
+				!options.legacyContentHashes?.includes(link.contentHash)
 			);
 			return {
 				result: changed ? 'update' : 'duplicate',

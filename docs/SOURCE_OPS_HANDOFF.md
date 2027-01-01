@@ -145,10 +145,15 @@ Sources that need setup first:
 
 Reader settings:
 
-- All adapters accept optional text values in `fixedValues`. Region, city, state and timezone fill gaps. `location_city` and `location_state` also fill an empty place on a directory entry.
+- All adapters accept optional text values in `fixedValues`. Region, city, state and timezone fill gaps. `location_city` and `location_state` also fill an empty place on a directory entry. Other values, such as `event_type`, replace what the listing says.
 - All adapters accept `skipTitles`, a list of short texts such as `["office closed", "council meeting"]`. A new item is left out when its title contains one of them as whole words, in any letter case. List each spelling, such as `canceled` and `cancelled`.
 - JSON job sources need `fieldMap` entries for `title` and `url`. Map a field with a path or with paths in braces inside a template. URL templates encode each inserted value.
-- HTML field rules can read job department and pay, read funding `rolling` prose, and use `find_date` to extract a date with a year from text.
+- HTML field rules can read job department and pay, read funding `rolling` prose, and use `find_date` to extract a date with a year from text. A pattern is matched against the text without its outer spaces.
+- HTML funding is typed `grant`. Give the source a `funding_type` rule when it lists other things: the type is then `grant`, `fellowship`, `scholarship`, `loan`, `award` or `other` as the page states it, and otherwise empty.
+- A funding status that reads "Last Deadline:" or "Most Recent Deadline:" and a past month or date counts as closed.
+- HTML paging reads at most 20 pages.
+- Grants.gov sources ask for `posted` opportunities only. A forecast has no deadline and would queue as open; it comes in once it is posted.
+- A city holds one town. Choices of towns, buildings, counties and words such as `Remote` are left out of it, and `Remote` marks a job remote.
 
 What an import leaves out:
 

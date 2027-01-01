@@ -164,7 +164,10 @@ export const grantsGovApiAdapter: IngestionAdapter = {
 				const fields = item.fields;
 				// search2 hits name their fields title, number, agency and agencyCode;
 				// older payloads use opportunityTitle, opportunityNumber and agencyName.
-				const agency = readString(fields.agencyName) ?? readString(fields.agency);
+				const agency = agencyName(
+					readString(fields.agencyName) ?? readString(fields.agency),
+					readString(fields.agencyCode)
+				);
 				const link = normalizeUrl(opportunityUrl(fields));
 				const status = opportunityStatus(fields.oppStatus);
 				const closeDate = status === 'upcoming' ? null : parseDateLike(fields.closeDate);
@@ -281,6 +284,22 @@ function getPath(data: unknown, path: string) {
 		if (!current || typeof current !== 'object') return undefined;
 		return (current as Record<string, unknown>)[segment];
 	}, data);
+}
+
+/**
+ * "Administration for Children and Families - ORR" under code HHS-ACF-ORR ends in the office's
+ * code. An ending is dropped only when the agency code ends with it, so "- FEMA" under DHS-DHS
+ * stays. A leading office number such as "69A345" goes too.
+ */
+function agencyName(name: string | null, code: string | null): string | null {
+	if (!name) return null;
+	const [, plain, ending] =
+		name.match(/^(.*?)(?:\s*-\s*|\s{2,})([A-Za-z/]+)(?: Production)?$/) ?? [];
+	const office = code?.split('-').at(-1) ?? '';
+	const repeated = ending
+		?.split('/')
+		.some((part) => /^[A-Z]{2,}$/.test(part) && office.endsWith(part));
+	return (repeated ? plain! : name).replace(/^\d{2}[A-Z]\d{3,4}\s+/, '').replace(/\s+/g, ' ');
 }
 
 /** The listing's own link, or its Grants.gov detail page when a search2 hit has only an id. */

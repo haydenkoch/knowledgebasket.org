@@ -15,6 +15,7 @@ const FIXED_FIELDS = [
 	'publisher',
 	'organization_type',
 	'resource_type',
+	'event_type',
 	...FILL_GAPS
 ];
 

@@ -38,6 +38,12 @@ const IN_SENTENCE =
 // "award number 720-555-0134" is not a phone number.
 const OTHER_NUMBER =
 	/\b(?:grant|opportunity|award|contract|permit|reference|case|job|requisition|announcement|solicitation|account)\s*(?:#|no\.?|numbers?)\s*[:#]?\s*$|\bid\s*[:#]?\s*$/i;
+// "Applicants can call." no longer says who to call, so the whole sentence goes.
+const LOST_OBJECT =
+	/\b(?:can|may|might|could|should|must)\s+(?:be\s+)?(?:call|e-?mail|text)(?:ed)?$/i;
+// A mark no listing text holds, and the sentence around it.
+const CUT = '\uE000';
+const CUT_SENTENCE = /[^\s.!?>](?:[^.!?\n>]|[.!?](?!\s+\p{Lu})){0,300}?\uE000[ \t]*[.!?]?[ \t]*/gu;
 const CONTACT_LINK =
 	/<a\s[^<>]{0,500}?\bhref\s?=\s?["']?\s?(?:mailto|tel|sms):[^<>]{0,500}>([\s\S]{0,500}?)<\/a\s?>/gi;
 
@@ -58,6 +64,9 @@ export function listingText(description: string | null): string | null {
 		// A word the sentence needs stays: "call for details", "register by phone".
 		const inSentence = !please && /^\s*$/.test(lead) && IN_SENTENCE.test(before);
 		const kept = inSentence || (goesOn && VERB.test(label)) ? label.replace(/\s?[:.]$/, '') : '';
+		const ends = tail === '.' || (!tail && /^\s*(?:[.!?]|$)/.test(after));
+		if (ends && LOST_OBJECT.test((before + (kept && lead + please + kept)).trimEnd()))
+			return (kept && lead + please + kept) + CUT + tail + next;
 		if (kept) return lead + please + kept + tail + next;
 
 		// Nothing is left of the clause, so the marks that joined it go too. The space or line break
@@ -69,6 +78,8 @@ export function listingText(description: string | null): string | null {
 	});
 	if (text === description) return description;
 	const tidy = text
+		.replace(CUT_SENTENCE, '')
+		.replaceAll(CUT, '')
 		.replace(/[ \t]?\([\s,;|/]{0,8}\)/g, '')
 		.replace(/(?<![ \t])[ \t]+$/gm, '')
 		.replace(/^[\s,;|]+|(?<![\s,;:|–—-])[\s,;:|–—-]+$/g, '');

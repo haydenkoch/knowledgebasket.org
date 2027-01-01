@@ -8,6 +8,7 @@ import {
 	extractPath,
 	fetchText,
 	findDate,
+	findLastDay,
 	jobLocation,
 	parseDateDetail,
 	parseDateField,
@@ -75,7 +76,7 @@ type HtmlSelectorConfig = AdapterConfig & {
 };
 
 // The most one source can read in a run, whatever its settings say.
-const MAX_PAGES = 10;
+const MAX_PAGES = 20;
 const MIN_PAGE_DELAY_MS = 1000;
 const PAGE_BREAK = '\n<!-- next page -->\n';
 
@@ -173,7 +174,7 @@ export const htmlSelectorAdapter: IngestionAdapter = {
 		items.forEach((item, index) => {
 			try {
 				if (coil === 'events') records.push(normalizeEvent(item, config));
-				else if (coil === 'funding') records.push(normalizeFunding(item));
+				else if (coil === 'funding') records.push(normalizeFunding(item, config));
 				else if (coil === 'jobs') records.push(normalizeListedJob(item.fields, config));
 				else if (coil === 'red_pages') records.push(normalizeRedPages(item));
 				else throw new Error(`HTML adapter does not support ${coil}`);
@@ -293,9 +294,10 @@ function extractItem($: CheerioAPI, element: HtmlNode, config: HtmlSelectorConfi
 					? root
 					: root.find(rule.selector).first();
 			const value = extractRuleValue(target, rule);
+			// Markup indents its text, which a pattern's ^ and $ would otherwise have to allow for.
 			const raw =
 				rule.pattern && value !== null
-					? (value.match(new RegExp(rule.pattern, 'iu'))?.[1] ?? null)
+					? (value.trim().match(new RegExp(rule.pattern, 'iu'))?.[1] ?? null)
 					: value;
 			fields[key] = applyTransform(raw, rule.transform);
 			// Keep words such as "Ongoing" that are not a date.
@@ -421,13 +423,28 @@ function normalizeEvent(item: ParsedItem, config?: AdapterConfig): NormalizedEve
 	};
 }
 
-function normalizeFunding(item: ParsedItem): NormalizedFunding {
+const FUNDING_TYPES = ['grant', 'fellowship', 'scholarship', 'loan', 'award', 'other'] as const;
+
+/**
+ * A grant, unless the source has a `funding_type` rule: then the type the page states, or none.
+ */
+function fundingType(item: ParsedItem, config?: AdapterConfig): NormalizedFunding['funding_type'] {
+	if (!(config as HtmlSelectorConfig | undefined)?.fieldRules?.funding_type) return 'grant';
+	const stated = readString(item.fields.funding_type)?.toLowerCase().replace(/s$/, '');
+	return FUNDING_TYPES.find((type) => type === stated) ?? null;
+}
+
+function normalizeFunding(item: ParsedItem, config?: AdapterConfig): NormalizedFunding {
 	const status = readString(item.fields.status)?.toLowerCase();
 	const closed = status === 'closed' || status === 'deadline passed';
 	const declaredRolling = !closed && statesRolling([status]);
 	const deadline = declaredRolling ? null : parseDateLike(item.fields.deadline ?? item.fields.date);
+	// "Last deadline: May 2022" with no date to come says applications have closed.
+	const lastDeadline = status?.match(/^(?:last|most recent) deadline:?\s*(.+)$/)?.[1];
+	const lapsed = deadline === null && isDeadlinePast(findLastDay(lastDeadline ?? ''));
 	const isRolling =
 		!closed &&
+		!lapsed &&
 		(declaredRolling ||
 			(deadline === null &&
 				statesRolling(
@@ -447,7 +464,7 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 		tags: splitTags(item.fields.category),
 		region: null,
 		image_url: null,
-		funding_type: 'grant',
+		funding_type: fundingType(item, config),
 		amount_min: null,
 		amount_max: null,
 		amount_description: null,
@@ -459,7 +476,7 @@ function normalizeFunding(item: ParsedItem): NormalizedFunding {
 		application_url: normalizeUrl(readString(item.fields.application_url)) ?? url,
 		opportunity_number: item.sourceItemId,
 		cfda_number: null,
-		status: closed || isDeadlinePast(deadline) ? 'closed' : 'open'
+		status: closed || lapsed || isDeadlinePast(deadline) ? 'closed' : 'open'
 	};
 }
 

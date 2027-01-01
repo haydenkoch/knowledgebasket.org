@@ -103,7 +103,8 @@ export function selectPrimaryImageCandidate(candidates: ImageCandidate[]) {
 
 export function applyBestImage(record: NormalizedRecord, candidates: ImageCandidate[]) {
 	const primary = selectPrimaryImageCandidate(candidates);
-	if (!primary?.url) return record;
+	// A site's logo or banner is not the item's picture, even when it is the only one.
+	if (!primary?.url || primary.isMeaningful === false) return record;
 	if (record.image_url && !isGenericImageUrl(record.image_url)) return record;
 	return { ...record, image_url: primary.url };
 }

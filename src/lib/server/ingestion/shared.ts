@@ -9,7 +9,8 @@ import type {
 	FetchResult,
 	FetchStatus,
 	SourceRecord,
-	NormalizedJob
+	NormalizedJob,
+	NormalizedRecord
 } from './types';
 
 export const INGESTION_USER_AGENT = 'KnowledgeBasket-SourceOps/1.0 (+https://knowledgebasket.org)';
@@ -335,6 +336,83 @@ export function remoteWithoutPlace(city: string | null): boolean {
 	return !city || /^(?:(?:fully|100%)\s+)?remote(?:\s+(?:only|work))?[.!]?$/i.test(city);
 }
 
+// A word for a building or a business. "Reno" in "Grand Sierra Resort – Reno" is the town.
+const VENUE = /\b(?:building|casino|clinic|hospital|hotel|resort)\b/i;
+const VENUE_THEN_TOWN =
+	/\b(?:building|casino|center|centre|clinic|hospital|hotel|resort)\b.*(?:,|\s[-–—]\s)\s*([^,–—-]+)$/i;
+const ROOM = /\b(?:room|floor|suite|wing|annex|office)\b/i;
+// Before a state's name, these belong to the town's name: "Fort Washington", "West Virginia".
+const PART_OF_NAME =
+	/(?:^|\s)(?:north|south|east|west|northern|southern|eastern|western|central|upper|lower|greater|rural|coastal|little|old|new|port|fort|ft\.?|mount|mt\.?|lake|saint|st\.?|of|the|and|in|at|on|state)$/i;
+
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/** The one town a city field holds, with its state. The city is null when it is not one town. */
+function townAndState(written: string, state: string | null) {
+	let city: string | null = oneLine(written);
+	if (/^(?:washington,? )?d\.?c\.?$/i.test(city) && (!state || state === 'DC'))
+		return { city: 'Washington', state: 'DC' };
+	// "Truth or Consequences" is one town.
+	if (/(?<!\btruth) or /i.test(city)) {
+		// Two places may be in two states, and then neither state is the listing's.
+		return { city: null, state: state && statedState(`${city}, ${state}`) };
+	}
+	if (VENUE.test(city) || VENUE_THEN_TOWN.test(city)) {
+		const town: string = city.match(VENUE_THEN_TOWN)?.[1]?.trim() ?? '';
+		city = town && !VENUE.test(town) && !ROOM.test(town) && looksLikePlace(town) ? town : null;
+	}
+	if (
+		!city ||
+		city.includes(',') ||
+		remoteWithoutPlace(city) ||
+		/\ball areas\b|\bcounty$|^(?:united states(?: of america)?|usa?)$/i.test(city)
+	)
+		return { city: null, state };
+	const [, town, name] =
+		city.match(new RegExp(`^(.*\\S) (${Object.keys(US_STATES).join('|')})$`, 'i')) ?? [];
+	const named = stateCode(name);
+	return town && named && (!state || state === named) && !PART_OF_NAME.test(town)
+		? { city: town, state: named }
+		: { city, state };
+}
+
+/**
+ * Tidies the places a source wrote: line breaks become spaces, a "City, ST" written twice is read
+ * once, and a city field is left with one town or nothing.
+ */
+export function tidyPlaces(record: NormalizedRecord): NormalizedRecord {
+	const result = { ...record };
+	const text = (field: string) => {
+		const value: unknown = Reflect.get(result, field);
+		return typeof value === 'string' ? value : null;
+	};
+	let changed = false;
+	const set = (field: string, value: string | boolean | null) => {
+		if (Reflect.get(result, field) === value) return;
+		Reflect.set(result, field, value);
+		changed = true;
+	};
+	for (const field of ['location_name', 'location_address', 'address']) {
+		const value = text(field);
+		if (value !== null) set(field, oneLine(value).replace(/^(.+?, [A-Z]{2}), \1$/, '$1') || null);
+	}
+	const [cityField, stateField] =
+		record.coil === 'red_pages' ? ['city', 'state'] : ['location_city', 'location_state'];
+	const written = text(cityField);
+	if (written !== null) {
+		const { city, state } = townAndState(written, text(stateField));
+		set(cityField, city);
+		set(stateField, state);
+		if (
+			record.coil === 'jobs' &&
+			!record.is_hybrid &&
+			/^(?:(?:fully|100%) )?remote\b/i.test(written)
+		)
+			set('is_remote', true);
+	}
+	return changed ? result : record;
+}
+
 export function splitTags(value: unknown): string[] {
 	if (Array.isArray(value)) {
 		return value
@@ -501,6 +579,18 @@ export function findDate(value: string): string | null {
 	if (date.includes('-')) return calendarDay(Number(first), Number(second) - 1, Number(third));
 	const month = date.includes('/') ? Number(first) - 1 : monthIndex(first);
 	return calendarDay(Number(third), month, Number(second));
+}
+
+/** The day "May 2, 2022" names, or the last day of "May 2022". */
+export function findLastDay(value: string): string | null {
+	const day = findDate(value);
+	if (day) return day;
+	const [, name, year] = value.match(/\b([a-z]{3,9})\.?,?\s+(\d{4})\b/i) ?? [];
+	const month = name ? monthIndex(name) : -1;
+	// Day 0 of the next month is the last day of this one.
+	return month < 0
+		? null
+		: new Date(Date.UTC(Number(year), month + 1, 0)).toISOString().slice(0, 10);
 }
 
 export function parseNumberLike(value: unknown): number | null {

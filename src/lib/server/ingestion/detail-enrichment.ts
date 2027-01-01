@@ -66,14 +66,19 @@ export async function enrichNormalizedRecords(
 	}
 
 	const warnings: string[] = [];
-	const nextRecords: NormalizedRecord[] = [];
-	const fieldProvenance: FieldProvenanceMap[] = [];
-	const urlRoles: UrlRoleMap[] = [];
-	const imageCandidates: ImageCandidate[][] = [];
-	const diagnostics: Array<Record<string, unknown>> = [];
+	// Filled by index, so the order of reading does not change the order of the results.
+	const nextRecords = [...records];
+	const fieldProvenance: FieldProvenanceMap[] = records.map(() => ({}));
+	const urlRoles: UrlRoleMap[] = records.map(() => ({}));
+	const imageCandidates: ImageCandidate[][] = records.map(() => []);
+	const diagnostics: Array<Record<string, unknown>> = records.map(() => ({}));
 	const startedAt = Date.now();
+	// Each run starts somewhere else, so a source too big to finish in time does not leave
+	// the same listings unread every time.
+	const start = Math.floor(Math.random() * records.length);
 
-	for (let index = 0; index < records.length; index += 1) {
+	for (let offset = 0; offset < records.length; offset += 1) {
+		const index = (start + offset) % records.length;
 		const record = records[index]!;
 		const parsedItem = parsedItems[index];
 		const detailUrl = getDetailUrl(enrichment, parsedItem, record);
@@ -83,14 +88,7 @@ export async function enrichNormalizedRecords(
 		let images: ImageCandidate[] = [];
 		let recordDiagnostics: Record<string, unknown> = {};
 
-		if (!detailUrl) {
-			nextRecords.push(record);
-			fieldProvenance.push(provenance);
-			urlRoles.push(links);
-			imageCandidates.push(images);
-			diagnostics.push(recordDiagnostics);
-			continue;
-		}
+		if (!detailUrl) continue;
 
 		links = addUrlEvidence(links, {
 			url: detailUrl,
@@ -120,7 +118,7 @@ export async function enrichNormalizedRecords(
 			if (enrichment.selectorsOnly) {
 				recordDiagnostics.listedValues = listedValues(record, next);
 			}
-			nextRecords.push(next);
+			nextRecords[index] = next;
 		} catch (error) {
 			warnings.push(
 				`${record.title}: ${error instanceof Error ? error.message : 'Page enrichment failed'}`
@@ -129,13 +127,12 @@ export async function enrichNormalizedRecords(
 				detailEnrichmentFailed: true,
 				detailUrl
 			};
-			nextRecords.push(record);
 		}
 
-		fieldProvenance.push(provenance);
-		urlRoles.push(links);
-		imageCandidates.push(images);
-		diagnostics.push(recordDiagnostics);
+		fieldProvenance[index] = provenance;
+		urlRoles[index] = links;
+		imageCandidates[index] = images;
+		diagnostics[index] = recordDiagnostics;
 	}
 
 	return {

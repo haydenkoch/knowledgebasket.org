@@ -94,9 +94,12 @@ describe('reading a listing’s own page', () => {
 			vi.fn(async () => html())
 		);
 		found.rows = [];
+		// Reading starts at the first listing unless a test says otherwise.
+		vi.spyOn(Math, 'random').mockReturnValue(0);
 	});
 
 	afterEach(() => {
+		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 		vi.useRealTimers();
 	});
@@ -235,5 +238,48 @@ describe('reading a listing’s own page', () => {
 		expect(fetch).toHaveBeenCalledTimes(1);
 		expect(result.records).toHaveLength(2);
 		expect(result.diagnostics[1]).toMatchObject({ detailEnrichmentFailed: true });
+	});
+
+	it('starts at a later listing on another run, wraps around and keeps the order', async () => {
+		vi.useFakeTimers();
+		vi.mocked(Math.random).mockReturnValue(0.9);
+		const opened: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: string | URL) => {
+				opened.push(String(input));
+				vi.advanceTimersByTime(3 * 60 * 1000);
+				return html();
+			})
+		);
+		const urls = ['a', 'b', 'c'].map((name) => `https://jobs.example.invalid/${name}`);
+		const result = await enrichNormalizedRecords(
+			FULL,
+			urls.map((url) => ({ fields: {}, sourceItemId: url, sourceItemUrl: url })),
+			urls.map(listed)
+		);
+		expect(opened).toEqual([urls[2], urls[0]]);
+		expect(result.records.map((record) => record.url)).toEqual(urls);
+		expect(result.records.map((record) => Boolean(record.description))).toEqual([
+			true,
+			false,
+			true
+		]);
+		expect(result.fieldProvenance.map((fields) => 'description' in fields)).toEqual([
+			true,
+			false,
+			true
+		]);
+		expect(result.diagnostics.map((item) => Boolean(item.detailEnrichmentFailed))).toEqual([
+			false,
+			true,
+			false
+		]);
+		expect(result.urlRoles.map((roles) => Object.keys(roles).length > 0)).toEqual([
+			false,
+			true,
+			false
+		]);
+		expect(result.imageCandidates).toEqual([[], [], []]);
 	});
 });

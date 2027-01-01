@@ -33,8 +33,11 @@ type AdminQueueSection = {
 	key: ReviewEntry['kind'];
 	title: string;
 	/** This kind by itself. */
-	href: `/admin?tab=${string}` | '/admin/sources/review';
+	href?: `/admin?tab=${string}` | `/admin/sources/review${'' | `?coil=${string}`}`;
+	/** How many of this kind the chosen tab lists. */
 	count: number;
+	/** How many items this kind's own tab lists: for a type, its submissions and its imports. */
+	waiting: number;
 	/** How many of this kind are on earlier pages. */
 	offset: number;
 	items: ReviewEntry[];
@@ -62,7 +65,11 @@ const kinds = [
 ] as const satisfies ReviewEntry['kind'][];
 type Kind = (typeof kinds)[number];
 
-/** How many items of each kind wait, in one small query. */
+const isType = (kind: string): kind is CoilKey => kind in coilLabels;
+/** The name imports are stored under for a type of listing. */
+const importCoil = (type: CoilKey) => (type === 'redpages' ? 'red_pages' : type);
+
+/** How many items of each kind wait, and how many of the imports are of each type, in one small query. */
 async function getWaitingCounts(isAdmin: boolean) {
 	const pending = (
 		table:
@@ -81,44 +88,66 @@ async function getWaitingCounts(isAdmin: boolean) {
 		toolbox: pending(toolboxResources),
 		// Claims are decided on the organization page, which only site admins can open.
 		claims: isAdmin ? pending(claims) : sql`0`,
-		source_candidates: db.$count(importedCandidates, openImport)
+		source_candidates: sql`select coalesce(sum(n), 0) from open_imports`
 	};
-	const [row] = await db.execute<Record<Kind, number>>(
-		sql`select ${sql.join(
+	const [{ imports, ...counts }] = await db.execute<
+		Record<Kind, number> & { imports: Partial<Record<string, number>> }
+	>(
+		sql`with open_imports as (
+			select ${importedCandidates.coil} as coil, count(*)::int as n
+			from ${importedCandidates} where ${openImport} group by 1
+		)
+		select ${sql.join(
 			kinds.map((kind) => sql`(${waiting[kind]})::int as ${sql.identifier(kind)}`),
 			sql`, `
-		)}`
+		)}, (select coalesce(json_object_agg(coil, n), '{}') from open_imports) as imports`
 	);
-	return row;
+	return {
+		counts: counts as Record<Kind, number>,
+		importsOf: (type: CoilKey) => imports[importCoil(type)] ?? 0,
+		/** Each item once: an import is counted as an import, not again under its type. */
+		everything: kinds.reduce((sum, kind) => sum + counts[kind], 0)
+	};
 }
 
 /** How many items the inbox holds, for the sidebar. */
 export async function getWaitingCount(isAdmin: boolean) {
-	const counts = await getWaitingCounts(isAdmin);
-	return kinds.reduce((sum, kind) => sum + counts[kind], 0);
+	return (await getWaitingCounts(isAdmin)).everything;
 }
 
-/** One page of what waits: every kind one after the other, or only the kinds in a tab. */
+/**
+ * One page of what waits: every kind one after the other, or only the kinds in a tab. The tab of a
+ * type has its submissions and then its imports.
+ */
 export async function getAdminQueueSnapshot(tab = 'all', page = 1, isAdmin = false) {
-	const counts = await getWaitingCounts(isAdmin);
-	const inTab = (kind: Kind) => {
-		if (tab === 'all') return true;
-		if (tab === 'submissions') return kind in coilLabels;
-		return kind === (tab === 'sources' ? 'source_candidates' : tab);
+	const { counts, importsOf, everything } = await getWaitingCounts(isAdmin);
+	const type = isType(tab) ? tab : undefined;
+	const countInTab = (kind: Kind) => {
+		if (type && kind === 'source_candidates') return importsOf(type);
+		const inTab =
+			tab === 'all' ||
+			(tab === 'submissions'
+				? isType(kind)
+				: kind === (tab === 'sources' ? 'source_candidates' : tab));
+		return inTab ? counts[kind] : 0;
 	};
 	// The part of each kind that falls on this page.
 	const start = (page - 1) * REVIEW_PAGE_SIZE;
-	const parts = {} as Record<Kind, { offset: number; limit: number }>;
+	const parts = {} as Record<Kind, { count: number; offset: number; limit: number }>;
 	let total = 0;
 	for (const kind of kinds) {
-		const count = inTab(kind) ? counts[kind] : 0;
+		const count = countInTab(kind);
 		const within = (place: number) => Math.min(count, Math.max(0, place - total));
 		const offset = within(start);
-		parts[kind] = { offset, limit: within(start + REVIEW_PAGE_SIZE) - offset };
+		parts[kind] = { count, offset, limit: within(start + REVIEW_PAGE_SIZE) - offset };
 		total += count;
 	}
-	async function load<T>(kind: Kind, list: (part: (typeof parts)[Kind]) => PromiseLike<T[]>) {
-		return parts[kind].limit ? list(parts[kind]) : [];
+	async function load<T>(
+		kind: Kind,
+		list: (part: { offset: number; limit: number }) => PromiseLike<T[]>
+	) {
+		const { offset, limit } = parts[kind];
+		return limit ? list({ offset, limit }) : [];
 	}
 	const status = 'pending';
 	const [events, funding, jobs, businesses, resources, imports, requests, checked] =
@@ -130,7 +159,14 @@ export async function getAdminQueueSnapshot(tab = 'all', page = 1, isAdmin = fal
 			load('toolbox', async (part) => (await getResourcesForAdmin({ status, ...part })).items),
 			load(
 				'source_candidates',
-				async (part) => (await getImportCandidatesForReview({ status: 'open', ...part })).items
+				async (part) =>
+					(
+						await getImportCandidatesForReview({
+							status: 'open',
+							coil: type && importCoil(type),
+							...part
+						})
+					).items
 			),
 			load('claims', ({ limit, offset }) =>
 				db
@@ -165,9 +201,12 @@ export async function getAdminQueueSnapshot(tab = 'all', page = 1, isAdmin = fal
 		key: Kind,
 		items: ReviewEntry[],
 		title = coilLabels[key as CoilKey],
-		href: AdminQueueSection['href'] = `/admin?tab=${key}`
+		// The chosen tab needs no way to itself.
+		href: AdminQueueSection['href'] = key === tab ? undefined : `/admin?tab=${key}`
 	): AdminQueueSection {
-		return { key, title, href, count: counts[key], offset: parts[key].offset, items };
+		const { count, offset } = parts[key];
+		const waiting = counts[key] + (isType(key) ? importsOf(key) : 0);
+		return { key, title, href, count, waiting, offset, items };
 	}
 
 	const sections: AdminQueueSection[] = [
@@ -295,10 +334,15 @@ export async function getAdminQueueSnapshot(tab = 'all', page = 1, isAdmin = fal
 			})),
 			'Organization claims'
 		),
-		section('source_candidates', imports.map(importEntry), 'Imports', '/admin/sources/review')
+		section(
+			'source_candidates',
+			imports.map(importEntry),
+			'Imports',
+			type ? `/admin/sources/review?coil=${importCoil(type)}` : '/admin/sources/review'
+		)
 	];
 
 	// The same rule as the page this number opens.
 	const sourceIssues = checked.filter((source) => sourceState(source).problem).length;
-	return { sections, total, sourceIssues };
+	return { sections, total, everything, sourceIssues };
 }

@@ -9,10 +9,12 @@
 
 	let { data }: PageProps = $props();
 
-	/** The list as it was filtered when this import was opened from it. */
-	let search = '';
+	/** The list this import was opened from, as it was filtered. */
+	let list = resolve('/admin/sources/review');
 	afterNavigate(({ from }) => {
-		if (from?.url.pathname === resolve('/admin/sources/review')) search = from.url.search;
+		const path = from?.url.pathname;
+		if (path === resolve('/admin') || path === resolve('/admin/sources/review'))
+			list = path + from?.url.search;
 	});
 </script>
 
@@ -26,7 +28,7 @@
 			detail={data.review}
 			onsaved={async (message) => {
 				const href = resolve('/admin/sources/review/[id]', { id: data.review.entry.id });
-				await goto(resolve('/admin/sources/review') + search);
+				await goto(list);
 				toast.success(message, {
 					position: 'top-center',
 					action: { label: 'Open', onClick: () => openDecided(href) }

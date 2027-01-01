@@ -1,9 +1,10 @@
-import { eq, like } from 'drizzle-orm';
+import { eq, inArray, like } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 import type { getAdminQueueSnapshot } from '../src/lib/server/admin-review';
 
 type Inbox = Pick<Awaited<ReturnType<typeof getAdminQueueSnapshot>>, 'sections' | 'total'> & {
 	counts: { tab: string; count: number }[];
+	everything: number;
 	pageSize: number;
 };
 
@@ -76,9 +77,12 @@ it.runIf(Boolean(process.env.DATABASE_URL))(
 					expect(new Set(seen).size).toBe(first.total);
 					for (const kind of kinds)
 						expect(seen.filter((entry) => entry.startsWith(kind))).toHaveLength(
-							first.counts.find(
-								({ tab }) => tab === (kind === 'source_candidates' ? 'sources' : kind)
-							)!.count
+							await db.$count(
+								{ events, jobs, source_candidates: importedCandidates }[kind],
+								kind === 'source_candidates'
+									? inArray(importedCandidates.status, ['pending_review', 'needs_info'])
+									: eq({ events, jobs }[kind].status, 'pending')
+							)
 						);
 					// A page past the end opens the last one.
 					await expect(open(`${query}&page=${pages + 5}`, role)).rejects.toMatchObject({
@@ -91,6 +95,115 @@ it.runIf(Boolean(process.env.DATABASE_URL))(
 			await db.delete(sources).where(eq(sources.id, id));
 			await db.delete(events).where(like(events.slug, `${id}%`));
 			await db.delete(jobs).where(like(jobs.slug, `${id}%`));
+		}
+	}
+);
+
+it.runIf(Boolean(process.env.DATABASE_URL))(
+	'the filter of a type holds its submissions and then its imports',
+	async () => {
+		const { db } = await import('../src/lib/server/db');
+		const { importBatches, importedCandidates, jobs, redPagesBusinesses, sources } =
+			await import('../src/lib/server/db/schema');
+		const { getWaitingCount } = await import('../src/lib/server/admin-review');
+		const { load } = await import('../src/routes/admin/+page.server');
+		const open = async (query = '') =>
+			(await load({
+				url: new URL(`http://localhost/admin${query}`),
+				locals: { user: { id: crypto.randomUUID(), role: 'admin' } }
+			} as never)) as Inbox;
+		const numbers = async () => {
+			const { counts, everything, total } = await open();
+			expect(total).toBe(everything);
+			expect(await getWaitingCount(true)).toBe(everything);
+			return { everything, ...Object.fromEntries(counts.map(({ tab, count }) => [tab, count])) };
+		};
+		const id = crypto.randomUUID();
+		const slugs = (count: number) =>
+			Array.from({ length: count }, (_, index) => ({
+				slug: `${id}-${index}`,
+				title: 'Waiting',
+				status: 'pending' as const
+			}));
+		const imports = (
+			coil: 'jobs' | 'red_pages',
+			count: number,
+			status: 'pending_review' | 'needs_info' | 'rejected' = 'pending_review'
+		) =>
+			Array.from({ length: count }, (_, index) => ({
+				sourceId: id,
+				batchId: id,
+				coil,
+				status,
+				rawData: {},
+				normalizedData: { title: `Import ${index}` }
+			}));
+		try {
+			const before = (await numbers()) as Record<string, number>;
+			await db.insert(jobs).values(slugs(20));
+			await db
+				.insert(redPagesBusinesses)
+				.values(slugs(2).map(({ title, ...rest }) => ({ ...rest, name: title })));
+			await db.insert(sources).values({
+				id,
+				name: 'Types',
+				slug: id,
+				coils: ['jobs', 'red_pages'],
+				sourceUrl: `https://example.test/${id}`
+			});
+			await db.insert(importBatches).values({ id, sourceId: id });
+			await db
+				.insert(importedCandidates)
+				.values([
+					...imports('jobs', 30),
+					...imports('jobs', 4, 'needs_info'),
+					...imports('jobs', 5, 'rejected'),
+					...imports('red_pages', 3)
+				]);
+
+			// Every import is in two filters, but only once in everything.
+			expect(await numbers()).toEqual({
+				...before,
+				everything: before.everything + 20 + 2 + 34 + 3,
+				jobs: before.jobs + 20 + 34,
+				redpages: before.redpages + 2 + 3,
+				sources: before.sources + 34 + 3
+			});
+
+			for (const [tab, coil] of [
+				['jobs', 'jobs'],
+				['redpages', 'red_pages']
+			] as const) {
+				const first = await open(`?tab=${tab}`);
+				expect(first.total).toBe(first.counts.find((entry) => entry.tab === tab)!.count);
+				const table = tab === 'jobs' ? jobs : redPagesBusinesses;
+				const submitted = await db.$count(table, eq(table.status, 'pending'));
+				const seen: string[] = [];
+				let crossed = false;
+				for (let page = 1; page <= Math.ceil(first.total / first.pageSize); page++) {
+					const { sections } = await open(`?tab=${tab}&page=${page}`);
+					crossed ||= sections.length === 2;
+					for (const { key, items, offset, count, href } of sections) {
+						const own = key === tab;
+						expect(offset).toBe(Math.max(0, seen.length - (own ? 0 : submitted)));
+						expect(count).toBe(own ? submitted : first.total - submitted);
+						expect(href).toBe(own ? undefined : `/admin/sources/review?coil=${coil}`);
+						for (const item of items) {
+							expect(item.coil).toBe(tab);
+							expect(item.kind).toBe(seen.length < submitted ? tab : 'source_candidates');
+							seen.push(item.id);
+						}
+					}
+				}
+				expect(crossed).toBe(true);
+				expect(seen).toHaveLength(first.total);
+				expect(new Set(seen).size).toBe(first.total);
+			}
+		} finally {
+			await db.delete(importedCandidates).where(eq(importedCandidates.sourceId, id));
+			await db.delete(sources).where(eq(sources.id, id));
+			await db.delete(jobs).where(like(jobs.slug, `${id}%`));
+			await db.delete(redPagesBusinesses).where(like(redPagesBusinesses.slug, `${id}%`));
 		}
 	}
 );

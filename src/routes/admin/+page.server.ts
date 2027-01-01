@@ -23,11 +23,12 @@ export const load: PageServerLoad = adminLoad(async ({ url, locals }) => {
 		sections: snapshot.sections.filter(({ items }) => items.length),
 		counts: snapshot.sections
 			.filter(({ key }) => isAdmin || key !== 'claims')
-			.map(({ key, title, count }) => ({
+			.map(({ key, title, waiting }) => ({
 				tab: key === 'source_candidates' ? 'sources' : key,
 				title,
-				count
+				count: waiting
 			})),
+		everything: snapshot.everything,
 		privacyCount,
 		total,
 		sourceIssues: snapshot.sourceIssues,
